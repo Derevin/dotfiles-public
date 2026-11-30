@@ -57,6 +57,15 @@ case "${FAKE_CODEX:-ok}" in
         echo "final from $sid" > "$out" ;;
     fail) echo "error: not logged in" >&2; exit 1 ;;
     silent) printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid" ;;
+    # Codex's bwrap cannot create a user namespace: every command fails, yet the
+    # run ends 0 with a final message about being blocked.
+    nons) printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"
+        echo '{"type":"item.completed","item":{"type":"command_execution","command":"cat AGENTS.md","aggregated_output":"bwrap: No permissions to create a new namespace, likely because\n","exit_code":1,"status":"failed"}}'
+        echo "blocked" > "$out" ;;
+    # A command that ran prints the same words: the sandbox worked.
+    nons-read) printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"
+        echo '{"type":"item.completed","item":{"type":"command_execution","command":"cat codex-run.sh","aggregated_output":"No permissions to create a new namespace\n","exit_code":0,"status":"completed"}}'
+        echo "read it" > "$out" ;;
     hold) printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"; rollout
         [ -n "${FAKE_CHILD:-}" ] && { sleep 1000 & echo $! > "$CR_LOG.child"; }
         while [ ! -e "$CR_RELEASE" ]; do sleep 0.1; done
@@ -154,6 +163,14 @@ ok "silent exit" "$([ "$rc" -ne 0 ] && echo nonzero || echo zero)" nonzero
 ok "silent stderr" "$(grep -c 'no final message' <<<"$err")" 1
 ok "silent entry closed" "$(meta "$(cat "$TMP/silent.id")" status)" closed
 ok "silent exit recorded" "$(meta "$(cat "$TMP/silent.id")" exit)" 1
+
+# No user namespace for Codex's sandbox: it read nothing, so the run failed.
+err=$(echo p | FAKE_CODEX=nons run -s read-only -C "$TMP/work" 2>&1 >"$TMP/nons.id"); rc=$?
+ok "no-namespace exit" "$([ "$rc" -ne 0 ] && echo nonzero || echo zero)" nonzero
+ok "no-namespace stderr" "$(grep -c 'user namespace' <<<"$err")" 1
+ok "no-namespace exit recorded" "$(meta "$(cat "$TMP/nons.id")" exit)" "$rc"
+echo p | FAKE_CODEX=nons-read run -s read-only -C "$TMP/work" >/dev/null 2>&1
+ok "no-namespace words in a read" "$?" 0
 
 # While codex runs the entry is open and already names the session and rollout,
 # so fork-recover.sh can ping it; it closes once codex finishes.

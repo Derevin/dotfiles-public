@@ -188,6 +188,15 @@ if [ "$rc" -ne 0 ]; then
     tail -n 20 "$SCRATCH/stderr.log" >&2
     exit "$rc"
 fi
+# Codex's bwrap sandbox needs an unprivileged user namespace; where it can't get
+# one, every command fails and Codex still exits 0, reporting what it couldn't read.
+# Any command that succeeded means the sandbox ran: its output may just quote the error.
+if jq -se '[.[] | select(.type == "item.completed" and .item.type == "command_execution") | .item]
+        | any((.aggregated_output // "") | contains("No permissions to create a new namespace"))
+          and all(.exit_code != 0)' "$SCRATCH/events.jsonl" >/dev/null 2>&1; then
+    rc=1
+    die "codex sandbox got no user namespace (bwrap), so codex read nothing; see $SCRATCH/events.jsonl"
+fi
 if [ ! -s "$OUTPUT" ]; then
     rc=1
     die "codex returned no final message"
