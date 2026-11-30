@@ -21,7 +21,8 @@
       "Grep",
       "Skill",
       "WebSearch",
-      "WebFetch"
+      "WebFetch",
+      "mcp__asana__update_tasks"
     ],
     "deny": [
       "AskUserQuestion",
