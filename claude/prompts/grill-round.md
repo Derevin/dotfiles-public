@@ -25,7 +25,7 @@ A later message that changes a question or its recommendation restates that ques
 These examples are starting points; the asked bar overrides them, except that observable behaviour alone doesn't make error handling asked.
 
 - Leave automated test design and fixtures to the implementer.
-- Default manual tests and other steps I'd have to do by hand. Say what I'd have to do.
+- Default manual tests and other hands-on steps. Plan for the implementer to do them where it can; leave me only what it can't, and say what I'd have to do.
 - Default error and failure handling, internal code structure, and internal names.
 - Side work (follow-up tasks, Asana posts, drive-by doc fixes): when you'd recommend it, default to "no task" and name the work; otherwise don't mention it.
 - Leave PR and commit shape to the implementer when one PR is obvious. If a split is worth considering, default to "one PR" and name the split.
