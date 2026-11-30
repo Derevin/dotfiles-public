@@ -2,7 +2,7 @@
 description: Implement the agreed plan in a fork — inheriting the conversation while it's small, cold from the task file and a handoff once it's big; the reading, build output, and edit churn die there, only the decisions the diff can't show come back
 ---
 
-A `--claude` anywhere in the arguments is a flag; what remains is what this command takes without it (nothing, or a fix round's input). Without it, Codex implements (**Codex** below). With it, or when Codex is near its usage limit, a Claude fork does (**Claude** below).
+A `--claude` anywhere in the arguments is a flag; what remains is what this command takes without it (nothing, or a fix round's input). Without it, Codex implements (**Codex** below). With it, or when Codex is at or near its usage limit, a Claude fork does (**Claude** below).
 
 A cold implementer gets a **handoff**: what this conversation settled that the task file doesn't hold — steers, decisions, approaches tried and rejected, where the relevant code is. Write `none` when the task file already holds it all. When the plan lives only in this conversation, the handoff is the plan.
 
@@ -17,7 +17,7 @@ HANDOFF
 } | codex-run.sh -l implement -e xhigh -s bypass
 ```
 
-The bypass matches a Claude session in a lab, which runs without an OS sandbox too. Its first output line is the run id: note it, and use `fork-recover.sh <id>` to check on the run while it goes — there is no time cap. You are re-invoked when it exits. Exit 0: its final message, in `~/.claude/forks/<id>/scratch/final.md`, is the fork's return — decisions, a question, or local CI red. Exit 75: Codex is near its usage limit and nothing ran; say so in one line and go to **Claude**. Any other non-zero: stop and report the failure to the user with its stderr, and say that a run which died midway may have left edits in the tree. No fallback there: a Claude fork would build on those edits unseen.
+The bypass matches a Claude session in a lab, which runs without an OS sandbox too. Its first output line is the run id: note it, and use `fork-recover.sh <id>` to check on the run while it goes — there is no time cap. You are re-invoked when it exits. Exit 0: its final message, in `~/.claude/forks/<id>/scratch/final.md`, is the fork's return — decisions, a question, or local CI red. Exit 75: Codex is at or near its usage limit and nothing ran; say so in one line and go to **Claude**. Any other non-zero: stop and report the failure to the user with its stderr, and say that a run which died midway may have left edits in the tree. No fallback there: a Claude fork would build on those edits unseen.
 
 A fix round, or a dispatch after the user answered a question the run returned, resumes that Codex session instead of starting cold — it already holds what it read. Pipe in only the new input, again in the background: `codex-run.sh --resume-latest -l implement -e xhigh -s bypass`. Exit 3 means no session to resume: run cold as above, the new input added to the handoff. Exit 75 goes to **Claude**.
 

@@ -50,12 +50,27 @@ while [ $# -gt 0 ]; do
 done
 rollout() {
     mkdir -p "$CODEX_HOME/sessions/2026/11/19"
-    echo '{}' >> "$CODEX_HOME/sessions/2026/11/19/rollout-2026-11-19T10-00-00-$sid.jsonl"
+    if [ $# -gt 0 ]; then printf '%s\n' "$1"; else echo '{}'; fi \
+        >> "$CODEX_HOME/sessions/2026/11/19/rollout-2026-11-19T10-00-00-$sid.jsonl"
+}
+refuse() {
+    echo '{"type":"error","message":"Your workspace is out of credits."}'
+    echo '{"type":"turn.failed","error":{"message":"Your workspace is out of credits."}}'
+    rollout '{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"Your workspace is out of credits.","codex_error_info":"usage_limit_exceeded"}}}'
+    exit 1
 }
 case "${FAKE_CODEX:-ok}" in
     ok) printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"; rollout
         echo "final from $sid" > "$out" ;;
     fail) echo "error: not logged in" >&2; exit 1 ;;
+    # Out of credits or past a usage window: the turn fails before any item, and
+    # only the event log and the rollout say why.
+    refused) printf '{"type":"thread.started","thread_id":"%s"}\n{"type":"turn.started"}\n' "$sid"
+        refuse ;;
+    # The same refusal after an item ran: the tree may hold its edits.
+    refused-late) printf '{"type":"thread.started","thread_id":"%s"}\n{"type":"turn.started"}\n' "$sid"
+        echo '{"type":"item.completed","item":{"type":"file_change","status":"completed"}}'
+        refuse ;;
     silent) printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid" ;;
     # Codex's bwrap cannot create a user namespace: every command fails, yet the
     # run ends 0 with a final message about being blocked.
@@ -157,6 +172,16 @@ ok "fail entry closed" "$(meta "$fid" status)" closed
 ok "fail exit recorded" "$(meta "$fid" exit)" 1
 ok "fail registered once" "$(entries)" $((before + 1))
 
+# Refused over usage or credits before any item: nothing ran, so exit 75 for the
+# caller to fall back, with Codex's reason on stderr.
+err=$(echo p | FAKE_CODEX=refused run -l cold-read -C "$TMP/work" 2>&1 >"$TMP/refused.id"); rc=$?
+ok "refused exit" "$rc" 75
+ok "refused says why" "$(grep -c 'out of credits' <<<"$err")" 1
+ok "refused exit recorded" "$(meta "$(cat "$TMP/refused.id")" exit)" 75
+err=$(echo p | FAKE_CODEX=refused-late run -C "$TMP/work" 2>&1 >/dev/null); rc=$?
+ok "refused after an item exit" "$rc" 1
+ok "refused after an item says why" "$(grep -c 'out of credits' <<<"$err")" 1
+
 # Silent: codex exits 0 with no final message, which is a failure too.
 err=$(echo p | FAKE_CODEX=silent run -C "$TMP/work" 2>&1 >"$TMP/silent.id"); rc=$?
 ok "silent exit" "$([ "$rc" -ne 0 ] && echo nonzero || echo zero)" nonzero
@@ -242,6 +267,9 @@ mkentry other-label codex closed cold-read "$TMP/work" sid-label 2026-11-19T12:0
 mkentry other-cwd codex closed implement "$TMP/other" sid-cwd 2026-11-19T12:00:00+01:00
 mkentry claude fork closed implement "$TMP/work" sid-claude 2026-11-19T12:00:00+01:00
 mkentry no-sid codex closed implement "$TMP/work" "" 2026-11-19T12:00:00+01:00
+# A refused run has a session but no work in it.
+mkentry refused codex closed implement "$TMP/work" sid-refused 2026-11-19T12:00:00+01:00
+jq '.exit = 75' "$FORK_REGISTRY_ROOT/refused/meta.json" > "$TMP/m" && mv "$TMP/m" "$FORK_REGISTRY_ROOT/refused/meta.json"
 # A hook-written entry cut short mid-write must not hide the rest.
 mkdir -p "$FORK_REGISTRY_ROOT/broken"
 printf '{"agent_id": "broken", "agent_type": "fo' > "$FORK_REGISTRY_ROOT/broken/meta.json"

@@ -17,7 +17,7 @@ Plan the claimed task alone: grill it as `/plan-task` would, every question answ
 
 4. **Snapshot.** Write the plan into the task file under the **Preserve** and **Refresh or add** rules of `~/.claude/commands/update-task.md`, self-sufficient for a cold implementer. Add `## Decided unasked`: every Q headline in its posted form, then every D line. Glossary and ADR proposals stay out of the context store — they're the user's call, carried in your return. Leave the edit uncommitted.
 
-5. **Cold-read.** Run steps 2 and 3 of `~/.claude/commands/fork-cold-read.md` on the task file, `--claude` passed on. Answer each surviving gap into the task file; a gap that is a decision gets its recommendation and joins `## Decided unasked`. A Codex failure is a bail, with its stderr as the reason.
+5. **Cold-read.** Run steps 2 and 3 of `~/.claude/commands/fork-cold-read.md` on the task file, `--claude` passed on. Answer each surviving gap into the task file; a gap that is a decision gets its recommendation and joins `## Decided unasked`. Exit 75 falls back to the `cold-reader` as step 2 says; any other Codex failure is a bail, with its stderr as the reason.
 
 6. **Park.** Run `taskania planned <filename>` — moves it to `planned/`, sweeping your edits into the commit.
 

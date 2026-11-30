@@ -24,8 +24,10 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     echo "  --resume-latest  continue the newest closed run with this label and DIR;"
     echo "                   exit 3 when there is none, before any side effect"
     echo
-    echo "Exits 75 before any side effect when Codex is near its usage limit"
-    echo "(either window at or past its max), for the caller to fall back to Claude."
+    echo "Exits 75 when Codex can't take the run and nothing ran, for the caller to"
+    echo "fall back to Claude: before any side effect when either usage window is at"
+    echo "or past its max, or once Codex refuses the first turn over its usage limit"
+    echo "or credits."
     exit 0
 fi
 
@@ -64,7 +66,8 @@ cd "$DIR" 2>/dev/null || die "no such directory: $DIR" 2
 DIR=$PWD
 
 # A lab worktree serves one task, so its newest closed run under a label is that
-# task's run. Closed only: an open entry is still going, or died mid-turn.
+# task's run. Closed only: an open entry is still going, or died mid-turn. A refused
+# run (exit 75) holds no work to continue.
 if [ "$LATEST" = 1 ]; then
     # Parsable codex entries only: one broken file would fail a slurp of all, and
     # read as nothing to resume.
@@ -76,7 +79,8 @@ if [ "$LATEST" = 1 ]; then
     [ "${#runs[@]}" -gt 0 ] && RESUME=$(jq -rs --arg l "$LABEL" --arg c "$DIR" '
         [ .[] | select(.agent_type == "codex" and .status == "closed"
                        and (.label // "") == $l and .cwd == $c
-                       and (.codex_session_id // "") != "") ]
+                       and (.codex_session_id // "") != ""
+                       and (.exit // 0) != 75) ]
         | sort_by(.started // "") | last | .codex_session_id // empty' \
         "${runs[@]}" 2>/dev/null)
     [ -n "$RESUME" ] || die "no closed '$LABEL' run to resume in $DIR" 3
@@ -184,7 +188,19 @@ cpid=""
 discover
 
 if [ "$rc" -ne 0 ]; then
+    # A failed turn's reason reaches only the event log, not stderr.
+    reason=$(jq -r 'select(.type == "turn.failed") | .error.message // empty' \
+        "$SCRATCH/events.jsonl" 2>/dev/null)
+    # Out of credits, or past a window the gate's last snapshot hadn't caught up
+    # with. Before any item, Codex did nothing for a fallback to build on.
+    if ! grep -qE '"type": *"item\.' "$SCRATCH/events.jsonl" 2>/dev/null \
+        && [ -n "$rollout" ] \
+        && grep -qE '"codex_error_info": *"usage_limit_exceeded"' "$rollout" 2>/dev/null; then
+        rc=75
+        die "codex refused the run over its usage limit, nothing ran: $reason" 75
+    fi
     echo "codex-run.sh: codex exited $rc" >&2
+    [ -n "$reason" ] && echo "$reason" >&2
     tail -n 20 "$SCRATCH/stderr.log" >&2
     exit "$rc"
 fi

@@ -17,7 +17,7 @@ Test whether the task brief stands alone. You start cold: you did not inherit th
 
 1. **Find.** The argument is the task's filename. A `--claude` anywhere in the arguments is a flag, not part of it, and keeps the read off Codex (step 2). No filename given: stop and report.
 
-2. **Dispatch.** The task file is `~/repos/tasks/<project>/planning/<filename>`, `<project>` from `taskania project`; the context store is `~/repos/context/<p>/`, `<p>` from `find-project.sh`. Codex reads by default (below). With `--claude`, or when Codex is near its usage limit, launch one `cold-reader` subagent instead and hand it exactly three things: the task file path, the context store, and the report path below. No summary, no framing, no answers to questions it hasn't asked — whatever you add is context the implementer won't have.
+2. **Dispatch.** The task file is `~/repos/tasks/<project>/planning/<filename>`, `<project>` from `taskania project`; the context store is `~/repos/context/<p>/`, `<p>` from `find-project.sh`. Codex reads by default (below). With `--claude`, or when Codex is at or near its usage limit, launch one `cold-reader` subagent instead and hand it exactly three things: the task file path, the context store, and the report path below. No summary, no framing, no answers to questions it hasn't asked — whatever you add is context the implementer won't have.
 
    The Agent tool hands back an agentId, not a report. Give the reader a report path — `reports/gaps.md` under your scratchpad — and require its final output be that path alone: what a child returns lands in the top-level session, never in the fork that dispatched it. Do your own step-3 reading first, then collect with `fork-collect.sh <reports-dir> <agentId>:gaps.md`, which waits for its registry entry to close and prints what it wrote, giving up rather than hanging if it never does. You are not reliably notified when it finishes and have no `TaskOutput`, so sleeping, polling the reader's transcript, or checking `ListAgents` instead hangs until the user kills you.
 
@@ -30,7 +30,7 @@ Test whether the task brief stands alone. You start cold: you did not inherit th
    } | timeout 540 codex-run.sh -l cold-read -e low -s read-only --max-5h 97 --max-week 99 -o <report-path>
    ```
 
-   It returns when Codex is done, so there is nothing to collect: read the report and go on to step 3. Exit 75: Codex is near its usage limit and nothing ran; launch the `cold-reader` subagent as above. Any other non-zero exit is the return: stop and report the failure with its stderr, without falling back.
+   It returns when Codex is done, so there is nothing to collect: read the report and go on to step 3. Exit 75: Codex is at or near its usage limit and nothing ran; launch the `cold-reader` subagent as above. Any other non-zero exit is the return: stop and report the failure with its stderr, without falling back.
 
 3. **Triage.** Read the task file and the context store yourself. Drop a gap when either already answers it, or when it asks for a redesign rather than for more words. What's left is genuine.
 
