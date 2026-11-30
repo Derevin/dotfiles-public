@@ -329,6 +329,15 @@ snapshot 99 "$later" 10 "$later"
 touch -d '1 minute ago' "$snap"
 echo p | FAKE_CODEX=ok run -C "$TMP/work" >/dev/null 2>&1
 ok "reads past a log without a snapshot" "$?" 75
+# Past a window, Codex logs credit snapshots with no windows, after the last real
+# one in a log and alone in newer logs: the gate reads past them.
+nowin='{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"premium","primary":null,"secondary":null,"rate_limit_reached_type":"workspace_member_credits_depleted"}}}'
+echo "$nowin" >> "$snap"
+touch -d '1 minute ago' "$snap"
+echo "$nowin" > "$CODEX_HOME/sessions/2026/11/20/rollout-nowin.jsonl"
+echo p | FAKE_CODEX=ok run -C "$TMP/work" >/dev/null 2>&1
+ok "reads past a snapshot without windows" "$?" 75
+rm -f "$CODEX_HOME/sessions/2026/11/20/rollout-nowin.jsonl"
 snapshot 99 "$earlier" 10 "$later"
 echo p | FAKE_CODEX=ok run -C "$TMP/work" >/dev/null 2>&1
 ok "reset window is empty" "$?" 0

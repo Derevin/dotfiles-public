@@ -26,8 +26,9 @@ done
 [ "${#logs[@]}" -gt 0 ] || exit 1
 
 while read -r log; do
-    # Not the pipeline's status: grep -m1 quitting early SIGPIPEs tac.
-    snap=$(tac "$log" | grep -m1 '"rate_limits":{')
+    # Not the pipeline's status: grep -m1 quitting early SIGPIPEs tac. Past a
+    # window, Codex logs credit snapshots whose windows are null: skip those.
+    snap=$(tac "$log" | grep -m1 -E '"rate_limits":\{[^{}]*"primary":\{')
     [ -n "$snap" ] || continue
     jq -r '.payload.rate_limits | [.primary, .secondary]
         | map(if .resets_at > now then . else {used_percent: 0, resets_at: "-"} end)
