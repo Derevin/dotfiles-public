@@ -136,11 +136,22 @@ run() {
 }
 
 : > "$TMP/profile-fzf"
-profile=$(PATH="$TMP/bin:$PATH" FZF_LOG="$TMP/profile-fzf" \
-    FZF_LIST="$TMP/listing" FZF_PICK=lab \
-    bash "$SCRIPT_DIR/../tmux/just.sh" --profile </dev/null)
-ok "profile reports each stage without opening fzf" \
-    "$(grep -Ec '^(lists|dumps\+jq|chooser global _lab-backend \(2\)|chooser global _nocd-backend \(1\)|annotate|total): [0-9]+ ms$' <<< "$profile")|$(wc -l <<< "$profile")|$(wc -l < "$TMP/profile-fzf")" "6|6|0"
+profile() {
+    PATH="$TMP/bin:$PATH" FZF_LOG="$TMP/profile-fzf" FZF_LIST="$TMP/listing" FZF_PICK=lab \
+        bash "$SCRIPT_DIR/../tmux/just.sh" --profile "$@" </dev/null
+}
+profile_labels=$'startup\nlists\ndumps\njq\nfilter\nspawn\nwait\nannotate\nmerge\nchooser global _lab-backend (2)\nchooser global _nocd-backend (1)\ntotal'
+out=$(profile)
+ok "profile reports contiguous stages and chooser jobs without opening fzf" \
+    "$(sed -E 's/: [0-9]+ ms$//' <<< "$out")|$(wc -l < "$TMP/profile-fzf")" "$profile_labels|0"
+ok "profile stages sum exactly to total" \
+    "$(awk '/^total:/{print sum == $2 ? "yes" : "no"} !/^(chooser |total:)/{sum += $2}' <<< "$out")|$(grep -c '^startup:' <<< "$out")" "yes|1"
+
+: > "$TMP/profile-choosers"
+out=$(CHOOSER_LOG="$TMP/profile-choosers" profile 3)
+ok "profile N runs each listing and summarizes each stage and job" \
+    "$(sed -E 's/: median [0-9]+(\.[05])? ms, min [0-9]+ ms, max [0-9]+ ms$//' <<< "$out")|$(wc -l < "$TMP/profile-choosers")|$(wc -l < "$TMP/profile-fzf")" \
+    "$profile_labels|6|0"
 
 : > "$TMP/choosers"
 CHOOSER_LOG="$TMP/choosers" run '' other >/dev/null

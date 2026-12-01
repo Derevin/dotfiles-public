@@ -34,34 +34,45 @@ toplevel=$(git rev-parse --show-toplevel 2>/dev/null) || {
 # takes precedence, else the first non-comment line is used as a bare name.
 # An empty/nameless file falls through to the usual guessing below.
 dir=$PWD
-while [[ "$dir" != "/" ]]; do
+while [[ -n "$dir" && "$dir" != / ]]; do
   if [[ -f "$dir/$OVERRIDE_FILE" ]]; then
-    override_name=$(grep -v '^[[:space:]]*#' "$dir/$OVERRIDE_FILE" \
-      | grep -E '^[[:space:]]*project[[:space:]]*=' \
-      | head -1 | sed 's/.*=[[:space:]]*//; s/[[:space:]]*$//') || true
-    if [[ -z "${override_name:-}" ]]; then
-      override_name=$(grep -v '^[[:space:]]*#' "$dir/$OVERRIDE_FILE" \
-        | grep -v '^[[:space:]]*$' \
-        | head -1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//') || true
-    fi
-    if [[ -n "${override_name:-}" ]]; then
+    override_name= bare=
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line=${line#"${line%%[![:space:]]*}"}
+      [[ -n "$line" && "$line" != \#* ]] || continue
+      : "${bare:=$line}"
+      if [[ "$line" =~ ^project[[:space:]]*= ]]; then
+        override_name=${line##*=}
+        override_name=${override_name#"${override_name%%[![:space:]]*}"}
+        break
+      fi
+    done < "$dir/$OVERRIDE_FILE" || true
+    override_name=${override_name:-$bare}
+    override_name=${override_name%"${override_name##*[![:space:]]}"}
+    if [[ -n "$override_name" ]]; then
       echo "$override_name"
       exit 0
     fi
     break
   fi
-  dir=$(dirname -- "$dir")
+  dir=${dir%/*}
 done
 
 # Prefer a symlinked ancestor of $PWD when one resolves to $toplevel, so names
 # like 'myrepo-hwt4' survive across symlinked checkouts.
 logical_top=$PWD
-while [[ "$logical_top" != "/" && "$(readlink -f -- "$logical_top" 2>/dev/null)" != "$toplevel" ]]; do
-  logical_top=$(dirname -- "$logical_top")
+while [[ -n "$logical_top" && "$logical_top" != / &&
+         "$(readlink -f -- "$logical_top" 2>/dev/null)" != "$toplevel" ]]; do
+  logical_top=${logical_top%/*}
 done
-[[ "$logical_top" == "/" ]] && logical_top=$toplevel
+[[ -z "$logical_top" || "$logical_top" == / ]] && logical_top=$toplevel
 
-basename=$(basename "$logical_top")
+while [[ "$logical_top" == */ && "$logical_top" != / ]]; do
+  logical_top=${logical_top%/}
+done
+basename=${logical_top##*/}
+basename=${basename:-/}
+basename=${basename%"${basename##*[!$'\n']}"}
 stripped=${basename%%-hwt[0-9]*}
 stripped=${stripped%%-dwt*}
 stripped=${stripped%%-cwt*}
@@ -69,11 +80,31 @@ stripped=${stripped%%-hlab-*}
 stripped=${stripped%%-dlab-*}
 stripped=${stripped%%-clab-*}
 
+read_project_map() {
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" != \#* ]] || continue
+    [[ "$1" == filtered || "$line" == "$stripped"*(' ')=* ]] || continue
+    project_name=${line##*=}
+    project_name=${project_name#"${project_name%%[! ]*}"}
+    break
+  done
+}
+
+project_name=
 if [[ -f "$PROJECTS_CONF" ]]; then
-  project_name=$(grep -v '^#' "$PROJECTS_CONF" \
-    | grep "^${stripped} *= *" \
-    | head -1 \
-    | sed 's/.*= *//') || true
+  # Names containing BRE metacharacters retain grep's pattern semantics.
+  if [[ "$stripped" == *['.*[$^\']* ]]; then
+    read_project_map filtered < <(grep "^${stripped} *= *" "$PROJECTS_CONF")
+  else
+    read_project_map literal < "$PROJECTS_CONF" || true
+  fi
 fi
 
-echo "${project_name:-$(echo "$stripped" | tr '[:upper:]' '[:lower:]')}"
+if [[ -z "$project_name" ]]; then
+  # tr's case conversion is byte-based. Keep the same ASCII folding.
+  LC_ALL=C
+  stripped=$(echo "$stripped")
+  project_name=${stripped,,}
+fi
+echo "$project_name"

@@ -1,16 +1,16 @@
 #!/bin/bash
 # Fuzzy recipe picker: merges project + global justfile recipes, runs selection
 
+usage() { echo "Usage: just.sh [--profile [N]]"; }
+
 if [[ "${1:-}" == "--help" ]]; then
     echo "Fuzzy just-recipe picker merging project and global justfiles."
-    echo "Usage: just.sh [--profile]"
+    usage
     exit 0
 fi
 
 PROFILE=0
 if [ "${1:-}" = --profile ]; then
-    PROFILE=1
-    declare -a profile_names=() profile_shares=()
     profile_clock() {
         local stamp=${EPOCHREALTIME:-}
         [ -n "$stamp" ] || stamp=$(date +%s.%6N)
@@ -18,15 +18,48 @@ if [ "${1:-}" = --profile ]; then
         printf -v "$1" '%s' "${stamp//[.,]/}"
     }
 
-    profile_stage() {
-        local now
-        profile_clock now
-        printf '%s: %d ms\n' "$1" "$(((now - profile_mark) / 1000))"
-        profile_mark=$now
-    }
-
     profile_clock profile_start
-    profile_mark=$profile_start
+    if [ "$#" -gt 1 ]; then
+        if [[ "$#" -ne 2 || ! "$2" =~ ^[1-9][0-9]*$ ]] || ! [ "$2" -gt 0 ] 2>/dev/null; then
+            usage >&2
+            exit 2
+        fi
+        samples=$(
+            for ((i = 0; i < $2; i++)); do
+                "$BASH" "${BASH_SOURCE[0]}" --profile || exit $?
+            done
+        ) || exit $?
+        LC_ALL=C awk -F ': ' '
+            {
+                label = $1
+                value = $2 + 0
+                if (!(label in count)) labels[++n] = label
+                for (i = ++count[label]; i > 1 && sample[label,i-1] > value; i--)
+                    sample[label,i] = sample[label,i-1]
+                sample[label,i] = value
+            }
+            END {
+                for (j = 1; j <= n; j++) {
+                    label = labels[j]
+                    c = count[label]
+                    mid = (sample[label,int((c+1)/2)] + sample[label,int(c/2)+1]) / 2
+                    printf "%s: median %g ms, min %d ms, max %d ms\n", label, mid, sample[label,1], sample[label,c]
+                }
+            }' <<< "$samples"
+        exit $?
+    fi
+
+    PROFILE=1
+    profile_mark=0
+    declare -a profile_names=() profile_shares=() profile_stages=()
+    profile_stage() {
+        local now elapsed
+        profile_clock now
+        # Round elapsed time once so the integer stage durations add to total.
+        elapsed=$(((now - profile_start) / 1000))
+        profile_stages+=("$1: $((elapsed - profile_mark)) ms")
+        profile_mark=$elapsed
+    }
 fi
 
 # Check dependencies
@@ -308,9 +341,39 @@ recipes=""
 # and clutters the display. We re-parse the directive from `just --show` after
 # selection, so dropping it here loses nothing. Real descriptions are kept.
 strip_directives='s/[[:space:]]+#[[:space:]]*(background_takeover|background|host_only|inline)$//'
-project=$(just --list --list-heading '' --list-prefix '' 2>/dev/null | sed -E "$strip_directives")
-global=$(just -g --list --list-heading '' --list-prefix '' 2>/dev/null | sed -E "$strip_directives")
+list_recipes() {
+    run_just "$1" --list --list-heading '' --list-prefix '' 2>/dev/null | sed -E "$strip_directives"
+}
+dump_recipes() { run_just "$1" --dump --dump-format json 2>/dev/null; }
+
+[ "$PROFILE" -eq 0 ] || profile_stage startup
+if make_fill_dir 2>/dev/null; then
+    list_recipes project > "$FILL_DIR/project.list" & project_list_pid=$!
+    list_recipes global > "$FILL_DIR/global.list" & global_list_pid=$!
+    if [ "$HAVE_JQ" -eq 1 ]; then
+        dump_recipes project > "$FILL_DIR/project.json" & project_dump_pid=$!
+        dump_recipes global > "$FILL_DIR/global.json" & global_dump_pid=$!
+    fi
+    wait "$project_list_pid" "$global_list_pid"
+    project=$(< "$FILL_DIR/project.list")
+    global=$(< "$FILL_DIR/global.list")
+else
+    project=$(list_recipes project)
+    global=$(list_recipes global)
+fi
 [ "$PROFILE" -eq 0 ] || profile_stage lists
+
+if [ "$HAVE_JQ" -eq 1 ]; then
+    if [ -n "$FILL_DIR" ]; then
+        wait "$project_dump_pid" "$global_dump_pid"
+        pdump=$(< "$FILL_DIR/project.json")
+        gdump=$(< "$FILL_DIR/global.json")
+    else
+        pdump=$(dump_recipes project)
+        gdump=$(dump_recipes global)
+    fi
+fi
+[ "$PROFILE" -eq 0 ] || profile_stage dumps
 
 if [ "$HAVE_JQ" -eq 1 ]; then
     dump_meta='def meta($scope):
@@ -330,8 +393,13 @@ if [ "$HAVE_JQ" -eq 1 ]; then
             (if ($project.source // "") == "" or $project.source != $global.source
              then $project | meta("project") else empty end),
             ($global | meta("global"))'
-    pdump=$(just --dump --dump-format json 2>/dev/null)
-    gdump=$(just -g --dump --dump-format json 2>/dev/null)
+    dump_metadata() { printf '%s\0%s' "$pdump" "$gdump" | jq -Rsr "$dump_meta" 2>/dev/null; }
+    # Bash reads pipes byte by byte. A regular file lets it buffer each line.
+    if make_fill_dir 2>/dev/null && dump_metadata > "$FILL_DIR/metadata.tsv"; then
+        exec {metadata_fd}< "$FILL_DIR/metadata.tsv"
+    else
+        exec {metadata_fd}< <(dump_metadata)
+    fi
     # tojson keeps tabs/newlines out of fields. IFS=tab merges adjacent tabs, so
     # the one empty-able field (defaults) stays last.
     while IFS=$'\t' read -r scope kind name req body json pick defaults; do
@@ -349,7 +417,8 @@ if [ "$HAVE_JQ" -eq 1 ]; then
         recipe_json[$key]=$json
         recipe_pick[$key]=$pick
         recipe_defaults[$key]=$defaults
-    done < <(printf '%s\0%s' "$pdump" "$gdump" | jq -Rsr "$dump_meta" 2>/dev/null)
+    done <&"$metadata_fd"
+    exec {metadata_fd}<&-
 
     # A dir without its own justfile resolves the project scope to ~/.justfile
     # itself — drop the whole project side up front rather than discovering
@@ -357,23 +426,20 @@ if [ "$HAVE_JQ" -eq 1 ]; then
     psrc=${recipe_source[project]:-}
     [ -n "$psrc" ] && [ "$psrc" = "${recipe_source[global]:-}" ] && project=""
 fi
-[ "$PROFILE" -eq 0 ] || profile_stage dumps+jq
+[ "$PROFILE" -eq 0 ] || profile_stage jq
 
 # Drop recipes that require an absent ~/repos/<name> (see drop_missing_repos).
 project=$(drop_missing_repos project "$project")
 global=$(drop_missing_repos global "$global")
+[ "$PROFILE" -eq 0 ] || profile_stage filter
 
 # Say what each row would run with (see annotate_fills). Both scopes' choosers
 # start before either listing is rewritten, so they overlap.
 prime_fills project "$project"
 prime_fills global "$global"
+[ "$PROFILE" -eq 0 ] || profile_stage spawn
 wait
-if [ "$PROFILE" -eq 1 ]; then
-    for job in "${!profile_names[@]}"; do
-        printf 'chooser %s (%d): %s ms\n' "${profile_names[job]}" "${profile_shares[job]}" "$(< "$FILL_DIR/$job.ms")"
-    done
-    profile_clock profile_mark
-fi
+[ "$PROFILE" -eq 0 ] || profile_stage wait
 annotate_fills project
 annotate_fills global
 [ "$PROFILE" -eq 0 ] || profile_stage annotate
@@ -436,8 +502,12 @@ if [ "${#fill_file[@]}" -ne 0 ] && make_fill_dir; then
 fi
 
 if [ "$PROFILE" -eq 1 ]; then
-    profile_mark=$profile_start
-    profile_stage total
+    profile_stage merge
+    printf '%s\n' "${profile_stages[@]}"
+    for job in "${!profile_names[@]}"; do
+        printf 'chooser %s (%d): %s ms\n' "${profile_names[job]}" "${profile_shares[job]}" "$(< "$FILL_DIR/$job.ms")"
+    done
+    printf 'total: %d ms\n' "$profile_mark"
     exit 0
 fi
 
