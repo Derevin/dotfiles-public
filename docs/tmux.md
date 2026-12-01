@@ -14,9 +14,12 @@ micro, plus `Ss`/`Se` cursor styling) and falls back via `if-shell` to
 **Popup close keys can't be rebound** (3.4+). Popups pass all input to the command
 and consult no key table. Use `-E` so the command's own quit key closes the popup.
 
-**Popup server isolation.** Popups run on a separate server (`-L popup`). A script
-inside a popup must use `TMUX= tmux ...` to reach the main server — bare `tmux`
-inherits `$TMUX` from the popup server.
+**Popup server isolation.** A separate server (`-L popup`) gives popups their own
+bindings (M-w saves the editor and closes, M-v enters copy mode), no prefix and
+no status bar. It stays running between popups to save startup time. New
+sessions inherit its first-start environment with client updates from
+`update-environment`. Sync restarts it when no popup is open. Use
+`TMUX= tmux ...` inside a popup to reach the main server.
 
 **Hook `$var` expansion.** tmux expands `$var` in hook commands, even
 single-quoted, silently emptying shell loop variables. Inline the commands instead

@@ -552,18 +552,46 @@ def apply_gnome_keybindings(dry_run: bool, verbose: bool = False):
         action(f"  warn: gnome keybindings apply failed ({script})")
 
 
+def restart_idle_tmux_popup(dry_run: bool, verbose: bool = False):
+    popup = ["tmux", "-L", "popup"]
+    probe = subprocess.run(
+        [*popup, "display-message", "-p", "#{server_sessions}"],
+        capture_output=True, text=True,
+    )
+    if probe.returncode != 0 or probe.stdout.strip() != "0":
+        return
+    if dry_run:
+        action("  restart idle tmux popup server")
+        return
+    if verbose:
+        print("  restart idle tmux popup server")
+    # Check again inside tmux in case a popup opened after the probe.
+    stop = subprocess.run(
+        [*popup, "if-shell", "-F", "#{==:#{server_sessions},0}", "kill-server"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if stop.returncode != 0:
+        action("  warn: tmux popup server restart failed")
+
+
 def reload_tmux_conf(dry_run: bool, verbose: bool = False):
-    """Re-source ~/.tmux.conf in a running tmux server. A server holds its
+    """Refresh idle popups and re-source ~/.tmux.conf. A server holds its
     bindings in memory, so a pull that rewrites the conf — or renames a script
     the conf calls — leaves every key firing the old command until the server
     dies. The symlink is already correct in that case, so no other step here
     notices; the reload is unconditional whenever a server is up."""
-    conf = HOME / ".tmux.conf"
-    if not conf.exists() or shutil.which("tmux") is None:
+    if shutil.which("tmux") is None:
         return
+    restart_idle_tmux_popup(dry_run, verbose)
+    conf = HOME / ".tmux.conf"
+    if not conf.exists():
+        return
+    tmux = ["tmux"]
+    if Path(os.environ.get("TMUX", "").rsplit(",", 2)[0]).name == "popup":
+        tmux.extend(["-L", "default"])
     # source-file would spawn a server if none is running; only reload a live one.
     probe = subprocess.run(
-        ["tmux", "list-sessions"],
+        [*tmux, "list-sessions"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     if probe.returncode != 0:
@@ -573,7 +601,7 @@ def reload_tmux_conf(dry_run: bool, verbose: bool = False):
         return
     if verbose:
         print(f"  reload tmux conf ({conf})")
-    if subprocess.run(["tmux", "source-file", str(conf)]).returncode != 0:
+    if subprocess.run([*tmux, "source-file", str(conf)]).returncode != 0:
         action(f"  warn: tmux conf reload failed ({conf})")
 
 
