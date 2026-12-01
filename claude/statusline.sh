@@ -39,6 +39,16 @@ case $effort in
 esac
 
 parts=()
+# A lab status set from outside Claude ("󰔟 PR"), so it never enters the
+# conversation. lab-status.sh writes it in the lab's own backend, keyed on the
+# launch dir's repo root, so it is read here wherever Claude runs.
+proj=$(printf '%s' "$input" | jq -r '.workspace.project_dir // .workspace.current_dir // ""')
+if [[ -n $proj ]]; then
+    root=$(git -C "$proj" rev-parse --show-toplevel 2>/dev/null) || root=$proj
+    status=""
+    { read -r status <"${XDG_STATE_HOME:-$HOME/.local/state}/lab-status/${root//[^a-zA-Z0-9]/-}"; } 2>/dev/null
+    [[ -n $status ]] && parts+=($'\e[33m'"$status"$'\e[0m')
+fi
 # CLAUDE_LABEL is set at launch by the workspace scripts; unlike a Claude session
 # name it survives /clear (env, not conversation state). Falls back to the dir.
 if [[ -n "${CLAUDE_LABEL:-}" ]]; then

@@ -72,4 +72,27 @@ mkdir rel && touch rel/s.jsonl
 render low rel/s.jsonl >/dev/null
 ok "a relative transcript path leaves no stray file" "$(ls -A rel)" s.jsonl
 
+# --- lab status --------------------------------------------------------------
+# A lab's status leads the line. It lives in the state dir of wherever Claude
+# runs, keyed on the launch dir's repo root: the setter only needs a cwd
+# somewhere inside the repo.
+unset XDG_STATE_HOME
+in_dir() {
+    printf '{"model":{"display_name":"Opus 5.5"},"workspace":{"project_dir":"%s","current_dir":"%s"}}' "$1" "$1" | "$SL"
+}
+set_note() { mkdir -p "$TMP/.local/state/lab-status" && printf '%s\n' "$2" >"$TMP/.local/state/lab-status/${1//[^a-zA-Z0-9]/-}"; }
+Y=$'\e[33m' N=$'\e[0m'
+
+mkdir -p "$TMP/plain"
+ok "no note, no status" "$(in_dir "$TMP/plain")" "plain · Opus 5.5"
+set_note "$TMP/plain" "waiting for PR"
+ok "leads with the lab's status" "$(in_dir "$TMP/plain")" "${Y}waiting for PR${N} · plain · Opus 5.5"
+
+git init -q -b main "$TMP/repo" && mkdir -p "$TMP/repo/sub"
+set_note "$TMP/repo" "on hold"
+ok "a launch dir inside a repo reads the root's status" "$(in_dir "$TMP/repo/sub")" \
+    "${Y}on hold${N} · sub · Opus 5.5 · main"
+mkdir -p "$TMP/xdg/lab-status" && printf 'elsewhere\n' >"$TMP/xdg/lab-status/${TMP//[^a-zA-Z0-9]/-}-plain"
+ok "honours XDG_STATE_HOME" "$(XDG_STATE_HOME="$TMP/xdg" in_dir "$TMP/plain")" "${Y}elsewhere${N} · plain · Opus 5.5"
+
 report

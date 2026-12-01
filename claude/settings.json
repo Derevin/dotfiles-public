@@ -210,7 +210,8 @@
   "enableWorkflows": false,
   "statusLine": {
     "type": "command",
-    "command": "~/.claude/statusline.sh"
+    "command": "~/.claude/statusline.sh",
+    "refreshInterval": 5
   },
   "enabledPlugins": {
     "rust-analyzer-lsp@claude-plugins-official": true,
