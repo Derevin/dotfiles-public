@@ -51,7 +51,7 @@ if [ "${1:-}" = --profile ]; then
 
     PROFILE=1
     profile_mark=0
-    declare -a profile_names=() profile_shares=() profile_stages=()
+    declare -a profile_shares=() profile_stages=()
     profile_stage() {
         local now elapsed
         profile_clock now
@@ -86,8 +86,20 @@ recipe_params() {
         sed -n 's/^[^ ]* \(.*\):$/\1/p' | tr ' ' '\n' | grep -v '^[[:space:]]*$'
 }
 
-# Set $fill to the chooser's first line, else to the default and return 1 —
-# callers rewrite only what a chooser answered.
+wait_for_fill() {
+    local file=$1
+    while [[ ! -f "$file.done" ]]; do
+        if [[ -n "${preview_deadline:-}" ]]; then
+            (( SECONDS < preview_deadline )) && [[ -d "${file%/*}" ]] || return 1
+        elif ! kill -0 '%?run_fills' 2>/dev/null; then
+            [[ -f "$file.done" ]]
+            return
+        fi
+        sleep 0.01
+    done
+}
+
+# Set $fill to the chooser's first line, else to the default and return 1.
 declare -A fill_file
 param_fill() {
     local chooser="_${2}-${3}" file
@@ -95,7 +107,9 @@ param_fill() {
     fill=""
     if [ -n "${fill_file[$key]+x}" ]; then
         file=${fill_file[$key]}
-        [ -z "$file" ] || IFS= read -r fill < "$file"
+        if [ -n "$file" ] && wait_for_fill "$file"; then
+            IFS= read -r fill 2>/dev/null < "$file"
+        fi
     else
         fill=$(run_just "$1" "$chooser" 2>/dev/null | head -1)
     fi
@@ -109,6 +123,7 @@ param_fill() {
 # A header reading `backend=''` says nothing about where a lab would land; the
 # chooser, which is what knows, says host.
 if [ "${1:-}" = --preview ]; then
+    preview_deadline=$((SECONDS + 2))
     show=$(run_just "${2:-}" --show "${3:-}" 2>/dev/null) || exit 0
     printf '%s\n' "$show"
     if [ -r "${JUST_FILL_INDEX:-}" ]; then
@@ -128,7 +143,7 @@ if [ "${1:-}" = --preview ]; then
     [ -n "$fills" ] && printf '\nenter passes:%s   (ctrl-o to choose)\n' "$fills"
     exit 0
 fi
-unset JUST_FILL_INDEX
+unset JUST_FILL_INDEX preview_deadline
 
 SCRIPT_DIR=${BASH_SOURCE[0]}
 [[ "$SCRIPT_DIR" == /* || ( $OSTYPE == msys* && "$SCRIPT_DIR" == [A-Za-z]:/* ) ]] || SCRIPT_DIR=$PWD/$SCRIPT_DIR
@@ -266,23 +281,63 @@ drop_missing_repos() {
     printf -v "$scope" '%s' "${kept%$'\n'}"
 }
 
-# just renders a recipe's params into the listing, so the row for a lab reads
-# `new-lab backend=''` — which says nothing about where the lab would land. Show
-# the chooser's answer there instead: the row is what gets read, and the preview
-# is a second look. A default with no chooser behind it is left as just wrote
-# it, being already what will be passed.
 declare -A fill_job
+declare -a fill_scope=() fill_chooser=()
 FILL_DIR=""
+fill_pid=""
+
+stop_fills() {
+    [ -n "$fill_pid" ] || return 0
+    # Use Bash's job table so a completed job's PID cannot target another group.
+    kill -KILL '%?run_fills' 2>/dev/null || true
+    wait "$fill_pid" 2>/dev/null || true
+    fill_pid=""
+}
+
+cleanup_fills() {
+    stop_fills
+    rm -rf "$FILL_DIR"
+}
+
 make_fill_dir() {
     [ -z "$FILL_DIR" ] || return 0
     FILL_DIR=$(mktemp -d) || return 1
-    trap 'rm -rf "$FILL_DIR"' EXIT
+    trap cleanup_fills EXIT
 }
 
-# Start each distinct chooser once per scope, all in parallel — each costs a just
-# startup. Choosers alike but for name and doc share one run and its fill.
-prime_fills() {
-    local scope="$1" line name pars p chooser body key body_key file job
+# A rendered default can contain a function call or a grouped expression.
+mark_expression_fill() {
+    local param=$2 tail=${line#"$1"} prefix=$1 arg="" token depth=0
+    local token_re="^('[^']*'|\"([^\"\\\\]|\\\\.)*\"|[^[:space:]\"'()]+|[()]|[[:space:]]+)"
+    while [[ "$tail" =~ $token_re ]]; do
+        token=${BASH_REMATCH[0]}
+        tail=${tail#"$token"}
+        if (( depth == 0 )) && [[ "$token" == [[:space:]]* ]]; then
+            if [[ "$arg" == "$param="* ]]; then
+                line="$prefix$param=…$token$tail"
+                return
+            fi
+            prefix+="$arg$token"
+            arg=""
+        elif [[ -z "$arg" && "$token" == \#* ]]; then
+            return
+        else
+            case "$token" in
+                '(') depth=$((depth + 1)) ;;
+                ')') depth=$((depth - 1)) ;;
+            esac
+            arg+="$token"
+        fi
+    done
+    if [[ -z "$tail" && "$arg" == "$param="* ]]; then
+        line="$prefix$param=…"
+    fi
+}
+
+# Choosers alike but for name and doc share a fill within their scope.
+prepare_fills() {
+    local scope="$1" line name pars p chooser body key body_key job re matched kept=""
+    local value_re="('[^']*'|\"([^\"\\\\]|\\\\.)*\"|[^[:space:]\"'()]*)"
     local -a rows
     split_listing "${!scope}"
     for line in "${rows[@]}"; do
@@ -296,54 +351,61 @@ prime_fills() {
                 fill_file[$key]=""
                 continue
             fi
-            body_key="$scope|${body:-$chooser}"
-            if [ -n "${fill_job[$body_key]+x}" ]; then
+            if [ -n "$FILL_DIR" ]; then
+                body_key="$scope|${body:-$chooser}"
+                if [ -z "${fill_job[$body_key]+x}" ]; then
+                    job=${#fill_job[@]}
+                    fill_job[$body_key]=$job
+                    fill_scope[job]=$scope
+                    fill_chooser[job]=$chooser
+                fi
                 job=${fill_job[$body_key]}
                 fill_file[$key]="$FILL_DIR/$job"
                 if [ "$PROFILE" -eq 1 ]; then
-                    profile_shares[job]=$((profile_shares[job] + 1))
+                    profile_shares[job]=$((${profile_shares[job]:-0} + 1))
                 fi
-                continue
             fi
-            make_fill_dir || return 1
-            job=${#fill_job[@]}
-            file="$FILL_DIR/$job"
-            fill_job[$body_key]=$job
-            fill_file[$key]=$file
-            if [ "$PROFILE" -eq 1 ]; then
-                profile_names[job]="$scope $chooser"
-                profile_shares[job]=1
-                (
-                    profile_clock job_start
-                    run_just "$scope" "$chooser" 2>/dev/null | head -1 > "$file"
-                    profile_clock job_end
-                    printf '%d\n' "$(((job_end - job_start) / 1000))" > "$file.ms"
-                ) &
+            re="^([^[:space:]]+[[:space:]]+([^[:space:]#=]+(=$value_re)?[[:space:]]+)*)${p}=$value_re([[:space:]]|$)"
+            if [[ "$line" =~ $re ]]; then
+                matched=${BASH_REMATCH[0]}
+                line="${BASH_REMATCH[1]}${p}=…${matched##*[![:space:]]}${line#"$matched"}"
             else
-                run_just "$scope" "$chooser" 2>/dev/null | head -1 > "$file" &
+                mark_expression_fill "$name" "$p"
             fi
-        done
-    done
-}
-
-annotate_fills() {
-    local scope="$1" line name pars p fill re kept=""
-    local -a rows
-    split_listing "${!scope}"
-    for line in "${rows[@]}"; do
-        name=${line%%[[:space:]]*}
-        pars=${recipe_defaults[$scope|$name]:-}
-        for p in ${pars//,/ }; do
-            param_fill "$scope" "$name" "$p" "" || continue
-            # The rendered default is quoted ('' or 'haiku') or bare, and only
-            # this param's own is replaced — another param may end the same way.
-            re="(^| )${p}=('[^']*'|[^ ]*)"
-            [[ "$line" =~ $re ]] || continue
-            line=${line/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]}${p}=${fill}"}
         done
         kept+="$line"$'\n'
     done
     printf -v "$scope" '%s' "${kept%$'\n'}"
+}
+
+run_fills() {
+    local job file job_start job_end
+    # Keep every chooser and its children in the supervisor's process group.
+    set +m
+    for job in "${!fill_chooser[@]}"; do
+        file="$FILL_DIR/$job"
+        (
+            [ "$PROFILE" -eq 0 ] || profile_clock job_start
+            run_just "${fill_scope[job]}" "${fill_chooser[job]}" | head -1 > "$file"
+            if [ "$PROFILE" -eq 1 ]; then
+                profile_clock job_end
+                printf '%d\n' "$(((job_end - job_start) / 1000))" > "$file.ms"
+            fi
+            : > "$file.done"
+        ) &
+    done
+    wait
+}
+
+start_fills() {
+    local flags=$-
+    [ "${#fill_chooser[@]}" -ne 0 ] || return 0
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    set -m
+    run_fills </dev/null >/dev/null 2>&1 & fill_pid=$!
+    [[ "$flags" == *m* ]] || set +m
 }
 
 # Collect recipes: "source recipe  # description"
@@ -447,16 +509,10 @@ drop_missing_repos project
 drop_missing_repos global
 [ "$PROFILE" -eq 0 ] || profile_stage filter
 
-# Say what each row would run with (see annotate_fills). Both scopes' choosers
-# start before either listing is rewritten, so they overlap.
-prime_fills project
-prime_fills global
-[ "$PROFILE" -eq 0 ] || profile_stage spawn
-wait
-[ "$PROFILE" -eq 0 ] || profile_stage wait
-annotate_fills project
-annotate_fills global
-[ "$PROFILE" -eq 0 ] || profile_stage annotate
+prepare_fills project
+prepare_fills global
+start_fills
+[ "$PROFILE" -eq 0 ] || profile_stage prepare
 
 # A recipe identical in both scopes is listed once under global.
 if [ -n "$global" ] && [ -n "$project" ]; then
@@ -490,10 +546,8 @@ if [ -z "$recipes" ] && [ "$PROFILE" -eq 0 ]; then
     exit 0
 fi
 
-# A fill is rarely as wide as the default it replaced, and just padded each
-# scope separately anyway, so the descriptions line up once over the merged
-# listing. Matched on the first run of spaces before a #, and the rest of the
-# line is kept whole — a description may hold one too.
+# Align descriptions across scopes, counting ellipses as one column even in
+# byte-oriented awk.
 recipes=$(printf '%s\n' "$recipes" | awk '
     { head = $0; desc[NR] = ""
       if (match(head, / +# /)) {
@@ -501,9 +555,11 @@ recipes=$(printf '%s\n' "$recipes" | awk '
           head = substr(head, 1, RSTART - 1)
       }
       col[NR] = head
-      if (length(head) > w) w = length(head) }
+      gsub(/…/, ".", head)
+      width[NR] = length(head)
+      if (width[NR] > w) w = width[NR] }
     END { for (i = 1; i <= NR; i++)
-              if (desc[i] != "") printf "%-*s # %s\n", w, col[i], desc[i]
+              if (desc[i] != "") printf "%s%*s # %s\n", col[i], w - width[i], "", desc[i]
               else print col[i] }')
 
 if [ "${#fill_file[@]}" -ne 0 ] && make_fill_dir; then
@@ -518,10 +574,15 @@ fi
 if [ "$PROFILE" -eq 1 ]; then
     profile_stage merge
     printf '%s\n' "${profile_stages[@]}"
-    for job in "${!profile_names[@]}"; do
-        printf 'chooser %s (%d): %s ms\n' "${profile_names[job]}" "${profile_shares[job]}" "$(< "$FILL_DIR/$job.ms")"
-    done
     printf 'total: %d ms\n' "$profile_mark"
+    if [ -n "$fill_pid" ]; then
+        wait "$fill_pid"
+        fill_pid=""
+    fi
+    for job in "${!fill_chooser[@]}"; do
+        printf 'chooser %s %s (%d): %s ms\n' "${fill_scope[job]}" "${fill_chooser[job]}" \
+            "${profile_shares[job]}" "$(< "$FILL_DIR/$job.ms")"
+    done
     exit 0
 fi
 
@@ -555,6 +616,14 @@ else
 fi
 
 params=$(recipe_params "$recipe" "$show")
+
+# Wait only for this recipe's defaults. Ctrl-o then runs its usual choosers.
+defaults=${recipe_defaults[$source|$recipe]:-}
+for name in ${defaults//,/ }; do
+    file=${fill_file[$source|_${recipe}-${name}]:-}
+    [ -z "$file" ] || wait_for_fill "$file"
+done
+stop_fills
 
 args=()
 if [ -n "$params" ]; then

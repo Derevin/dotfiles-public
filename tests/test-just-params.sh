@@ -51,7 +51,7 @@ case "$*" in
                 "_lab-backend":{"name":"_lab-backend","body":[["@lab-backends.sh"]]},
                 "other":{"body":[],"parameters":[{"name":"backend","default":""}]},
                 "_other-backend":{"name":"_other-backend","body":[["@lab-backends.sh"]]},
-                "nocd":{"body":[],"parameters":[{"name":"backend","default":""}]},
+                "nocd":{"body":[],"parameters":[{"name":"label","default":"leave backend=x"},{"name":"backend","default":"hello world"}]},
                 "_nocd-backend":{"name":"_nocd-backend","attributes":["no-cd"],"body":[["@lab-backends.sh"]]},
                 "solo":{"body":[],"parameters":[{"name":"model","default":"haiku"}]},
                 "drop":{"body":[],"parameters":[{"name":"thing","default":null}]},
@@ -65,10 +65,12 @@ case "$*" in
     *--list*)
         # just renders each recipe's params into the row, and pads to align the
         # descriptions.
+        nocd_default='"hello world"'
+        [ "${EXPRESSION_ROW:-}" != 1 ] || nocd_default='env_var_or_default("HOST", env_var("FALLBACK"))'
         [ "$GLOBAL" = 1 ] && printf '%s\n' \
             "lab id backend=''  # A lab recipe" \
             "other backend=''   # Another lab recipe" \
-            "nocd backend=''    # A lab recipe run from the justfile dir" \
+            "nocd label='leave backend=x' backend=$nocd_default # A lab recipe run from the justfile dir" \
             "solo model='haiku' # A solo recipe" \
             "drop thing         # A drop recipe" \
             "imp id             # An implement recipe" \
@@ -76,6 +78,9 @@ case "$*" in
             "notefail           # An inline recipe that fails"
         exit 0 ;;
     *--show*)
+        if [ -n "${SLOW_DIR:-}" ] && [ "${SLOW_CASE:-}" != escape ]; then
+            (sleep 0.1; : > "$SLOW_DIR/release") </dev/null >/dev/null 2>&1 &
+        fi
         case "${*: -1}" in
             lab) printf "lab id backend='':\n    @# host_only\n" ;;
             other) printf "other backend='':\n    @# host_only\n" ;;
@@ -90,11 +95,32 @@ esac
 case "${*: -1}" in
     _lab-backend|_other-backend)
         printf '%s\n' "${*: -1}" >> "${CHOOSER_LOG:-/dev/null}"
+        if [ -n "${SLOW_DIR:-}" ]; then
+            if [ "${*: -1}" = _other-backend ] && [ ! -e "$SLOW_DIR/done" ]; then
+                : > "$SLOW_DIR/reran-early"
+            fi
+            if [ "${SLOW_CASE:-}" = escape ]; then
+                sleep 1 &
+                printf '%s\n' "$$" "$!" > "$SLOW_DIR/pids"
+                wait "$!"
+            else
+                for ((i = 0; i < 100; i++)); do
+                    [ ! -e "$SLOW_DIR/release" ] || break
+                    sleep 0.01
+                done
+            fi
+            : > "$SLOW_DIR/done"
+        fi
         printf '%s\n' host docker coder
         exit 0 ;;
     # Same body as the two above, but no-cd: it runs elsewhere, so it answers apart.
     _nocd-backend)
         printf '%s\n' "${*: -1}" >> "${CHOOSER_LOG:-/dev/null}"
+        if [ -n "${UNRELATED_DIR:-}" ]; then
+            : > "$UNRELATED_DIR/started"
+            sleep 1
+            : > "$UNRELATED_DIR/done"
+        fi
         printf '%s\n' docker host
         exit 0 ;;
 esac
@@ -118,11 +144,33 @@ printf '%s\n' "$*" >> "${FZF_LOG:-/dev/null}"
 # chooser, which takes the top entry.
 case "$*" in
     *--expect=*)
+        cat > "$FZF_LIST"
+        if [ -n "${SLOW_DIR:-}" ]; then
+            if [ -e "$SLOW_DIR/done" ]; then
+                echo ready > "$SLOW_DIR/paint"
+            else
+                echo pending > "$SLOW_DIR/paint"
+            fi
+            if [ "${SLOW_CASE:-}" = escape ]; then
+                printf '%s\n' "${JUST_FILL_INDEX%/*}" > "$SLOW_DIR/cache"
+                for ((i = 0; i < 100; i++)); do
+                    [ ! -s "$SLOW_DIR/pids" ] || break
+                    sleep 0.01
+                done
+                exit 130
+            fi
+        fi
+        if [ -n "${UNRELATED_DIR:-}" ]; then
+            for ((i = 0; i < 100; i++)); do
+                [ ! -e "$UNRELATED_DIR/started" ] || break
+                sleep 0.01
+            done
+        fi
         if [ -n "${FZF_PREVIEW_SCRIPT:-}" ]; then
             bash "$FZF_PREVIEW_SCRIPT" --preview global other > "$FZF_PREVIEW_OUT"
         fi
         printf '%s\n' "${FZF_KEY:-}"
-        tee "$FZF_LIST" | grep -m1 -- "$FZF_PICK" ;;
+        grep -m1 -- "$FZF_PICK" "$FZF_LIST" ;;
     *) head -1 ;;
 esac
 STUB
@@ -140,7 +188,7 @@ profile() {
     PATH="$TMP/bin:$PATH" FZF_LOG="$TMP/profile-fzf" FZF_LIST="$TMP/listing" FZF_PICK=lab \
         bash "$SCRIPT_DIR/../tmux/just.sh" --profile "$@" </dev/null
 }
-profile_labels=$'startup\nlists\ndumps\njq\nfilter\nspawn\nwait\nannotate\nmerge\nchooser global _lab-backend (2)\nchooser global _nocd-backend (1)\ntotal'
+profile_labels=$'startup\nlists\ndumps\njq\nfilter\nprepare\nmerge\ntotal\nchooser global _lab-backend (2)\nchooser global _nocd-backend (1)'
 out=$(profile)
 ok "profile reports contiguous stages and chooser jobs without opening fzf" \
     "$(sed -E 's/: [0-9]+ ms$//' <<< "$out")|$(wc -l < "$TMP/profile-fzf")" "$profile_labels|0"
@@ -154,9 +202,9 @@ ok "profile N runs each listing and summarizes each stage and job" \
     "$profile_labels|6|0"
 
 : > "$TMP/choosers"
-CHOOSER_LOG="$TMP/choosers" run '' other >/dev/null
-ok "identical choosers run once and fill both rows; one differing only in attributes runs apart" \
-    "$(sort "$TMP/choosers" | paste -sd' ')|$(grep -Ec '^(global +lab id|global +other) backend=host' "$TMP/listing")|$(grep -Ec '^global +nocd backend=docker' "$TMP/listing")" "_lab-backend _nocd-backend|2|1"
+CHOOSER_LOG="$TMP/choosers" profile >/dev/null
+ok "identical choosers share a job and different attributes keep a separate job" \
+    "$(sort "$TMP/choosers" | paste -sd' ')" "_lab-backend _nocd-backend"
 
 : > "$TMP/choosers"
 CHOOSER_LOG="$TMP/choosers" FZF_PREVIEW_SCRIPT="$SCRIPT_DIR/../tmux/just.sh" \
@@ -178,15 +226,50 @@ out=$(run '' solo)
 ok "a default with no chooser is passed as written" "$(grep -o 'RUN.*' <<< "$out")" \
     "RUN [-g] [solo] [haiku]"
 
-# The listing is the row that gets read, so the value shows there first. A
-# default with no chooser stays as just rendered it — already what is passed.
-ok "the row names the value enter passes" \
-    "$(grep -c 'lab id backend=host' "$TMP/listing")" 1
+ok "rows mark chooser defaults with an ellipsis" \
+    "$(grep -Ec '^(global +lab id|global +other) backend=…' "$TMP/listing")" 2
+ok "a quoted chooser default is replaced without altering another default" \
+    "$(grep -c "^global *nocd label='leave backend=x' backend=… " "$TMP/listing")" 1
 ok "a default with no chooser is left alone" \
     "$(grep -c "solo model='haiku'" "$TMP/listing")" 1
 # Substituting a value of another width would leave the descriptions ragged.
 ok "the descriptions stay in one column" \
-    "$(awk '{print index($0, "#")}' "$TMP/listing" | sort -u | wc -l)" 1
+    "$(awk '{gsub(/…/, "."); print index($0, "#")}' "$TMP/listing" | sort -u | wc -l)" 1
+EXPRESSION_ROW=1 run '' solo >/dev/null
+ok "a nested default expression is replaced as one argument" \
+    "$(grep -c "^global *nocd label='leave backend=x' backend=… *# " "$TMP/listing")" 1
+
+mkdir "$TMP/slow-preview" "$TMP/slow-enter" "$TMP/slow-optional" "$TMP/slow-escape" "$TMP/unrelated"
+SLOW_DIR="$TMP/slow-preview" FZF_PREVIEW_SCRIPT="$SCRIPT_DIR/../tmux/just.sh" \
+    FZF_PREVIEW_OUT="$TMP/slow-preview/text" run '' other >/dev/null
+ok "the preview waits for a fill still pending when the list opened" \
+    "$(cat "$TMP/slow-preview/paint")|$(grep -o 'enter passes: backend=host' "$TMP/slow-preview/text")" \
+    "pending|enter passes: backend=host"
+
+out=$(SLOW_DIR="$TMP/slow-enter" run '' other)
+ok "Enter before the chooser finishes passes its first line" \
+    "$(cat "$TMP/slow-enter/paint")|$(grep -o 'RUN.*' <<< "$out")" "pending|RUN [-g] [other] [host]"
+
+out=$(SLOW_DIR="$TMP/slow-optional" run ctrl-o other)
+ok "ctrl-o waits for the selected fill before opening its chooser" \
+    "$(cat "$TMP/slow-optional/paint")|$([ -e "$TMP/slow-optional/reran-early" ] && echo early)|$(grep -o 'RUN.*' <<< "$out")" \
+    "pending||RUN [-g] [other] [host]"
+
+out=$(UNRELATED_DIR="$TMP/unrelated" run '' other)
+ok "Enter does not wait for an unrelated chooser" \
+    "$([ -e "$TMP/unrelated/started" ] && echo started)|$([ -e "$TMP/unrelated/done" ] && echo finished)|$(grep -o 'RUN.*' <<< "$out")" \
+    "started||RUN [-g] [other] [host]"
+
+out=$(SLOW_DIR="$TMP/slow-escape" SLOW_CASE=escape run '' other)
+active=0
+while IFS= read -r pid; do
+    state=$(ps -p "$pid" -o stat=)
+    [[ -z "$state" || "$state" == Z* ]] || active=$((active + 1))
+done < "$TMP/slow-escape/pids"
+fill_cache=$(< "$TMP/slow-escape/cache")
+ok "Esc exits with pending fills, stops the chooser group and removes the cache" \
+    "$(cat "$TMP/slow-escape/paint")|$([ -e "$TMP/slow-escape/done" ] && echo finished)|$(wc -l < "$TMP/slow-escape/pids")|$active|$([ -n "$fill_cache" ] && [ ! -e "$fill_cache" ] && echo removed)|$out" \
+    "pending||2|0|removed|"
 
 # And again in the preview, for the recipe under the cursor.
 out=$(PATH="$TMP/bin:$PATH" bash "$SCRIPT_DIR/../tmux/just.sh" --preview global lab)
