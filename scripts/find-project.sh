@@ -61,7 +61,7 @@ done
 # Prefer a symlinked ancestor of $PWD when one resolves to $toplevel, so names
 # like 'myrepo-hwt4' survive across symlinked checkouts.
 logical_top=$PWD
-while [[ -n "$logical_top" && "$logical_top" != / &&
+while [[ "$PWD" != "$toplevel" && -n "$logical_top" && "$logical_top" != / &&
          "$(readlink -f -- "$logical_top" 2>/dev/null)" != "$toplevel" ]]; do
   logical_top=${logical_top%/*}
 done

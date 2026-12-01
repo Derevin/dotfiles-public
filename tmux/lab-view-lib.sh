@@ -8,7 +8,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [[ "${1:-}" == "--help" || "${1:-}" == "-h"
 fi
 
 # Installed scripts share a directory. The repository keeps the libraries apart.
-lab_view_dir=$(dirname "${BASH_SOURCE[0]}")
+lab_view_dir=.
+if [[ ${BASH_SOURCE[0]} == */* ]]; then
+  lab_view_dir=${BASH_SOURCE[0]%/*}
+  lab_view_dir=${lab_view_dir:-/}
+fi
 for lab_lib_dir in "$lab_view_dir" "$lab_view_dir/../scripts" "$lab_view_dir/../public/scripts"; do
   [ -f "$lab_lib_dir/lab-lib.sh" ] && { source "$lab_lib_dir/lab-lib.sh"; break; }
 done

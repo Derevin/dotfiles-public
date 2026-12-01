@@ -31,6 +31,7 @@ done
 ok "an inherited PWD with trailing slashes keeps its checkout name" \
     "$(project_from "$checkout" ///)" mapped
 
+ok "physical checkout root uses its lowercase basename" "$(project_from "$repo")" actual
 ok "unmapped checkout uses its lowercase basename" "$(project_from "$repo/child")" actual
 ln -s "$repo" "$TMP/logical/Fleet-hwt-dev"
 ok "host worktree suffix requires a digit" "$(project_from "$TMP/logical/Fleet-hwt-dev")" fleet-hwt-dev

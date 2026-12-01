@@ -19,7 +19,10 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     exit 0
 fi
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=${BASH_SOURCE[0]}
+[[ "$SCRIPT_DIR" == /* || ( $OSTYPE == msys* && "$SCRIPT_DIR" == [A-Za-z]:/* ) ]] || SCRIPT_DIR=$PWD/$SCRIPT_DIR
+SCRIPT_DIR=${SCRIPT_DIR%/*}
+SCRIPT_DIR=${SCRIPT_DIR:-/}
 source "$SCRIPT_DIR/lab-view-lib.sh" || exit 1
 
 PROJECT=$(lab_project_from_cwd) || exit 0

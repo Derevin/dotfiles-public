@@ -130,7 +130,10 @@ if [ "${1:-}" = --preview ]; then
 fi
 unset JUST_FILL_INDEX
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=${BASH_SOURCE[0]}
+[[ "$SCRIPT_DIR" == /* || ( $OSTYPE == msys* && "$SCRIPT_DIR" == [A-Za-z]:/* ) ]] || SCRIPT_DIR=$PWD/$SCRIPT_DIR
+SCRIPT_DIR=${SCRIPT_DIR%/*}
+SCRIPT_DIR=${SCRIPT_DIR:-/}
 # lab-lib.sh sits beside this script once installed; in the repo the tmux and
 # script helpers are kept apart, and the private tmux scripts a level further.
 for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts" "$SCRIPT_DIR/../public/scripts"; do
@@ -230,10 +233,19 @@ HAVE_JQ=0
 command -v jq >/dev/null 2>&1 && HAVE_JQ=1
 declare -A recipe_req recipe_body recipe_json recipe_pick recipe_defaults recipe_source recipe_alias
 
+# The listing passes skip empty lines. Split on newlines with globbing disabled.
+split_listing() {
+    local IFS=$'\n' flags=$-
+    set -f
+    rows=($1)
+    [[ "$flags" == *f* ]] || set +f
+}
+
 drop_missing_repos() {
-    local scope="$1" listing="$2" line name show repo kept=""
-    while IFS= read -r line; do
-        [ -z "$line" ] && continue
+    local scope="$1" line name show repo kept=""
+    local -a rows
+    split_listing "${!scope}"
+    for line in "${rows[@]}"; do
         name=${line%%[[:space:]]*}
         if [ "$HAVE_JQ" -eq 1 ]; then
             repo=${recipe_req[$scope|$name]:-}
@@ -250,8 +262,8 @@ drop_missing_repos() {
             continue
         fi
         kept+="$line"$'\n'
-    done <<< "$listing"
-    printf '%s' "${kept%$'\n'}"
+    done
+    printf -v "$scope" '%s' "${kept%$'\n'}"
 }
 
 # just renders a recipe's params into the listing, so the row for a lab reads
@@ -270,9 +282,10 @@ make_fill_dir() {
 # Start each distinct chooser once per scope, all in parallel — each costs a just
 # startup. Choosers alike but for name and doc share one run and its fill.
 prime_fills() {
-    local scope="$1" listing="$2" line name pars p chooser body key body_key file job
-    while IFS= read -r line; do
-        [ -z "$line" ] && continue
+    local scope="$1" line name pars p chooser body key body_key file job
+    local -a rows
+    split_listing "${!scope}"
+    for line in "${rows[@]}"; do
         name=${line%%[[:space:]]*}
         pars=${recipe_defaults[$scope|$name]:-}
         for p in ${pars//,/ }; do
@@ -310,13 +323,14 @@ prime_fills() {
                 run_just "$scope" "$chooser" 2>/dev/null | head -1 > "$file" &
             fi
         done
-    done <<< "$listing"
+    done
 }
 
 annotate_fills() {
     local scope="$1" line name pars p fill re kept=""
-    while IFS= read -r line; do
-        [ -z "$line" ] && continue
+    local -a rows
+    split_listing "${!scope}"
+    for line in "${rows[@]}"; do
         name=${line%%[[:space:]]*}
         pars=${recipe_defaults[$scope|$name]:-}
         for p in ${pars//,/ }; do
@@ -328,7 +342,7 @@ annotate_fills() {
             line=${line/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]}${p}=${fill}"}
         done
         kept+="$line"$'\n'
-    done <<< "${!scope}"
+    done
     printf -v "$scope" '%s' "${kept%$'\n'}"
 }
 
@@ -429,14 +443,14 @@ fi
 [ "$PROFILE" -eq 0 ] || profile_stage jq
 
 # Drop recipes that require an absent ~/repos/<name> (see drop_missing_repos).
-project=$(drop_missing_repos project "$project")
-global=$(drop_missing_repos global "$global")
+drop_missing_repos project
+drop_missing_repos global
 [ "$PROFILE" -eq 0 ] || profile_stage filter
 
 # Say what each row would run with (see annotate_fills). Both scopes' choosers
 # start before either listing is rewritten, so they overlap.
-prime_fills project "$project"
-prime_fills global "$global"
+prime_fills project
+prime_fills global
 [ "$PROFILE" -eq 0 ] || profile_stage spawn
 wait
 [ "$PROFILE" -eq 0 ] || profile_stage wait
@@ -461,13 +475,13 @@ if [ -n "$global" ] && [ -n "$project" ]; then
 fi
 
 if [ -n "$project" ]; then
-    recipes=$(echo "$project" | sed 's/^/project  /')
+    recipes="project  ${project//$'\n'/$'\n'project  }"
 fi
 if [ -n "$global" ]; then
     if [ -n "$recipes" ]; then
         recipes="$recipes"$'\n'
     fi
-    recipes="${recipes}$(echo "$global" | sed 's/^/global   /')"
+    recipes+="global   ${global//$'\n'/$'\n'global   }"
 fi
 
 if [ -z "$recipes" ] && [ "$PROFILE" -eq 0 ]; then
