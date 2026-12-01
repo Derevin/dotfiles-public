@@ -389,6 +389,22 @@ ok "quadrant 2 is top-right"    "$(qpos 2)" "top right"
 ok "quadrant 3 is bottom-left"  "$(qpos 3)" "bottom left"
 ok "quadrant 4 is bottom-right" "$(qpos 4)" "bottom right"
 
+# --- --all also opens every other saved window --------------------------------
+# The `labs` rows above belong to windows still open, so --all leaves them be;
+# `spare` is saved but closed, so it gets a window of its own. Focus stays on the
+# window asked for.
+printf 'spare\t2\tgone-lab\n' >> "$TMP/state/widget.tsv"
+count_windows() { tmux list-windows -t t -F '#{window_name}' | grep -cx "$1"; }
+ALL=$(new_pane)
+LABS_BEFORE=$(count_windows labs)
+tmux run-shell -t "$ALL" "launchpad.sh $TMP/Widget --window primary --all"
+ok "--all opens a saved window that is closed" "$(count_windows spare)" 1
+ok "--all builds the saved window's quadrants" \
+    "$(tmux list-panes -t t:spare -F '#{@quadrant}' 2>/dev/null | sort | tr '\n' ' ')" "1 2 3 4 "
+ok "--all leaves an open saved window be" "$(count_windows labs)" "$LABS_BEFORE"
+ok "--all keeps focus on the window asked for" \
+    "$(tmux display-message -t t -p '#{window_name}')" primary
+
 # --- the dotfiles workspace resumes each pane by default ----------------------
 # workspace-dotfiles.sh appends --continue unless --fresh is passed; in extra-repo
 # mode both the dotfiles pane and the extra repo's pane get it. run-shell sets

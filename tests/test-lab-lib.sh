@@ -222,6 +222,9 @@ lab_state_put proj labs 3 hlab-tmp1
 lab_state_put proj labs2 1 clab-007-y
 ok "rows of one window" "$(lab_state_rows proj labs | tr '\t' ' ' | tr '\n' ';')" \
     "1 dlab-238-x;3 hlab-tmp1;"
+lab_state_put proj labs10 2 hlab-tmp2
+ok "windows in number order, once each" "$(lab_state_windows proj | tr '\n' ' ')" "labs labs2 labs10 "
+lab_state_drop proj labs10 2
 # Re-attaching a quadrant replaces its row rather than adding a second.
 lab_state_put proj labs 1 clab-007-y
 ok "put replaces" "$(lab_state_rows proj labs | wc -l)" 2

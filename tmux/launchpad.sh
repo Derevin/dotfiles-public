@@ -11,30 +11,33 @@
 # Four quadrants is the cap, and they are @unclosable: a quadrant changes what
 # it shows, not whether it exists.
 #
-# Usage: launchpad.sh <checkout> [--window NAME]
+# --all also opens every other window with saved placements that isn't open, so
+# labs put in labs2, labs3, … come back too. Focus stays on the first window.
+#
+# Usage: launchpad.sh <checkout> [--window NAME] [--all]
 set -euo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     echo "Open a 2x2 lab window of launchpads for a project, then restore its labs."
-    echo "Usage: launchpad.sh <checkout> [--window NAME]"
+    echo "Usage: launchpad.sh <checkout> [--window NAME] [--all]"
     exit 0
 fi
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# lab-lib.sh sits beside this script once installed; in the repo the tmux and
-# script helpers are kept apart, and the private tmux scripts a level further.
-for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts" "$SCRIPT_DIR/../public/scripts"; do
-    [ -f "$d/lab-lib.sh" ] && { source "$d/lab-lib.sh"; break; }
-done
-# A miss is otherwise silent: every lab_* call expands to nothing and the caller
-# degrades instead of stopping — a pane with no Claude, a recipe on the host.
-declare -F lab_resolve >/dev/null || { echo "launchpad.sh: cannot find lab-lib.sh" >&2; exit 1; }
+source "$SCRIPT_DIR/lab-view-lib.sh"
 
 DIR="${1:-}"
 [ -d "$DIR" ] || { echo "launchpad: no checkout at '${DIR}'" >&2; exit 1; }
 shift
 WINDOW="labs"
-[ "${1:-}" = "--window" ] && { WINDOW="${2:-labs}"; shift 2; }
+ALL=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --window) WINDOW="${2:?launchpad: --window needs a name}"; shift 2 ;;
+        --all) ALL=1; shift ;;
+        *) echo "launchpad: unknown argument '$1'" >&2; exit 2 ;;
+    esac
+done
 
 PROJECT=$(cd "$DIR" && find-project.sh) || { echo "launchpad: cannot name the project at $DIR" >&2; exit 1; }
 
@@ -56,34 +59,49 @@ else
     tmux rename-window -t "${WINDOW}:1" "$WINDOW"
 fi
 
-W=$(tmux display-message -p '#{session_name}' 2>/dev/null || echo "$WINDOW")
-W="${W}:${WINDOW}"
-tmux setw -t "$W" automatic-rename off
-# Row-based 2x2 so the horizontal mid-line is shared and up/down resize moves
-# both columns together. Spatial: 1 TL, 2 TR, 3 BL, 4 BR (row-first). Pane ids,
-# not indices — tmux renumbers indices by position as panes are added.
-TL=$(tmux display-message -t "$W.1" -p '#{pane_id}')
-BL=$(tmux split-window -v -c "$DIR" -t "$TL" -P -F '#{pane_id}')
-TR=$(tmux split-window -h -c "$DIR" -t "$TL" -P -F '#{pane_id}')
-BR=$(tmux split-window -h -c "$DIR" -t "$BL" -P -F '#{pane_id}')
+SESSION=$(tmux display-message -p '#{session_name}' 2>/dev/null || echo "$WINDOW")
 
-q=1
-for ID in "$TL" "$TR" "$BL" "$BR"; do
-    tmux set-option -pt "$ID" @unclosable 1
-    tmux set-option -pt "$ID" @quadrant "$q"
-    q=$((q + 1))
-done
+# build <name> — split the window into quadrants, then restore its labs.
+build() {
+    local w="$SESSION:$1" tl tr bl br id q=1
+    tmux setw -t "$w" automatic-rename off
+    # Row-based 2x2 so the horizontal mid-line is shared and up/down resize moves
+    # both columns together. Spatial: 1 TL, 2 TR, 3 BL, 4 BR (row-first). Pane
+    # ids, not indices — tmux renumbers indices by position as panes are added.
+    tl=$(tmux display-message -t "$w.1" -p '#{pane_id}')
+    bl=$(tmux split-window -v -c "$DIR" -t "$tl" -P -F '#{pane_id}')
+    tr=$(tmux split-window -h -c "$DIR" -t "$tl" -P -F '#{pane_id}')
+    br=$(tmux split-window -h -c "$DIR" -t "$bl" -P -F '#{pane_id}')
 
-# @split-dir per row: top quadrants split upward, bottom downward — each away
-# from the shared mid-line.
-tmux set-option -pt "$TL" @split-dir up
-tmux set-option -pt "$TR" @split-dir up
-tmux set-option -pt "$BL" @split-dir down
-tmux set-option -pt "$BR" @split-dir down
+    for id in "$tl" "$tr" "$bl" "$br"; do
+        tmux set-option -pt "$id" @unclosable 1
+        tmux set-option -pt "$id" @quadrant "$q"
+        q=$((q + 1))
+    done
 
-lab-restore.sh "$PROJECT" "$WINDOW"
+    # @split-dir per row: top quadrants split upward, bottom downward — each
+    # away from the shared mid-line.
+    tmux set-option -pt "$tl" @split-dir up
+    tmux set-option -pt "$tr" @split-dir up
+    tmux set-option -pt "$bl" @split-dir down
+    tmux set-option -pt "$br" @split-dir down
 
-tmux select-pane -t "$TL"
+    lab-restore.sh "$PROJECT" "$1"
+    tmux select-pane -t "$tl"
+}
+
+build "$WINDOW"
+
+# An open window already shows its labs, so only closed ones are opened. -d
+# keeps focus on the first.
+if [[ -n "$ALL" ]]; then
+    OPEN=$(tmux list-windows -t "$SESSION:" -F '#{window_name}')
+    while read -r NAME; do
+        grep -qxF -- "$NAME" <<<"$OPEN" && continue
+        tmux new-window -d -t "$SESSION:" -n "$NAME" -c "$DIR"
+        build "$NAME"
+    done < <(lab_state_windows "$PROJECT")
+fi
 
 if [[ -z "${TMUX:-}" ]]; then
     exec tmux attach-session -t "$WINDOW"

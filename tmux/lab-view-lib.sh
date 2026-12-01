@@ -115,6 +115,13 @@ lab_state_rename() {
   mv "$tmp" "$f"
 }
 
+# lab_state_windows <project> — every window holding a row, labs before labs2.
+lab_state_windows() {
+  local f; f=$(lab_state_file "$1")
+  [ -f "$f" ] || return 0
+  cut -f1 "$f" | sort -uV
+}
+
 # lab_state_rows <project> <window> — the (quadrant, lab) rows of one window.
 lab_state_rows() {
   local f; f=$(lab_state_file "$1")
