@@ -44,17 +44,30 @@ lab_conf_load() {
   LAB_PROJECTS=${LAB_PROJECTS% }
 }
 
-# lab_conf_key <PROJECT_KEY> <SUFFIX> — print one config value ("" if unset).
+# lab_conf_key <PROJECT_KEY> <SUFFIX> [out-var] — read one config value.
 lab_conf_key() {
-  local var="LAB_${1}_${2}"
-  printf '%s' "${!var:-}"
+  local var="LAB_${1}_${2}" value
+  value=${!var:-}
+  if [ "$#" -eq 3 ]; then
+    # Match the trailing-newline trimming of command substitution.
+    printf -v "$3" '%s' "${value%"${value##*[!$'\n']}"}"
+  else
+    printf '%s' "$value"
+  fi
 }
 
-# lab_project_key <project> — the config-key spelling of a project name:
+# lab_project_key <project> [out-var] — the config-key spelling of a project name:
 # uppercased with non-alphanumerics mapped to _, since find-project.sh output is
 # not guaranteed to be a shell identifier.
 lab_project_key() {
-  printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_'
+  local LC_ALL=C project_key=${1}
+  project_key=${project_key^^}
+  project_key=${project_key//[!A-Z0-9]/_}
+  if [ "$#" -eq 2 ]; then
+    printf -v "$2" '%s' "$project_key"
+  else
+    printf '%s' "$project_key"
+  fi
 }
 
 # lab_project_load <PROJECT_KEY> [cwd-project] — set a project's values:
@@ -67,11 +80,11 @@ lab_project_load() {
   local key=$1
   lab_conf_load
   LAB_PROJECT_KEY=$key
-  LAB_CHECKOUT=$(lab_conf_key "$key" CHECKOUT)
-  LAB_PREFIX=$(lab_conf_key "$key" CONTAINER_PREFIX)
-  LAB_PROVISIONER=$(lab_conf_key "$key" PROVISIONER)
-  LAB_BASE_OVERRIDE=$(lab_conf_key "$key" BASE)
-  LAB_DEFAULT_BACKEND=$(lab_conf_key "$key" BACKEND)
+  lab_conf_key "$key" CHECKOUT LAB_CHECKOUT
+  lab_conf_key "$key" CONTAINER_PREFIX LAB_PREFIX
+  lab_conf_key "$key" PROVISIONER LAB_PROVISIONER
+  lab_conf_key "$key" BASE LAB_BASE_OVERRIDE
+  lab_conf_key "$key" BACKEND LAB_DEFAULT_BACKEND
   if [ -z "$LAB_CHECKOUT" ]; then
     LAB_CHECKOUT=$(lab_cwd_checkout "$key" "${2:-}") || {
       echo "lab: '$(printf '%s' "$key" | tr '[:upper:]' '[:lower:]')' is not in $LAB_CONF, and its checkout cannot be found from $PWD" >&2
@@ -88,9 +101,10 @@ lab_project_load() {
 # than the toplevel: inside a lab the toplevel is the lab, and a lab made from
 # there has to land beside the repo, not beside the lab.
 lab_cwd_checkout() {
-  local here=${2:-}
+  local here=${2:-} key
   [ -n "$here" ] || here=$(lab_project_from_cwd) || return 1
-  [ "$(lab_project_key "$here")" = "$1" ] || return 1
+  lab_project_key "$here" key
+  [ "$key" = "$1" ] || return 1
   lab_here_checkout
 }
 
@@ -329,11 +343,12 @@ lab_resolve() {
   LAB_CONTAINER="${LAB_PREFIX}${name}"
 }
 
-# lab_project_paths <project> — the same config lookup keyed by project name
-# rather than by lab name, for the scripts that start from a cwd.
+# lab_project_paths <project> [cwd-project] — load config by project name.
 lab_project_paths() {
+  local key
   LAB_PROJECT="$1"
-  lab_project_load "$(lab_project_key "$1")"
+  lab_project_key "$1" key
+  lab_project_load "$key" "${2:-}"
 }
 
 # lab_backend_fallback [backend] — a supplied backend, else the project's

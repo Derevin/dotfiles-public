@@ -3,8 +3,30 @@
 
 if [[ "${1:-}" == "--help" ]]; then
     echo "Fuzzy just-recipe picker merging project and global justfiles."
-    echo "Usage: just.sh"
+    echo "Usage: just.sh [--profile]"
     exit 0
+fi
+
+PROFILE=0
+if [ "${1:-}" = --profile ]; then
+    PROFILE=1
+    declare -a profile_names=() profile_shares=()
+    profile_clock() {
+        local stamp=${EPOCHREALTIME:-}
+        [ -n "$stamp" ] || stamp=$(date +%s.%6N)
+        # The separator follows LC_NUMERIC: a comma under cs_CZ.
+        printf -v "$1" '%s' "${stamp//[.,]/}"
+    }
+
+    profile_stage() {
+        local now
+        profile_clock now
+        printf '%s: %d ms\n' "$1" "$(((now - profile_mark) / 1000))"
+        profile_mark=$now
+    }
+
+    profile_clock profile_start
+    profile_mark=$profile_start
 fi
 
 # Check dependencies
@@ -13,7 +35,7 @@ if ! command -v just >/dev/null 2>&1; then
     read -n1
     exit 1
 fi
-if ! command -v fzf >/dev/null 2>&1; then
+if [ "$PROFILE" -eq 0 ] && ! command -v fzf >/dev/null 2>&1; then
     echo "fzf not found — install from https://github.com/junegunn/fzf/releases"
     read -n1
     exit 1
@@ -31,34 +53,21 @@ recipe_params() {
         sed -n 's/^[^ ]* \(.*\):$/\1/p' | tr ' ' '\n' | grep -v '^[[:space:]]*$'
 }
 
-# The value a defaulted param is filled with when nothing asks: the chooser's
-# first line, since a chooser leads with the answer it would pick, else the
-# default the recipe itself names. The value goes to stdout either way; the exit
-# status says whether a chooser answered, so the listing and the preview rewrite
-# only what they would change.
-#
-# One run per chooser, keyed on its body where the dump knows it: the three lab
-# recipes name three choosers running one script, and the listing would
-# otherwise run it once per row.
-declare -A fill_cache fill_file
+# Set $fill to the chooser's first line, else to the default and return 1 —
+# callers rewrite only what a chooser answered.
+declare -A fill_file
 param_fill() {
-    local scope=$1 recipe=$2 name=$3 default=$4 chooser="_${2}-${3}" body key
-    if [ "$scope" = global ]; then body=${g_body[$chooser]:-}; else body=${p_body[$chooser]:-}; fi
-    key="$scope|${body:-$chooser}"
-    if [ -z "${fill_cache[$key]+x}" ]; then
-        # Primed and waited for, so an empty file is an answer of none rather
-        # than one still coming.
-        if [ -f "${fill_file[$key]:-/nonexistent}" ]; then
-            fill_cache[$key]=$(< "${fill_file[$key]}")
-        else
-            fill_cache[$key]=$(run_just "$scope" "$chooser" 2>/dev/null | head -1)
-        fi
+    local chooser="_${2}-${3}" file
+    local key="$1|$chooser"
+    fill=""
+    if [ -n "${fill_file[$key]+x}" ]; then
+        file=${fill_file[$key]}
+        [ -z "$file" ] || IFS= read -r fill < "$file"
+    else
+        fill=$(run_just "$1" "$chooser" 2>/dev/null | head -1)
     fi
-    if [ -n "${fill_cache[$key]}" ]; then
-        printf '%s' "${fill_cache[$key]}"
-        return 0
-    fi
-    printf '%s' "$default"
+    [ -n "$fill" ] && return 0
+    fill=$4
     return 1
 }
 
@@ -69,6 +78,11 @@ param_fill() {
 if [ "${1:-}" = --preview ]; then
     show=$(run_just "${2:-}" --show "${3:-}" 2>/dev/null) || exit 0
     printf '%s\n' "$show"
+    if [ -r "${JUST_FILL_INDEX:-}" ]; then
+        while IFS=$'\t' read -r key job; do
+            fill_file[$key]=${job:+"${JUST_FILL_INDEX%/*}/$job"}
+        done < "$JUST_FILL_INDEX"
+    fi
     fills=""
     while IFS= read -r param; do
         [[ "$param" == [\*+\$]* ]] && continue
@@ -76,11 +90,12 @@ if [ "${1:-}" = --preview ]; then
         name="${param%%=*}"
         # Only a chooser's answer is worth a line: a default with nothing behind
         # it is already shown, in the header, exactly as it will be passed.
-        fill=$(param_fill "$2" "$3" "$name" "") && fills+=" ${name}=${fill}"
+        param_fill "$2" "$3" "$name" "" && fills+=" ${name}=${fill}"
     done < <(recipe_params "${3:-}" "$show")
     [ -n "$fills" ] && printf '\nenter passes:%s   (ctrl-o to choose)\n' "$fills"
     exit 0
 fi
+unset JUST_FILL_INDEX
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # lab-lib.sh sits beside this script once installed; in the repo the tmux and
@@ -180,7 +195,7 @@ pane_busy() {
 # make the listing visibly slow. Without jq, fall back to per-recipe shows.
 HAVE_JQ=0
 command -v jq >/dev/null 2>&1 && HAVE_JQ=1
-declare -A p_req p_body p_par p_pick g_req g_body g_par g_pick
+declare -A recipe_req recipe_body recipe_json recipe_pick recipe_defaults recipe_source recipe_alias
 
 drop_missing_repos() {
     local scope="$1" listing="$2" line name show repo kept=""
@@ -188,7 +203,7 @@ drop_missing_repos() {
         [ -z "$line" ] && continue
         name=${line%%[[:space:]]*}
         if [ "$HAVE_JQ" -eq 1 ]; then
-            if [ "$scope" = global ]; then repo=${g_req[$name]:-}; else repo=${p_req[$name]:-}; fi
+            repo=${recipe_req[$scope|$name]:-}
             [ "$repo" = "-" ] && repo=""
         else
             if [ "$scope" = global ]; then
@@ -211,37 +226,68 @@ drop_missing_repos() {
 # the chooser's answer there instead: the row is what gets read, and the preview
 # is a second look. A default with no chooser behind it is left as just wrote
 # it, being already what will be passed.
-# Start every chooser the listing needs, all at once. Each costs a just startup
-# on top of its own work, and run one after another they are the slowest thing
-# between M-j and the picker. Keyed on the body, so the three lab recipes naming
-# one script start it once.
+declare -A fill_job
+FILL_DIR=""
+make_fill_dir() {
+    [ -z "$FILL_DIR" ] || return 0
+    FILL_DIR=$(mktemp -d) || return 1
+    trap 'rm -rf "$FILL_DIR"' EXIT
+}
+
+# Start each distinct chooser once per scope, all in parallel — each costs a just
+# startup. Choosers alike but for name and doc share one run and its fill.
 prime_fills() {
-    local scope="$1" listing="$2" line name pars p chooser body key
+    local scope="$1" listing="$2" line name pars p chooser body key body_key file job
     while IFS= read -r line; do
         [ -z "$line" ] && continue
         name=${line%%[[:space:]]*}
-        if [ "$scope" = global ]; then pars=${g_par[$name]:-}; else pars=${p_par[$name]:-}; fi
+        pars=${recipe_defaults[$scope|$name]:-}
         for p in ${pars//,/ }; do
             chooser="_${name}-${p}"
-            if [ "$scope" = global ]; then body=${g_body[$chooser]:-}; else body=${p_body[$chooser]:-}; fi
-            [ -n "$body" ] || continue
-            key="$scope|$body"
-            [ -n "${fill_file[$key]+x}" ] && continue
-            [ -n "$FILL_DIR" ] || { FILL_DIR=$(mktemp -d); trap 'rm -rf "$FILL_DIR"' EXIT; }
-            fill_file[$key]="$FILL_DIR/${#fill_file[@]}"
-            run_just "$scope" "$chooser" 2>/dev/null | head -1 > "${fill_file[$key]}" &
+            key="$scope|$chooser"
+            body=${recipe_body[$key]:-}
+            if [ -z "$body" ] && [ -z "${recipe_alias[$key]:-}" ]; then
+                fill_file[$key]=""
+                continue
+            fi
+            body_key="$scope|${body:-$chooser}"
+            if [ -n "${fill_job[$body_key]+x}" ]; then
+                job=${fill_job[$body_key]}
+                fill_file[$key]="$FILL_DIR/$job"
+                if [ "$PROFILE" -eq 1 ]; then
+                    profile_shares[job]=$((profile_shares[job] + 1))
+                fi
+                continue
+            fi
+            make_fill_dir || return 1
+            job=${#fill_job[@]}
+            file="$FILL_DIR/$job"
+            fill_job[$body_key]=$job
+            fill_file[$key]=$file
+            if [ "$PROFILE" -eq 1 ]; then
+                profile_names[job]="$scope $chooser"
+                profile_shares[job]=1
+                (
+                    profile_clock job_start
+                    run_just "$scope" "$chooser" 2>/dev/null | head -1 > "$file"
+                    profile_clock job_end
+                    printf '%d\n' "$(((job_end - job_start) / 1000))" > "$file.ms"
+                ) &
+            else
+                run_just "$scope" "$chooser" 2>/dev/null | head -1 > "$file" &
+            fi
         done
     done <<< "$listing"
 }
 
 annotate_fills() {
-    local scope="$1" listing="$2" line name pars p fill re kept=""
+    local scope="$1" line name pars p fill re kept=""
     while IFS= read -r line; do
         [ -z "$line" ] && continue
         name=${line%%[[:space:]]*}
-        if [ "$scope" = global ]; then pars=${g_par[$name]:-}; else pars=${p_par[$name]:-}; fi
+        pars=${recipe_defaults[$scope|$name]:-}
         for p in ${pars//,/ }; do
-            fill=$(param_fill "$scope" "$name" "$p" "") || continue
+            param_fill "$scope" "$name" "$p" "" || continue
             # The rendered default is quoted ('' or 'haiku') or bare, and only
             # this param's own is replaced — another param may end the same way.
             re="(^| )${p}=('[^']*'|[^ ]*)"
@@ -249,8 +295,8 @@ annotate_fills() {
             line=${line/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]}${p}=${fill}"}
         done
         kept+="$line"$'\n'
-    done <<< "$listing"
-    printf '%s' "${kept%$'\n'}"
+    done <<< "${!scope}"
+    printf -v "$scope" '%s' "${kept%$'\n'}"
 }
 
 # Collect recipes: "source recipe  # description"
@@ -264,35 +310,54 @@ recipes=""
 strip_directives='s/[[:space:]]+#[[:space:]]*(background_takeover|background|host_only|inline)$//'
 project=$(just --list --list-heading '' --list-prefix '' 2>/dev/null | sed -E "$strip_directives")
 global=$(just -g --list --list-heading '' --list-prefix '' 2>/dev/null | sed -E "$strip_directives")
+[ "$PROFILE" -eq 0 ] || profile_stage lists
 
 if [ "$HAVE_JQ" -eq 1 ]; then
-    # name<TAB>requires-repo(or -)<TAB>compact recipe JSON; the JSON doubles as
-    # recipe identity for dedup (tojson escapes tabs/newlines, so TSV stays sane)
-    dump_meta='.recipes | to_entries[] | [.key,
-        ([.value.body[][]? | strings
-          | capture("^\\s*@?#\\s*requires-repo\\s+(?<r>\\S+)").r] | first // "-"),
-        (.value | tojson),
-        ([.value.body[][]? | strings | test("^\\s*@?#\\s*picker\\b")] | any),
-        ([.value.parameters[]? | select(.default != null) | .name] | join(","))] | @tsv'
+    dump_meta='def meta($scope):
+        (.aliases // {} | keys[] | [$scope, "alias", .] | @tsv),
+        (.recipes // {} | to_entries[] | [$scope, "recipe", .key,
+            ([.value.body[][]? | strings
+              | capture("^\\s*@?#\\s*requires-repo\\s+(?<r>\\S+)").r] | first // "-"),
+            (.value | del(.name, .namepath, .doc) | tojson),
+            (.value | tojson),
+            ([.value.body[][]? | strings | test("^\\s*@?#\\s*picker\\b")] | any),
+            ([.value.parameters[]? | select(.default != null) | .name] | join(","))] | @tsv);
+        split("\u0000") |
+            (.[0] | fromjson? // {}) as $project |
+            (.[1] | fromjson? // {}) as $global |
+            (["project", "source", $project.source] | @tsv),
+            (["global", "source", $global.source] | @tsv),
+            (if ($project.source // "") == "" or $project.source != $global.source
+             then $project | meta("project") else empty end),
+            ($global | meta("global"))'
     pdump=$(just --dump --dump-format json 2>/dev/null)
     gdump=$(just -g --dump --dump-format json 2>/dev/null)
-    # params is read last because it is the one field that can be empty, and IFS=tab
-    # is whitespace: read collapses adjacent tabs, so an empty field mid-row would
-    # swallow the one after it. Keep the empty-able field trailing.
-    while IFS=$'\t' read -r n r b pk pars; do p_req[$n]=$r; p_body[$n]=$b; p_par[$n]=$pars; p_pick[$n]=$pk; done \
-        < <(jq -r "$dump_meta" <<<"$pdump" 2>/dev/null)
-    while IFS=$'\t' read -r n r b pk pars; do g_req[$n]=$r; g_body[$n]=$b; g_par[$n]=$pars; g_pick[$n]=$pk; done \
-        < <(jq -r "$dump_meta" <<<"$gdump" 2>/dev/null)
+    # tojson keeps tabs/newlines out of fields. IFS=tab merges adjacent tabs, so
+    # the one empty-able field (defaults) stays last.
+    while IFS=$'\t' read -r scope kind name req body json pick defaults; do
+        if [ "$kind" = source ]; then
+            recipe_source[$scope]=$name
+            continue
+        fi
+        key="$scope|$name"
+        if [ "$kind" = alias ]; then
+            recipe_alias[$key]=1
+            continue
+        fi
+        recipe_req[$key]=$req
+        recipe_body[$key]=$body
+        recipe_json[$key]=$json
+        recipe_pick[$key]=$pick
+        recipe_defaults[$key]=$defaults
+    done < <(printf '%s\0%s' "$pdump" "$gdump" | jq -Rsr "$dump_meta" 2>/dev/null)
 
     # A dir without its own justfile resolves the project scope to ~/.justfile
     # itself — drop the whole project side up front rather than discovering
     # per-recipe that everything is a duplicate.
-    if [ -n "$project" ]; then
-        psrc=$(jq -r '.source // empty' <<<"$pdump" 2>/dev/null)
-        gsrc=$(jq -r '.source // empty' <<<"$gdump" 2>/dev/null)
-        [ -n "$psrc" ] && [ "$psrc" = "$gsrc" ] && project=""
-    fi
+    psrc=${recipe_source[project]:-}
+    [ -n "$psrc" ] && [ "$psrc" = "${recipe_source[global]:-}" ] && project=""
 fi
+[ "$PROFILE" -eq 0 ] || profile_stage dumps+jq
 
 # Drop recipes that require an absent ~/repos/<name> (see drop_missing_repos).
 project=$(drop_missing_repos project "$project")
@@ -300,21 +365,28 @@ global=$(drop_missing_repos global "$global")
 
 # Say what each row would run with (see annotate_fills). Both scopes' choosers
 # start before either listing is rewritten, so they overlap.
-FILL_DIR=""
 prime_fills project "$project"
 prime_fills global "$global"
 wait
-project=$(annotate_fills project "$project")
-global=$(annotate_fills global "$global")
+if [ "$PROFILE" -eq 1 ]; then
+    for job in "${!profile_names[@]}"; do
+        printf 'chooser %s (%d): %s ms\n' "${profile_names[job]}" "${profile_shares[job]}" "$(< "$FILL_DIR/$job.ms")"
+    done
+    profile_clock profile_mark
+fi
+annotate_fills project
+annotate_fills global
+[ "$PROFILE" -eq 0 ] || profile_stage annotate
 
-# Deduplicate: if a recipe name appears in both and the body is identical, drop from project (global wins)
+# A recipe identical in both scopes is listed once under global.
 if [ -n "$global" ] && [ -n "$project" ]; then
     dupes=$(comm -12 \
         <(echo "$project" | awk '{print $1}' | sort) \
         <(echo "$global"  | awk '{print $1}' | sort))
     for name in $dupes; do
         if [ "$HAVE_JQ" -eq 1 ]; then
-            [ -n "${p_body[$name]:-}" ] && [ "${p_body[$name]:-}" = "${g_body[$name]:-}" ] || continue
+            [ -n "${recipe_json[project|$name]:-}" ] &&
+                [ "${recipe_json[project|$name]}" = "${recipe_json[global|$name]:-}" ] || continue
         else
             [ "$(just --show "$name" 2>/dev/null)" = "$(just -g --show "$name" 2>/dev/null)" ] || continue
         fi
@@ -332,7 +404,7 @@ if [ -n "$global" ]; then
     recipes="${recipes}$(echo "$global" | sed 's/^/global   /')"
 fi
 
-if [ -z "$recipes" ]; then
+if [ -z "$recipes" ] && [ "$PROFILE" -eq 0 ]; then
     echo "No recipes found (no justfile in current dir, no ~/.justfile)"
     read -n1
     exit 0
@@ -353,6 +425,21 @@ recipes=$(printf '%s\n' "$recipes" | awk '
     END { for (i = 1; i <= NR; i++)
               if (desc[i] != "") printf "%-*s # %s\n", w, col[i], desc[i]
               else print col[i] }')
+
+if [ "${#fill_file[@]}" -ne 0 ] && make_fill_dir; then
+    JUST_FILL_INDEX="$FILL_DIR/preview.tsv"
+    for key in "${!fill_file[@]}"; do
+        file=${fill_file[$key]}
+        printf '%s\t%s\n' "$key" "${file##*/}"
+    done > "$JUST_FILL_INDEX"
+    export JUST_FILL_INDEX
+fi
+
+if [ "$PROFILE" -eq 1 ]; then
+    profile_mark=$profile_start
+    profile_stage total
+    exit 0
+fi
 
 # fzf picker with preview. Ties break on match position, then on input order
 # (alphabetical), never on line length: names are padded to one width, so length
@@ -408,7 +495,8 @@ if [ -n "$params" ]; then
         # one likely outcome. ctrl-o on the recipe is where the other answers
         # live — for an empty default, the recipe's own fallback decides.
         if [ "$has_default" -eq 1 ] && [ "$ASK_OPTIONAL" -eq 0 ]; then
-            args+=("$(param_fill "$source" "$recipe" "$name" "$default")")
+            param_fill "$source" "$recipe" "$name" "$default"
+            args+=("$fill")
             continue
         fi
 
@@ -425,7 +513,7 @@ if [ -n "$params" ]; then
         # chosen value; run it attached to the popup and take its stdout. Piping
         # it into fzf like a value list would make the user pick twice.
         if [ "$HAVE_JQ" -eq 1 ]; then
-            if [ "$source" = "global" ]; then is_pick=${g_pick[$chooser]:-}; else is_pick=${p_pick[$chooser]:-}; fi
+            is_pick=${recipe_pick[$source|$chooser]:-}
         elif [ "$source" = "global" ]; then
             just -g --show "$chooser" 2>/dev/null | grep -qE '^\s*@?#\s*picker\b' && is_pick=true || is_pick=false
         else
@@ -439,7 +527,7 @@ if [ -n "$params" ]; then
         fi
 
         if [ "$HAVE_JQ" -eq 1 ]; then
-            if [ "$source" = "global" ]; then chooser_def=${g_body[$chooser]:-}; else chooser_def=${p_body[$chooser]:-}; fi
+            chooser_def=${recipe_body[$source|$chooser]:-}
             if [ -n "$chooser_def" ]; then
                 ctmp=$(mktemp)
                 if [ "$source" = "global" ]; then

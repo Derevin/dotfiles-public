@@ -577,7 +577,7 @@ def reload_tmux_conf(dry_run: bool, verbose: bool = False):
         action(f"  warn: tmux conf reload failed ({conf})")
 
 
-def main(extra_layers=(), install_root=None, provision=None):
+def main(extra_layers=(), install_root=None, provision=None, prepare=None):
     layers = [own_layer(), *extra_layers]
     if install_root is None:
         install_root = DOTFILES
@@ -612,6 +612,11 @@ def main(extra_layers=(), install_root=None, provision=None):
         print(f"Home:     {HOME}\n")
 
     verify_dotfiles_location(install_root)
+
+    # A layer's install-time work that decides its own mappings: runs before they
+    # merge, and regardless of --no-provision.
+    if prepare is not None:
+        prepare(args.dry_run)
 
     # A layer may provision system-level prerequisites that can't be symlinked
     # (apt packages, runtimes). The mechanism is generic and dormant for a public

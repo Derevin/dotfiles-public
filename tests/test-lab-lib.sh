@@ -75,6 +75,9 @@ ok "short slug untouched" "$(lab_claimed_name host 001 ab widget-)" hlab-001-ab
 ok "no budget leaves the head" "$(lab_claimed_name coder 001 anything averyveryverylongprefix-)" clab-001
 
 ok "project key" "$(lab_project_key my-proj.x)" MY_PROJ_X
+lab_project_key my-proj.x out_key
+ok "project key into a variable" "$out_key" MY_PROJ_X
+ok "project key maps a multibyte char byte-wise, as tr does" "$(lab_project_key café)" CAF__
 ok "strip prefix" "$(lab_strip_prefix two-clab-001-x)" clab-001-x
 ok "strip prefix leaves unknown" "$(lab_strip_prefix zz-clab-001-x)" zz-clab-001-x
 
@@ -167,6 +170,18 @@ ok "undeclared: checkout, default backend, nothing to provision" \
 ok "undeclared: a lab answers with the main checkout" \
     "$(cd "$G-hlab-tmp1" && lab_project_paths gadget && echo "$LAB_CHECKOUT")" "$G"
 fails bash -c 'cd "'"$TMP/two/Two"'" && source "'"$SCRIPT_DIR"'/../scripts/lab-lib.sh" && lab_project_paths gadget'
+
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/find-project.sh" <<'STUB'
+#!/usr/bin/env bash
+printf 'lookup\n' >> "$PROJECT_LOG"
+printf 'gadget\n'
+STUB
+chmod +x "$TMP/bin/find-project.sh"
+backends=$(cd "$G-hlab-tmp1" && PATH="$TMP/bin:$PATH" PROJECT_LOG="$TMP/project-log" \
+    bash "$SCRIPT_DIR/../tmux/lab-backends.sh")
+ok "backend chooser resolves an undeclared project with one lookup" \
+    "$backends|$(wc -l < "$TMP/project-log")" "host|1"
 
 ok "undeclared: resolve from the repo" \
     "$(cd "$G" && lab_resolve hlab-tmp1 && echo "$LAB_PROJECT|$LAB_WORKTREE|$LAB_BACKEND")" \

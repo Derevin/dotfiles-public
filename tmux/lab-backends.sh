@@ -23,7 +23,8 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/lab-view-lib.sh" || exit 1
 
 PROJECT=$(lab_project_from_cwd) || exit 0
-lab_project_paths "$PROJECT" 2>/dev/null || exit 0
+# Passing the cwd's project again spares lab_cwd_checkout a second lookup.
+lab_project_paths "$PROJECT" "$PROJECT" 2>/dev/null || exit 0
 
 # The popup runs a tmux server of its own, so bare tmux has to be sent to the
 # one that holds the pane M-j was pressed in.

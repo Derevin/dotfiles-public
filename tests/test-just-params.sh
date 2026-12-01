@@ -48,7 +48,11 @@ case "$*" in
         [ "$GLOBAL" = 1 ] &&
             echo '{"source":"g","recipes":{
                 "lab":{"body":[],"parameters":[{"name":"id","default":null},{"name":"backend","default":""}]},
-                "_lab-backend":{"body":[]},
+                "_lab-backend":{"name":"_lab-backend","body":[["@lab-backends.sh"]]},
+                "other":{"body":[],"parameters":[{"name":"backend","default":""}]},
+                "_other-backend":{"name":"_other-backend","body":[["@lab-backends.sh"]]},
+                "nocd":{"body":[],"parameters":[{"name":"backend","default":""}]},
+                "_nocd-backend":{"name":"_nocd-backend","attributes":["no-cd"],"body":[["@lab-backends.sh"]]},
                 "solo":{"body":[],"parameters":[{"name":"model","default":"haiku"}]},
                 "drop":{"body":[],"parameters":[{"name":"thing","default":null}]},
                 "_drop-thing":{"body":[["@# picker"]]},
@@ -63,6 +67,8 @@ case "$*" in
         # descriptions.
         [ "$GLOBAL" = 1 ] && printf '%s\n' \
             "lab id backend=''  # A lab recipe" \
+            "other backend=''   # Another lab recipe" \
+            "nocd backend=''    # A lab recipe run from the justfile dir" \
             "solo model='haiku' # A solo recipe" \
             "drop thing         # A drop recipe" \
             "imp id             # An implement recipe" \
@@ -72,6 +78,7 @@ case "$*" in
     *--show*)
         case "${*: -1}" in
             lab) printf "lab id backend='':\n    @# host_only\n" ;;
+            other) printf "other backend='':\n    @# host_only\n" ;;
             solo) printf "solo model='haiku':\n    @# host_only\n" ;;
             drop) printf "drop thing:\n" ;;
             imp) printf "imp id:\n" ;;
@@ -80,7 +87,17 @@ case "$*" in
         esac
         exit 0 ;;
 esac
-[ "${*: -1}" = _lab-backend ] && { printf '%s\n' host docker coder; exit 0; }
+case "${*: -1}" in
+    _lab-backend|_other-backend)
+        printf '%s\n' "${*: -1}" >> "${CHOOSER_LOG:-/dev/null}"
+        printf '%s\n' host docker coder
+        exit 0 ;;
+    # Same body as the two above, but no-cd: it runs elsewhere, so it answers apart.
+    _nocd-backend)
+        printf '%s\n' "${*: -1}" >> "${CHOOSER_LOG:-/dev/null}"
+        printf '%s\n' docker host
+        exit 0 ;;
+esac
 # The picker chooser: prints the chosen value the way lab-drop-pick.sh does.
 [ "${*: -1}" = _drop-thing ] && { printf 'chosen-lab\n'; exit 0; }
 # An eligible-list chooser that happens to be empty (e.g. nothing in the status
@@ -100,7 +117,12 @@ printf '%s\n' "$*" >> "${FZF_LOG:-/dev/null}"
 # accepting key on a line of its own before the selection. Anything else is a
 # chooser, which takes the top entry.
 case "$*" in
-    *--expect=*) printf '%s\n' "${FZF_KEY:-}"; tee "$FZF_LIST" | grep -m1 -- "$FZF_PICK" ;;
+    *--expect=*)
+        if [ -n "${FZF_PREVIEW_SCRIPT:-}" ]; then
+            bash "$FZF_PREVIEW_SCRIPT" --preview global other > "$FZF_PREVIEW_OUT"
+        fi
+        printf '%s\n' "${FZF_KEY:-}"
+        tee "$FZF_LIST" | grep -m1 -- "$FZF_PICK" ;;
     *) head -1 ;;
 esac
 STUB
@@ -112,6 +134,24 @@ run() {
     PATH="$TMP/bin:$PATH" FZF_KEY="${1:-}" FZF_PICK="${2:-lab}" FZF_LIST="$TMP/listing" \
         bash "$SCRIPT_DIR/../tmux/just.sh" <<< 238
 }
+
+: > "$TMP/profile-fzf"
+profile=$(PATH="$TMP/bin:$PATH" FZF_LOG="$TMP/profile-fzf" \
+    FZF_LIST="$TMP/listing" FZF_PICK=lab \
+    bash "$SCRIPT_DIR/../tmux/just.sh" --profile </dev/null)
+ok "profile reports each stage without opening fzf" \
+    "$(grep -Ec '^(lists|dumps\+jq|chooser global _lab-backend \(2\)|chooser global _nocd-backend \(1\)|annotate|total): [0-9]+ ms$' <<< "$profile")|$(wc -l <<< "$profile")|$(wc -l < "$TMP/profile-fzf")" "6|6|0"
+
+: > "$TMP/choosers"
+CHOOSER_LOG="$TMP/choosers" run '' other >/dev/null
+ok "identical choosers run once and fill both rows; one differing only in attributes runs apart" \
+    "$(sort "$TMP/choosers" | paste -sd' ')|$(grep -Ec '^(global +lab id|global +other) backend=host' "$TMP/listing")|$(grep -Ec '^global +nocd backend=docker' "$TMP/listing")" "_lab-backend _nocd-backend|2|1"
+
+: > "$TMP/choosers"
+CHOOSER_LOG="$TMP/choosers" FZF_PREVIEW_SCRIPT="$SCRIPT_DIR/../tmux/just.sh" \
+    FZF_PREVIEW_OUT="$TMP/preview" run '' other >/dev/null
+ok "fzf preview reuses the listing fill for the highlighted recipe" \
+    "$(grep -c '^_other-backend$' "$TMP/choosers")|$(grep -c 'enter passes: backend=host' "$TMP/preview")" "0|1"
 
 out=$(run)
 ok "a param with no default is asked" "$(grep -c '^id: ' <<< "$out")" 1
@@ -163,6 +203,20 @@ ok "an empty chooser does not run the recipe" "$(grep -c 'RUN \[-g\] \[imp\]' <<
 # split for a one-shot would only flash open and shut over the caller. A caller
 # on the test's own server, which a dispatch would type into instead.
 tmux -f /dev/null new-session -d -s caller
+sed -nE '/^bind -n M-[gfbej] /p' "$SCRIPT_DIR/../tmux/.tmux.conf" > "$TMP/popup.conf"
+tmux source-file "$TMP/popup.conf"
+for pair in M-g:DIFFVIEW_CALLER M-f:DIFFVIEW_CALLER M-b:DIFFVIEW_CALLER M-e:MICRO_CALLER M-j:JUST_CALLER; do
+    key=${pair%:*} name=${pair#*:}
+    binding=$(tmux list-keys -T root "$key")
+    read -r _ _ _ _ command flags variable format _ <<< "$binding"
+    actual=
+    if [[ "$command" = set-environment && "$variable" = "$name" && "$binding" = *'display-popup '* ]]; then
+        tmux "$command" "$flags" "$variable" "${format//\"/}"
+        actual=$(tmux show-environment -g "$name")
+    fi
+    ok "$key records the caller with a native command before opening the popup" \
+        "$actual" "$name=$(tmux display-message -p -t caller '#{pane_id}')"
+done
 tmux set-environment -g JUST_CALLER "$(tmux display-message -p -t caller '#{pane_id}')"
 out=$(run '' note)
 ok "an inline recipe runs in the popup despite a caller" "$(grep -o 'RUN.*' <<< "$out")" "RUN [-g] [note]"
