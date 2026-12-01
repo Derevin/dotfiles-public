@@ -261,7 +261,7 @@ recipes=""
 # fzf makes the directive searchable (typing "background" hits every bg recipe)
 # and clutters the display. We re-parse the directive from `just --show` after
 # selection, so dropping it here loses nothing. Real descriptions are kept.
-strip_directives='s/[[:space:]]+#[[:space:]]*(background_takeover|background|host_only)$//'
+strip_directives='s/[[:space:]]+#[[:space:]]*(background_takeover|background|host_only|inline)$//'
 project=$(just --list --list-heading '' --list-prefix '' 2>/dev/null | sed -E "$strip_directives")
 global=$(just -g --list --list-heading '' --list-prefix '' 2>/dev/null | sed -E "$strip_directives")
 
@@ -534,6 +534,22 @@ fi
 # not the popup server we're running inside.
 TMUX=
 CALLER_PANE_ID=$(tmux show-environment -g JUST_CALLER 2>/dev/null | cut -d= -f2-)
+
+# inline: run right here in the popup, on the host, and close it. For a one-shot
+# that only writes something, a dispatch split would just flash open and shut
+# over the caller. A failure holds the popup so its output can be read. The
+# caller pane rides along as JUST_CALLER_PANE, for this run only: the tmux global
+# outlives M-j, and a hand-run reading it would act on the last pane picked from.
+if echo "$show" | grep -qE '^[[:space:]]*@?#[[:space:]]*inline\b'; then
+    if [ "$source" = "global" ]; then
+        JUST_CALLER_PANE=$CALLER_PANE_ID just -g "$recipe" "${args[@]}" && exit 0
+    else
+        JUST_CALLER_PANE=$CALLER_PANE_ID just "$recipe" "${args[@]}" && exit 0
+    fi
+    echo "[press any key to close]"
+    read -n1
+    exit 1
+fi
 
 # The direnv hook rides on PROMPT_COMMAND, which the non-interactive `$SHELL -c`
 # behind a command-carrying pane never runs, so a backgrounded recipe

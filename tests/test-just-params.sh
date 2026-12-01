@@ -53,7 +53,9 @@ case "$*" in
                 "drop":{"body":[],"parameters":[{"name":"thing","default":null}]},
                 "_drop-thing":{"body":[["@# picker"]]},
                 "imp":{"body":[],"parameters":[{"name":"id","default":null}]},
-                "_imp-id":{"body":[]}}}' ||
+                "_imp-id":{"body":[]},
+                "note":{"body":[["@# inline"]],"parameters":[]},
+                "notefail":{"body":[["@# inline"]],"parameters":[]}}}' ||
             echo '{"source":"p","recipes":{}}'
         exit 0 ;;
     *--list*)
@@ -63,7 +65,9 @@ case "$*" in
             "lab id backend=''  # A lab recipe" \
             "solo model='haiku' # A solo recipe" \
             "drop thing         # A drop recipe" \
-            "imp id             # An implement recipe"
+            "imp id             # An implement recipe" \
+            "note               # An inline recipe" \
+            "notefail           # An inline recipe that fails"
         exit 0 ;;
     *--show*)
         case "${*: -1}" in
@@ -71,6 +75,8 @@ case "$*" in
             solo) printf "solo model='haiku':\n    @# host_only\n" ;;
             drop) printf "drop thing:\n" ;;
             imp) printf "imp id:\n" ;;
+            note) printf "note:\n    @# inline\n" ;;
+            notefail) printf "notefail:\n    @# inline\n" ;;
         esac
         exit 0 ;;
 esac
@@ -82,6 +88,8 @@ esac
 [ "${*: -1}" = _imp-id ] && exit 0
 # Any other private recipe is absent, and absent is what just says loudly.
 case "${*: -1}" in _*) echo "error: unknown recipe" >&2; exit 1 ;; esac
+[ "${*: -1}" = notefail ] && { echo "notefail broke"; exit 1; }
+[ "${*: -1}" = note ] && echo "CALLER=${JUST_CALLER_PANE:-}"
 # The run. Each argument bracketed: an empty one has to be visible.
 printf 'RUN'; printf ' [%s]' "$@"; printf '\n'
 STUB
@@ -150,5 +158,21 @@ ok "a picker chooser is not piped into a second fzf" "$(awk 'END{print NR}' "$TM
 out=$(run '' imp)
 ok "an empty chooser is announced" "$(grep -c 'nothing to pick' <<< "$out")" 1
 ok "an empty chooser does not run the recipe" "$(grep -c 'RUN \[-g\] \[imp\]' <<< "$out")" 0
+
+# `@# inline` runs in the popup itself even with a caller pane to dispatch to: a
+# split for a one-shot would only flash open and shut over the caller. A caller
+# on the test's own server, which a dispatch would type into instead.
+tmux -f /dev/null new-session -d -s caller
+tmux set-environment -g JUST_CALLER "$(tmux display-message -p -t caller '#{pane_id}')"
+out=$(run '' note)
+ok "an inline recipe runs in the popup despite a caller" "$(grep -o 'RUN.*' <<< "$out")" "RUN [-g] [note]"
+ok "a passing inline recipe closes without a keypress" "$(grep -c 'press any key' <<< "$out")" 0
+# The pane is passed for this run only; the tmux global outlives M-j and would
+# point a hand-run at whatever pane was last picked from.
+ok "an inline recipe is told its caller pane" "$(grep -o 'CALLER=.*' <<< "$out")" \
+    "CALLER=$(tmux display-message -p -t caller '#{pane_id}')"
+out=$(run '' notefail)
+ok "a failing inline recipe shows its output" "$(grep -c 'notefail broke' <<< "$out")" 1
+ok "a failing inline recipe holds the popup" "$(grep -c 'press any key' <<< "$out")" 1
 
 report
