@@ -220,6 +220,7 @@
   "spinnerTipsEnabled": false,
   "terminalTitleFromRename": false,
   "effortLevel": "xhigh",
+  "autoCompactWindow": 1000000,
   "promptSuggestionEnabled": false,
   "emojiCompletionEnabled": false,
   "awaySummaryEnabled": false,
@@ -228,7 +229,6 @@
   "prefersReducedMotion": true,
   "theme": "light-ansi",
   "idleCompaction": false,
-  "autoCompactWindow": 1000000,
   "switchModelsOnFlag": true,
   "autoMode": {
     "allow": [
