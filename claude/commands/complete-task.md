@@ -18,8 +18,10 @@ Complete one active task.
 
 4. **Done.** Run `taskania done <filename>` — moves to done, commits, pushes.
 
-5. **Cleanup.** Run `task-cleanup-branch.sh` — detaches to `origin/<base>` and deletes the task branch. Refuses if PR isn't merged or if not on a branch.
+5. **Project rules.** If the project instructions say what to do when a task changes status, do it for `done` now. A failure doesn't stop the remaining steps; report it.
 
-6. **Offer the drop.** Run `lab-current.sh`. If it prints a name, print `lab-drop.sh <name>` for the user to paste — do NOT run it. Dropping is irreversible and always theirs to trigger.
+6. **Cleanup.** Run `task-cleanup-branch.sh` — detaches to `origin/<base>` and deletes the task branch. Refuses if PR isn't merged or if not on a branch.
 
-7. **Offer the retro.** Print `/retro` for the user to run in their main session — it mines this task's session for environment improvements, and wants the full context and a strong model this closing fork lacks. Do NOT run it here.
+7. **Offer the drop.** Run `lab-current.sh`. If it prints a name, print `lab-drop.sh <name>` for the user to paste — do NOT run it. Dropping is irreversible and always theirs to trigger.
+
+8. **Offer the retro.** Print `/retro` for the user to run in their main session — it mines this task's session for environment improvements, and wants the full context and a strong model this closing fork lacks. Do NOT run it here.
