@@ -178,9 +178,11 @@ err=$(echo p | FAKE_CODEX=refused run -l cold-read -C "$TMP/work" 2>&1 >"$TMP/re
 ok "refused exit" "$rc" 75
 ok "refused says why" "$(grep -c 'out of credits' <<<"$err")" 1
 ok "refused exit recorded" "$(meta "$(cat "$TMP/refused.id")" exit)" 75
-err=$(echo p | FAKE_CODEX=refused-late run -C "$TMP/work" 2>&1 >/dev/null); rc=$?
-ok "refused after an item exit" "$rc" 1
+# The same past an item: exit 76, for the caller to fall back and continue its work.
+err=$(echo p | FAKE_CODEX=refused-late run -C "$TMP/work" 2>&1 >"$TMP/late.id"); rc=$?
+ok "refused after an item exit" "$rc" 76
 ok "refused after an item says why" "$(grep -c 'out of credits' <<<"$err")" 1
+ok "refused after an item exit recorded" "$(meta "$(cat "$TMP/late.id")" exit)" 76
 
 # Silent: codex exits 0 with no final message, which is a failure too.
 err=$(echo p | FAKE_CODEX=silent run -C "$TMP/work" 2>&1 >"$TMP/silent.id"); rc=$?

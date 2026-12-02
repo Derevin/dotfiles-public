@@ -27,7 +27,8 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     echo "Exits 75 when Codex can't take the run and nothing ran, for the caller to"
     echo "fall back to Claude: before any side effect when either usage window is at"
     echo "or past its max, or once Codex refuses the first turn over its usage limit"
-    echo "or credits."
+    echo "or credits. Exits 76 when Codex hits that limit mid-run: the tree may hold"
+    echo "its work, for the fallback to continue."
     exit 0
 fi
 
@@ -192,12 +193,16 @@ if [ "$rc" -ne 0 ]; then
     reason=$(jq -r 'select(.type == "turn.failed") | .error.message // empty' \
         "$SCRATCH/events.jsonl" 2>/dev/null)
     # Out of credits, or past a window the gate's last snapshot hadn't caught up
-    # with. Before any item, Codex did nothing for a fallback to build on.
-    if ! grep -qE '"type": *"item\.' "$SCRATCH/events.jsonl" 2>/dev/null \
-        && [ -n "$rollout" ] \
+    # with. Before any item, Codex did nothing for a fallback to build on; past
+    # one, the fallback continues what it started.
+    if [ -n "$rollout" ] \
         && grep -qE '"codex_error_info": *"usage_limit_exceeded"' "$rollout" 2>/dev/null; then
-        rc=75
-        die "codex refused the run over its usage limit, nothing ran: $reason" 75
+        if ! grep -qE '"type": *"item\.' "$SCRATCH/events.jsonl" 2>/dev/null; then
+            rc=75
+            die "codex refused the run over its usage limit, nothing ran: $reason" 75
+        fi
+        rc=76
+        die "codex hit its usage limit mid-run, its work may be in the tree: $reason" 76
     fi
     echo "codex-run.sh: codex exited $rc" >&2
     [ -n "$reason" ] && echo "$reason" >&2
