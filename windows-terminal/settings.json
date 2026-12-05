@@ -32,6 +32,7 @@
     "copyFormatting": "none",
     "copyOnSelect": false,
     "defaultProfile": "{2bbd12c8-8cf3-511f-8200-8ede53cf904a}",
+    "launchMode": "maximized",
     "keybindings":
     [
         {
