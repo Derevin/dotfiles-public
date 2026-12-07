@@ -24,6 +24,7 @@ action = "ToggleFullscreen"
 history = 50000
 
 [window]
+startup_mode = "Fullscreen"
 dimensions = { columns = 120, lines = 40 }
 padding = { x = 0, y = 0 }
 dynamic_padding = true
