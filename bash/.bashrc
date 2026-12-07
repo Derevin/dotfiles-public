@@ -87,7 +87,8 @@ PS
         _kill_conpty_orphans &
     fi
 
-    tmux new-session -d -s "$$" 2>/dev/null
+    # Tag consumed by the autogo countdown at the end of this file.
+    tmux new-session -d -s "$$" -e DOTFILES_AUTOGO=1 2>/dev/null
     # base-index race: a tab racing the server's config load lands its first
     # window at 0 (slow MSYS config eval makes this Windows-only). Bump 0->1.
     tmux move-window -d -s "$$:0" -t "$$:1" 2>/dev/null
@@ -169,9 +170,24 @@ PS1="$PS1"'$ '                 # prompt: always $
 
 export PS1
 
-# direnv: load per-directory .envrc (e.g. a per-worktree ccache env). Last in
-# the file so its PROMPT_COMMAND hook installs after the prompt is built. The
+# direnv: load per-directory .envrc (e.g. a per-worktree ccache env). After PS1
+# so its PROMPT_COMMAND hook installs after the prompt is built. The
 # interactive pane shell loads .envrc before launching claude, so claude's
 # (non-interactive) shells inherit the env too.
 command -v direnv >/dev/null 2>&1 && eval "$(direnv hook bash)"
+
+# Autogo: a terminal launch runs `just go` unless a key or Ctrl-C cancels within
+# 2s. The tag lives in the session environment, so clear it first or every later
+# pane in the session would count down too. Last in the file: Ctrl-C aborts the
+# rest of the rc.
+if [[ -n "${DOTFILES_AUTOGO:-}" ]]; then
+    unset DOTFILES_AUTOGO
+    tmux set-environment -u DOTFILES_AUTOGO 2>/dev/null
+    printf 'just go in 2s — any key cancels'
+    read -rsn1 -t 2
+    _autogo_rc=$?
+    printf '\r\e[K'
+    (( _autogo_rc > 128 )) && just go
+    unset _autogo_rc
+fi
 
