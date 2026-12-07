@@ -115,13 +115,10 @@ case "$LAB_BACKEND" in
         # same encoded cwd as host runs (~/.claude/projects/-home-...).
         WORKDIR="$LAB_WORKTREE"
 
-        if ! docker container inspect "$CONTAINER" >/dev/null 2>&1; then
-            degrade_or_exit "container $CONTAINER does not exist" "$LAB_CHECKOUT"
-        fi
-        if [ "$(docker container inspect -f '{{.State.Running}}' "$CONTAINER")" != "true" ]; then
-            docker start "$CONTAINER" >/dev/null \
-                || degrade_or_exit "cannot start container $CONTAINER" "$LAB_CHECKOUT"
-        fi
+        lab_container_exists "$CONTAINER" \
+            || degrade_or_exit "container $CONTAINER does not exist" "$LAB_CHECKOUT"
+        lab_container_up "$CONTAINER" \
+            || degrade_or_exit "cannot start container $CONTAINER" "$LAB_CHECKOUT"
 
         DOCKER_ENV=(-e "TERM=${TERM:-xterm-256color}")
         # Propagate the multiplexer pane id so just.sh can detect busy

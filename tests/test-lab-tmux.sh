@@ -58,9 +58,19 @@ cat > "$TMP/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 printf '%s|%s\n' "${CLAUDE_LABEL:-}" "$*" >> "$CLAUDE_STUB_LOG"
 STUB
-for stub in docker coder; do
-    printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/bin/$stub"
-done
+printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/bin/coder"
+# A container exists when $DOCKER_STUB_DIR names it, and none ever starts.
+export DOCKER_STUB_DIR="$TMP/docker"
+mkdir -p "$DOCKER_STUB_DIR"
+cat > "$TMP/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$DOCKER_STUB_DIR/calls"
+case "$1" in
+    container) [ "${2:-}" = inspect ] && [ -e "$DOCKER_STUB_DIR/${@: -1}" ] ;;
+    start) echo "Error response from daemon: mountpoint was moved" >&2; exit 1 ;;
+    *) exit 1 ;;
+esac
+STUB
 chmod +x "$TMP/bin"/*
 export PATH="$TMP/bin:$PATH"
 
@@ -404,6 +414,42 @@ ok "--all builds the saved window's quadrants" \
 ok "--all leaves an open saved window be" "$(count_windows labs)" "$LABS_BEFORE"
 ok "--all keeps focus on the window asked for" \
     "$(tmux display-message -t t -p '#{window_name}')" primary
+
+# --- attach starts a docker lab's container first -----------------------------
+# lab-shell starts it too, but a failure there degrades the pane to a host shell,
+# and the Claude launch typed in after it runs on the host. A container that will
+# not start leaves the pane as it was.
+H=dlab-tmp1
+mkdir -p "$TMP/Widget-$H"
+touch "$DOCKER_STUB_DIR/widget-$H"
+PC=$(new_pane)
+tmux set-option -pt "$PC" @quadrant 7
+PID=$(tmux display-message -pt "$PC" -p '#{pane_pid}')
+: > "$DOCKER_STUB_DIR/calls"
+ok "attach refuses a lab whose container will not start" "$(yn lab-attach.sh --pane "$PC" "$H")" n
+ok "a refused attach retries the start" "$(grep -c "^start widget-$H$" "$DOCKER_STUB_DIR/calls")" 3
+ok "a refused attach leaves the pane as it was" "$(tmux display-message -pt "$PC" -p '#{pane_pid}')" "$PID"
+ok "a refused attach leaves the pane untagged" "$(yn untagged "$PC")" y
+ok "a refused attach records no placement" "$(yn unplaced "$H")" y
+
+# --- restore holds a quadrant whose container will not start ------------------
+# The quadrant stays a launchpad and says why, and the ones after it still open.
+# A bare dir is all a host lab needs to exist. lab-new.sh would hand out the
+# lowest free name, which an earlier section's deleted worktree still holds.
+K=hlab-tmp20
+mkdir -p "$TMP/Widget-$K"
+printf 'held\t1\t%s\nheld\t2\t%s\n' "$H" "$K" >> "$TMP/state/widget.tsv"
+HELD=$(new_pane)
+tmux run-shell -t "$HELD" "launchpad.sh $TMP/Widget --window held"
+quad() { tmux list-panes -t t:held -F '#{@quadrant} #{pane_id}' | awk -v q="$1" '$1 == q { print $2 }'; }
+# -J: the message is one long line, and a wrap could split the phrase.
+says() { tmux capture-pane -p -J -S - -t "$1" 2>/dev/null | grep -q -- "$2"; }
+ok "restore says why a quadrant stayed a launchpad" \
+    "$(yn wait_for says "$(quad 1)" 'left as a launchpad')" y
+ok "restore passes docker's error on" "$(yn says "$(quad 1)" 'mountpoint was moved')" y
+ok "restore leaves that quadrant untagged" "$(yn untagged "$(quad 1)")" y
+ok "restore keeps that quadrant's placement" "$(grep -cx "held	1	$H" "$TMP/state/widget.tsv")" 1
+ok "restore goes on to the quadrants after it" "$(yn wait_for tagged "$(quad 2)" "$K")" y
 
 # --- the dotfiles workspace resumes each pane by default ----------------------
 # workspace-dotfiles.sh appends --continue unless --fresh is passed; in extra-repo

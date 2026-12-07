@@ -284,6 +284,31 @@ docker() { [ "$*" = "ps -a --format {{.Names}}" ] && printf 'one-dlab-041-other-
 ok "docker reads the container list" "$(lab_task_lab docker 041)" dlab-041-other-slug
 ok "host reads the worktrees" "$(lab_task_lab host 041)" hlab-041-the-old-title
 unset -f docker
+
+# --- starting a container ---------------------------------------------------
+# runc refuses a bind mount whose source file is replaced mid-mount, and a host
+# Claude replaces ~/.claude.json on every write, so a start can lose a race that
+# the next attempt wins. One that keeps failing passes docker's error up.
+# Counted in a file: the call runs in a command substitution, so a variable
+# decremented there would not survive to the next attempt.
+docker() {
+  [ "$1" = start ] || return 1
+  printf '%s\n' "$2" >> "$TMP/starts"
+  [ "$(wc -l < "$TMP/starts")" -gt "$START_FAILS" ] && return 0
+  echo "mountpoint was moved" >&2
+  return 1
+}
+sleep() { :; }
+START_FAILS=1
+: > "$TMP/starts"
+lab_container_up box 2>/dev/null; ok "a start that loses one race succeeds" "$?" 0
+ok "the lost race is retried" "$(wc -l < "$TMP/starts")" 2
+START_FAILS=99
+: > "$TMP/starts"
+ok "a start that keeps failing passes docker's error up" \
+    "$(lab_container_up box 2>&1; echo "rc=$?")" "$(printf 'mountpoint was moved\nrc=1')"
+ok "a start that keeps failing gives up after three" "$(wc -l < "$TMP/starts")" 3
+unset -f docker sleep
 # Cached for the process, so the backend with no local evidence stays off the
 # network here too.
 LAB_WORKSPACES=''

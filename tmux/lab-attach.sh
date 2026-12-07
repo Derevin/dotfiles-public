@@ -30,6 +30,14 @@ export TMUX=
 
 lab_resolve "$LAB" || exit 1
 
+# lab-shell starts the container too, but a failure there degrades the pane to a
+# host shell, and the Claude launch typed in below would run on the host.
+# Starting it here, before the pane is touched, leaves the pane as it was.
+if [ "$LAB_BACKEND" = docker ]; then
+    lab_container_up "$LAB_CONTAINER" \
+        || { echo "lab-attach: cannot start container $LAB_CONTAINER" >&2; exit 1; }
+fi
+
 # respawn-pane -k kills the target pane's process group, and when the target is
 # the pane we were typed into, that group is ours — the tagging, the placement
 # row and the Claude launch below would all die with the pane they are for.

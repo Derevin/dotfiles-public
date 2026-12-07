@@ -361,6 +361,19 @@ lab_backend_fallback() {
 
 # lab_container_exists <container> / lab_workspaces / lab_workspace_exists
 lab_container_exists() { docker container inspect "$1" >/dev/null 2>&1; }
+# lab_container_up <container> — start it unless running. Retried: runc refuses
+# a single-file bind mount whose source is replaced mid-mount, which a host
+# Claude does to ~/.claude.json on every write. Docker's last error goes to
+# stderr.
+lab_container_up() {
+  local i err
+  for i in 1 2 3; do
+    err=$(docker start "$1" 2>&1 >/dev/null) && return 0
+    [ "$i" -lt 3 ] && sleep 1
+  done
+  printf '%s\n' "$err" >&2
+  return 1
+}
 # One round trip, cached for the process — the by-task lookup below reads the
 # same list, and a coder call has no timeout to spend twice.
 lab_workspaces() {
