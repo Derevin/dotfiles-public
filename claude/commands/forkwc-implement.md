@@ -23,8 +23,8 @@ A fix round, or a dispatch after the user answered a question the run returned, 
 
 **Claude.** Run `session-tokens.sh`: it prints this conversation's size in tokens.
 
-- **Under 150000, or the script fails:** spawn one fork with the Agent tool (`subagent_type: "fork"`) and prompt it: *Invoke `/implement-loop` and follow it.* Nothing more — it inherits this conversation, so the plan, the steers, and everything tried and rejected are already in its hands.
-- **150000 or more:** an inheriting fork would re-read all of it on every turn. Invoke `/fork-implement` instead. Its argument is the claimed task's filename on the first line, then the handoff.
+- **Under 120000, or the script fails:** spawn one fork with the Agent tool (`subagent_type: "fork"`) and prompt it: *Invoke `/implement-loop` and follow it.* Nothing more — it inherits this conversation, so the plan, the steers, and everything tried and rejected are already in its hands.
+- **120000 or more:** an inheriting fork would re-read all of it on every turn. Invoke `/fork-implement` instead. Its argument is the claimed task's filename on the first line, then the handoff.
 
 After exit 76, append to the fork's prompt or the handoff: *Codex run `<id>` hit its usage limit midway; its edits are in the tree. Read `git status`, the diff, and `fork-recover.sh <id>` for where it stopped, and continue from there — don't start over.*
 
