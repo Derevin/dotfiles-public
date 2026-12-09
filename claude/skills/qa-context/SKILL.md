@@ -21,8 +21,8 @@ Each editing step ends in one `context-commit.sh "<project>: qa — <kind>"` hol
 
 4. **Below-bar ADRs.** Delete an ADR that plainly fails a bar criterion — the obvious path with no real alternative, or cheap to reverse. A doubt keeps it: deleting loses the why. Rewrite each reference to a deleted ADR elsewhere in the store so none dangles. Commit `below-bar ADRs`.
 
-5. **Superseded ADRs.** An ADR a later one reverses gets a `superseded by` status per `ADR-FORMAT.md`. Commit `superseded ADRs`.
+5. **Superseded ADRs.** An ADR a later one reverses gets a `superseded by` status per `ADR-FORMAT.md`; a line a later ADR overturns is amended to agree. Commit `superseded ADRs`.
 
-6. **Code contradictions.** Check every remaining ADR against the code: does it still do what the ADR decides? Edit nothing here — you can't tell whether the code drifted or the decision changed. Done when every ADR is checked.
+6. **Code contradictions.** Check every remaining ADR against the code: does it still do what the ADR decides? Edit nothing here — with no later ADR explaining the drift, you can't tell whether the code drifted or the decision changed. Done when every ADR is checked.
 
 **Return** one line per commit — its kind and how many entries or ADRs it touched — then each contradiction as `ADR-NNNN — what it decides — what the code does — file:line`. A clean store returns `Clean.`
