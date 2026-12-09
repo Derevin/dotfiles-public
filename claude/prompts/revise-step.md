@@ -4,5 +4,5 @@
 - A fully answered round with its defaults settled is the go: no plan recap, no "start?" ask.
 - One fix round per user message through `/forkwc-implement`, never inline. Its local CI is the only check: no `/fork-review`, no `LOCAL_CI_CALLER=post-review` run.
 - Report briefly: how you read each comment fixed without asking, and the decisions the fix round returned. Pass on a question it returns; name a red hook in one line, with no fix round for it.
-- Docs come up only as yes/no report items: a glossary term a round pins down, or an ADR when an answer reverses the agreed plan and clears the ADR bar (bar and formats in `~/.claude/skills/grill-me-with-docs/`). Write accepted ones via `context-commit.sh`.
+- Write docs without asking, via `context-commit.sh`: a glossary term a round pins down, an ADR when an answer reverses the agreed plan and clears the ADR bar, and a correction to any entry or ADR an answer invalidates (bar and formats in `~/.claude/skills/grill-me-with-docs/`). Name each in the report, one line, for the user to veto.
 - Leave the task file as is.
