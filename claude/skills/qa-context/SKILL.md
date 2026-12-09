@@ -20,7 +20,7 @@ Each editing step ends in one `context-commit.sh --project <project> "<project>:
 
 3. **Glossary rules.** Check every entry against every rule, editing it until it passes. Stripped spec is dropped — the code and tests hold it — unless it records a trade-off that clears the ADR bar and no ADR covers it; then write that ADR. A merge keeps the better name and lists the other under _Avoid_. Done when every entry passes every rule. Commit `glossary rules`.
 
-4. **Below-bar ADRs.** Delete an ADR that plainly fails a bar criterion — the obvious path with no real alternative, or cheap to reverse. A doubt keeps it: deleting loses the why. Rewrite each reference to a deleted ADR elsewhere in the store so none dangles. Commit `below-bar ADRs`.
+4. **Below-bar ADRs.** Delete an ADR that plainly records the obvious path, with no real alternative behind it. A deliberate deviation stays however cheap it is to reverse: it is what stops the next reader "fixing" it. A doubt keeps it: deleting loses the why. Rewrite each reference to a deleted ADR elsewhere in the store so none dangles. Commit `below-bar ADRs`.
 
 5. **Superseded ADRs.** An ADR a later one reverses gets a `superseded by` status per `ADR-FORMAT.md`; a line a later ADR overturns is amended to agree. Commit `superseded ADRs`.
 
