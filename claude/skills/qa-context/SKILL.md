@@ -24,6 +24,6 @@ Each editing step ends in one `context-commit.sh --project <project> "<project>:
 
 5. **Superseded ADRs.** An ADR a later one reverses gets a `superseded by` status per `ADR-FORMAT.md`; a line a later ADR overturns is amended to agree. Commit `superseded ADRs`.
 
-6. **Code contradictions.** Check every remaining ADR against the code: does it still do what the ADR decides? Edit nothing here — with no later ADR explaining the drift, you can't tell whether the code drifted or the decision changed. Done when every ADR is checked.
+6. **Code contradictions.** Check every remaining ADR against the code: does it still do what the ADR decides? Edit nothing here — with no later ADR explaining the drift, you can't tell whether the code drifted or the decision changed. An ADR an unmerged branch implements (`git log --all -S`), or an open task in `~/repos/tasks/<project>/` still plans, is in flight, not contradicted. Done when every ADR is checked.
 
-**Return** one line per commit — its kind and how many entries or ADRs it touched — then each contradiction as `ADR-NNNN — what it decides — what the code does — file:line`. A clean store returns `Clean.`
+**Return** one line per commit — its kind and how many entries or ADRs it touched — then each contradiction as `ADR-NNNN — what it decides — what the code does — file:line`, then each in-flight ADR as `ADR-NNNN — <branch or task>`. A clean store returns `Clean.`
