@@ -58,8 +58,10 @@ command -v just >/dev/null 2>&1 && eval "$(just --completions bash)"
 
 # Auto-start tmux (just for panes/windows, no session persistence).
 # Skipped inside coder workspaces and containers — the host's tmux is
-# already the multiplexer there.
-if [[ $- == *i* ]] && command -v tmux &>/dev/null && [[ -z "$TMUX" ]] && [[ -z "$IN_CONTAINER" ]] && [[ -z "$VSCODE_RESOLVING_ENVIRONMENT" ]] && [[ -z "$CODER_AGENT_TOKEN" ]]; then
+# already the multiplexer there. Also skipped without a usable TERM: WSL's
+# systemd boot runs a hidden login shell that can never attach, so its session
+# would run autogo unseen.
+if [[ $- == *i* ]] && [[ ${TERM:-dumb} != dumb ]] && command -v tmux &>/dev/null && [[ -z "$TMUX" ]] && [[ -z "$IN_CONTAINER" ]] && [[ -z "$VSCODE_RESOLVING_ENVIRONMENT" ]] && [[ -z "$CODER_AGENT_TOKEN" ]]; then
     _tmux_cleanup() {
         trap '' EXIT HUP TERM
         tmux kill-session -t "$$" 2>/dev/null
