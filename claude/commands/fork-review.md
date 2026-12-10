@@ -17,7 +17,7 @@ Run the deep review in isolation. You start cold, which is what makes this a bac
 
 1. **Find.** The argument is the filename of the task the diff is meant to satisfy. The task file is under `~/repos/tasks/<project>/active/`, `<project>` from `taskania project`; the context store is at `~/repos/context/<p>/`, `<p>` from `find-project.sh`. No argument: there is no task file, review the diff on its own.
 
-2. **Review.** Invoke `/review-branch`. If a converge loop ran before you, treat it as unrelated: you are the independent backstop, and what it dropped is deliberately not yours to know. Don't skip a perspective because something upstream already called the diff clean.
+2. **Review.** Invoke `/review-branch`. Don't skip a perspective because something upstream already called the diff clean.
 
 3. **Gate.** Sort every finding on cost of being wrong, not on how weighty the idea sounds. A cheap, locally revertible change is cheaper to make than to return a question about — the user inspects the working tree either way.
 
