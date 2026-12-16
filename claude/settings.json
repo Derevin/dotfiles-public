@@ -213,8 +213,8 @@
     "refreshInterval": 5
   },
   "enabledPlugins": {
-    "rust-analyzer-lsp@claude-plugins-official": true,
-    "clangd-lsp@claude-plugins-official": true
+    "rust-analyzer-lsp@claude-plugins-official": false,
+    "clangd-lsp@claude-plugins-official": false
   },
   "feedbackDrafts": "off",
   "spinnerTipsEnabled": false,
