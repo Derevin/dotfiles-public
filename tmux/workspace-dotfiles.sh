@@ -135,6 +135,7 @@ fi
 # Sync submits the host Claude update after its pull and install, so waiting on
 # that update waits for the new taskania binary.
 if [[ -d ~/repos/tasks ]] && command -v taskania >/dev/null; then
+    tmux set-option -pt "$P2" @restore "taskania --watch --with dotfiles"
     tmux send-keys -t "$P2" "claude-update.sh --wait-host $T0 && taskania --watch --with dotfiles" Enter
 fi
 

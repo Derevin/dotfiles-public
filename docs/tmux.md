@@ -49,3 +49,20 @@ each `status-interval`, caching output; nested `#{...}` args expand first (so
 `#(foo #{client_width})` passes the width), `~` expands, and jobs are keyed by the
 expanded command string (pass `#{session_name}` to separate per session). First
 paint shows stale/empty output until the job returns.
+
+## Reboot recovery
+
+On Linux, tmux hooks maintain one record per server under
+`${XDG_STATE_HOME:-~/.local/state}/tmux-state`. Shell cwd changes and Claude
+session hooks refresh it too. Records keep pane tags, cwd, layout, and exact
+Claude session IDs. The first snapshot can pick up live Claudes that started
+before the hooks were installed. Launchpad owns windows with a quadrant.
+Dispatch panes and panes attached to labs are removed when rebuilding the
+layout. Stray lab attachments can be reopened with `lab-attach.sh`.
+
+Inside tmux, run `tmux-state.sh show` or `tmux-state.sh restore --dry-run` to see
+what would reopen. `tmux-state.sh restore` appends windows from the newest usable
+record from a different server on the same socket path into the current session.
+Claude uses the effort recorded in its project directory. A pane with an
+`@restore` command runs it in its saved cwd. A missing cwd opens a shell in the
+home directory.

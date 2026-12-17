@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+if [[ ${1:-} == --help ]]; then
+    echo "Test tmux snapshots and replay in a private server."
+    echo "Usage: test-tmux-state.sh"
+    exit 0
+fi
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$SCRIPT_DIR/test-lib.sh"
+STATE="$SCRIPT_DIR/../tmux/tmux-state.sh"
+[[ -d /proc/self ]] && command -v tmux >/dev/null && command -v jq >/dev/null || exit 0
+
+TMP=$(mktemp -d)
+export TMUX_TMPDIR="$TMP/tmux" HOME="$TMP/home" XDG_STATE_HOME="$TMP/state"
+unset TMUX TMUX_PANE DOTFILES_AUTOGO
+mkdir -p "$TMUX_TMPDIR" "$HOME/.claude/sessions" "$TMP/bin" "$TMP/a repo" "$TMP/b"
+trap 'tmux -L foreign kill-server 2>/dev/null; tmux kill-server 2>/dev/null; rm -rf "$TMP"' EXIT
+export PATH="$TMP/bin:$PATH" CALLS="$TMP/calls"
+: > "$CALLS"
+
+cat > "$TMP/bin/claude" <<'STUB'
+#!/usr/bin/env bash
+printf 'claude|%s|%s|%s\n' "$PWD" "$CLAUDE_LABEL" "$*" >> "$CALLS"
+STUB
+cat > "$TMP/bin/claude-update.sh" <<'STUB'
+#!/usr/bin/env bash
+printf 'gate|%s|%s\n' "$PWD" "$*" >> "$CALLS"
+until [[ -f $CALLS.release ]]; do sleep 0.05; done
+STUB
+cat > "$TMP/bin/taskania" <<'STUB'
+#!/usr/bin/env bash
+printf 'taskania|%s|%s\n' "$PWD" "$*" >> "$CALLS"
+STUB
+cat > "$TMP/bin/claude-fixture" <<'STUB'
+#!/usr/bin/env bash
+printf claude > "/proc/$$/comm"
+export CLAUDE_LABEL='my label'
+printf '{"session_id":"%s","cwd":"%s"}\n' "$1" "$PWD" | "$STATE" claude-start
+printf '{"session_id":"%s","cwd":"%s"}\n' "$1" "$PWD" | "$STATE" claude-end
+printf '{"session_id":"%s","cwd":"%s"}\n' "$2" "$PWD" | "$STATE" claude-start
+# A nested Claude inherits the pane ID and can even register as interactive.
+bash -c 'printf claude > "/proc/$$/comm"; printf "{\"session_id\":\"headless\",\"cwd\":\"%s\"}\n" "$PWD" | "$STATE" claude-start' </dev/null
+touch "$CALLS.registered"
+sleep 300
+STUB
+chmod +x "$TMP/bin/"*
+export STATE
+
+if [[ ! -x $STATE ]]; then
+    echo "Missing tmux-state.sh" >&2
+    exit 1
+fi
+
+wait_for() {
+    local attempt
+    for attempt in {1..100}; do
+        "$@" >/dev/null 2>&1 && return 0
+        sleep 0.05
+    done
+    return 1
+}
+
+in_pane() {
+    local pane=$1
+    shift
+    TMUX=$(tmux display-message -t "$pane" -p '#{socket_path},#{pid},0') TMUX_PANE=$pane "$@"
+}
+
+server_stopped() { ! tmux display-message -p '#{pid}'; }
+stop_server() { tmux kill-server && wait_for server_stopped; }
+
+ln -s "$SCRIPT_DIR/../bash/.bashrc" "$HOME/.bashrc"
+mkdir -p "$HOME/.local/bin"
+ln -s "$STATE" "$HOME/.local/bin/tmux-state.sh"
+sed -n '/^# Pass this server/,/^# === Direct/p' "$SCRIPT_DIR/../tmux/.tmux.conf" > "$TMP/hooks.conf"
+tmux -f /dev/null new-session -ds old -x 120 -y 40 -n work -c "$TMP/b" bash
+p1=$(tmux display-message -t old:work -p '#{pane_id}')
+p2=$(tmux split-window -hb -t "$p1" -l 42 -c "$TMP/a repo" -P -F '#{pane_id}')
+p3=$(tmux split-window -v -t "$p1" -c "$TMP/b" -P -F '#{pane_id}')
+sync=$(tmux split-window -vb -l 3 -t "$p2" -P -F '#{pane_id}')
+tmux set-option -pt "$sync" remain-on-exit failed
+tmux set-option -pt "$p2" @split-dir up
+tmux set-option -pt "$p2" @unclosable 1
+tmux set-option -pt "$p3" @restore 'taskania --watch --with dotfiles'
+tmux set-option -pt "$p1" @just_caller "$p2"
+
+lab=$(tmux new-window -d -n empty-launchpad -P -F '#{pane_id}')
+tmux set-option -pt "$lab" @quadrant 1
+auto=$(tmux new-session -ds other -P -F '#{pane_id}' -c "$TMP/b")
+existing=$(tmux new-window -dt old: -n existing -c "$TMP/b" -P -F '#{window_id} #{pane_id} #{pane_pid}' 'exec sleep 300')
+read -r existing_window existing_pane existing_pid <<< "$existing"
+read -r stat < "/proc/$existing_pid/stat"
+read -ra fields <<< "${stat##*) }"
+jq -n --argjson pid "$existing_pid" --arg start "${fields[19]}" --arg cwd "$TMP/b" \
+    --arg tmux "old:$existing_window.$existing_pane" \
+    '{kind: "interactive", $pid, procStart: $start, $cwd, $tmux, sessionId: "already-running"}' \
+    > "$HOME/.claude/sessions/$existing_pid.json"
+tmux source-file "$TMP/hooks.conf"
+tmux set-option -pt "$auto" @test 'spaces "and"\;'
+record_dir="$XDG_STATE_HOME/tmux-state"
+record_has_tag() {
+    jq -e --arg pane "$auto" 'any(.windows[].panes[]; .id == $pane and .tags["@test"] == "spaces \"and\";")' \
+        "$record_dir/"*.json
+}
+wait_for record_has_tag
+ok "tmux tag changes trigger snapshots" "$?" 0
+ok "first snapshot finds a live Claude from before hook installation" \
+    "$(jq -r '.windows[].panes[].claude.id // empty' "$record_dir/"*.json)" already-running
+tmux kill-window -t "$existing_window"
+record_dropped_window() {
+    jq -e 'all(.windows[]; .name != "existing")' "$record_dir/"*.json
+}
+wait_for record_dropped_window
+ok "closed windows drop out of the record" "$?" 0
+
+old_id=11111111-aaaa-4000-8000-000000000001
+id=22222222-aaaa-4000-8000-000000000002
+stray_id=33333333-aaaa-4000-8000-000000000003
+stray=$(tmux split-window -hd -t "$p3" -c "$TMP/b" -P -F '#{pane_id}')
+tmux set-option -pt "$stray" @lab hlab-stray
+tmux set-option -pt "$stray" @backend host
+tmux send-keys -t "$stray" "CALLS='$TMP/stray-calls' claude-fixture $old_id $stray_id" Enter
+wait_for test -f "$TMP/stray-calls.registered" || exit 1
+mkdir -p "$HOME/.claude/projects/${TMP//[^a-zA-Z0-9]/-}-a-repo"
+echo medium > "$HOME/.claude/projects/${TMP//[^a-zA-Z0-9]/-}-a-repo/.effort"
+tmux send-keys -t "$p2" "claude-fixture $old_id $id" Enter
+wait_for test -f "$CALLS.registered" || exit 1
+tmux send-keys -t "$p1" -l "cd '$TMP/a repo'"
+tmux send-keys -t "$p1" Enter
+record_has_cwd() {
+    jq -e --arg pane "$p1" --arg cwd "$TMP/a repo" \
+        'any(.windows[].panes[]; .id == $pane and .cwd == $cwd)' "$record_dir/"*.json
+}
+wait_for record_has_cwd
+ok "shell cd updates the recorded cwd" "$?" 0
+in_pane "$p1" "$STATE" show >/dev/null 2>&1 && current_rc=0 || current_rc=$?
+ok "same-server record is ineligible" "$current_rc" 3
+original_record=("$record_dir/"*.json)
+
+stop_server || exit 1
+tmux -f /dev/null new-session -ds new -x 120 -y 40 -n here
+here=$(tmux display-message -t new:here -p '#{pane_id}')
+plan=$(in_pane "$here" "$STATE" restore --dry-run)
+ok "preview includes the resumed id and a window from the other session" \
+    "$(printf '%s\n' "$plan" | awk -v id="$id" 'index($0,id) {id_seen=1} /auto/ {auto=1} END {print id_seen+auto}')" 2
+ok "preview omits the Claude in a stray lab pane" "$(grep -Fc "$stray_id" <<< "$plan")" 0
+ok "dry run leaves the new server alone" "$(tmux list-windows | wc -l)" 1
+
+in_pane "$here" "$STATE" restore --after-update 12345 || exit 1
+gates_started() { [[ $(grep -c '^gate|' "$CALLS") -ge 2 ]]; }
+wait_for gates_started || exit 1
+ok "launches gated before the update" "$(cut -d'|' -f1 "$CALLS" | sort -u)" gate
+ok "restored topology skips the launchpad window, dispatch pane and stray lab pane" \
+    "$(tmux list-windows -F '#{window_panes} #{automatic-rename}')" $'1 0\n3 0\n1 1'
+ok "no pane is tagged as an attached lab" \
+    "$(tmux list-panes -a -F '#{@lab}#{@backend}' | sed '/^$/d')" ''
+new_claude=$(tmux list-panes -t new:work -F '#{pane_id} #{pane_left} #{pane_top}' | awk '$2==0 && $3==0 {print $1}')
+ok "recorded Claude occupies the left side" "$(tmux display-message -t "$new_claude" -p '#{pane_width} #{pane_height}')" "42 40"
+ok "both pane tags survive" \
+    "$(tmux display-message -t "$new_claude" -p '#{@split-dir} #{@unclosable}')" 'up 1'
+ok "the pane reference points to the new Claude pane" \
+    "$(tmux list-panes -t new:work -F '#{@just_caller}' | sed '/^$/d')" "$new_claude"
+ok "the right-side shell keeps its changed cwd" \
+    "$(tmux list-panes -t new:work -F '#{?@just_caller,#{pane_current_path},} ' | sed '/^ $/d')" "$TMP/a repo "
+ok "arbitrary tag survives" "$(tmux list-panes -a -F '#{@test}' | sed '/^$/d')" 'spaces "and";'
+
+# A second interruption happens before Claude has a chance to register again.
+stop_server || exit 1
+rm -- "${original_record[@]}"
+tmux -f /dev/null new-session -ds last -x 120 -y 40
+here=$(tmux display-message -t last -p '#{pane_id}')
+in_pane "$here" "$STATE" restore || exit 1
+wait_for grep -q '^claude|' "$CALLS" || exit 1
+wait_for grep -q '^taskania|' "$CALLS" || exit 1
+ok "seed survives interruption and replays the exact session, cwd and effort" \
+    "$(grep '^claude|' "$CALLS")" "claude|$TMP/a repo|my label|--effort medium --resume $id"
+ok "taskania relaunches in its own cwd" \
+    "$(grep '^taskania|' "$CALLS")" "taskania|$TMP/b|--watch --with dotfiles"
+ok "only the gated replay called the update wait" \
+    "$(grep '^gate|' "$CALLS" | sort)" \
+    "$(printf 'gate|%s|--wait-host 12345\n' "$TMP/a repo" "$TMP/b" | sort)"
+
+# Hold the first snapshot after it reads the layout, then change the window
+# and send a burst. Only one request should wait to read the newer layout.
+REAL_TMUX=$(command -v tmux)
+export REAL_TMUX
+cat > "$TMP/bin/tmux" <<'STUB'
+#!/usr/bin/env bash
+if [[ $1 == list-windows && $2 == -a ]]; then
+    table=$("$REAL_TMUX" "$@") || exit 1
+    echo capture >> "$CALLS.captures"
+    while [[ -f $CALLS.hold ]]; do sleep 0.05; done
+    printf '%s\n' "$table"
+else
+    exec "$REAL_TMUX" "$@"
+fi
+STUB
+chmod +x "$TMP/bin/tmux"
+touch "$CALLS.hold" "$CALLS.completed"
+TMUX_STATE_COALESCE=1 in_pane "$here" "$STATE" snapshot &
+running_snapshot=$!
+wait_for test -s "$CALLS.captures" || { rm -- "$CALLS.hold"; exit 1; }
+tmux rename-window -t "$here" updated-during-snapshot
+burst=()
+for _ in {1..6}; do
+    (TMUX_STATE_COALESCE=1 in_pane "$here" "$STATE" snapshot && echo done >> "$CALLS.completed") &
+    burst+=("$!")
+done
+excess_exited() { [[ $(wc -l < "$CALLS.completed") == 5 ]]; }
+wait_for excess_exited
+ok "burst exits while one snapshot is running and one is pending" "$?" 0
+rm -- "$CALLS.hold"
+wait "$running_snapshot"
+for pid in "${burst[@]}"; do wait "$pid"; done
+ok "the pending snapshot captures the latest state exactly once" \
+    "$(wc -l < "$CALLS.captures") $(jq -rs '[.[].windows[].name | select(. == "updated-during-snapshot")] | length' "$record_dir/"*.json)" \
+    '2 1'
+
+# A second socket shares the state directory when it uses the same HOME.
+same_socket_plan=$(in_pane "$here" "$STATE" show) || exit 1
+tmux -L foreign -f /dev/null new-session -ds foreign -n foreign-window
+foreign_tmux=$(tmux -L foreign display-message -t foreign -p '#{socket_path},#{pid},0')
+foreign_pane=$(tmux -L foreign display-message -t foreign -p '#{pane_id}')
+foreign_show_rc=0
+TMUX="$foreign_tmux" TMUX_PANE=$foreign_pane "$STATE" show >/dev/null || foreign_show_rc=$?
+ok "a socket with no history finds no record" "$foreign_show_rc" 3
+TMUX="$foreign_tmux" TMUX_PANE=$foreign_pane "$STATE" snapshot || exit 1
+tmux -L foreign kill-server
+ok "a newer record on another socket leaves the replay plan alone" \
+    "$(in_pane "$here" "$STATE" restore --dry-run)" "$same_socket_plan"
+
+report

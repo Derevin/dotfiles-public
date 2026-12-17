@@ -56,7 +56,7 @@ fi
 # just recipe-name completion (dynamic; clap_complete engine)
 command -v just >/dev/null 2>&1 && eval "$(just --completions bash)"
 
-# Auto-start tmux (just for panes/windows, no session persistence).
+# Auto-start tmux to manage the terminal's panes and windows.
 # Skipped inside coder workspaces and containers — the host's tmux is
 # already the multiplexer there. Also skipped without a usable TERM: WSL's
 # systemd boot runs a hidden login shell that can never attach, so its session
@@ -177,6 +177,18 @@ export PS1
 # interactive pane shell loads .envrc before launching claude, so claude's
 # (non-interactive) shells inherit the env too.
 command -v direnv >/dev/null 2>&1 && eval "$(direnv hook bash)"
+
+# A shell cd changes the replay cwd without a tmux event.
+if [[ -n ${TMUX:-} && -r /proc/$$/stat && -x ~/.local/bin/tmux-state.sh ]]; then
+    __tmux_state_pwd=$PWD
+    __tmux_state_on_cd() {
+        if [[ $PWD != "$__tmux_state_pwd" ]]; then
+            __tmux_state_pwd=$PWD
+            ( TMUX_STATE_COALESCE=1 ~/.local/bin/tmux-state.sh snapshot </dev/null >/dev/null 2>&1 & )
+        fi
+    }
+    PROMPT_COMMAND+=(__tmux_state_on_cd)
+fi
 
 # Autogo: a terminal launch runs `just go` unless a key or Ctrl-C cancels within
 # 2s. The tag lives in the session environment, so clear it first or every later

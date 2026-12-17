@@ -481,6 +481,8 @@ ok "workspace resumes the dotfiles pane"   "$(yn cont dotfiles)" y
 ok "workspace resumes the extra-repo pane" "$(yn cont widgeta)" y
 DASHBOARD=$(tmux list-panes -t t:dota -F '#{pane_id} #{@split-dir}' | awk '$2 == "up" { print $1 }')
 ok "workspace waits for the host update before Taskania" "$(yn wait_for taskania_waits "$DASHBOARD")" y
+ok "workspace marks Taskania for replay" "$(tmux show-options -pvt "$DASHBOARD" @restore)" \
+    "taskania --watch --with dotfiles"
 
 WSB=$(new_pane)
 tmux run-shell -t "$WSB" "workspace-dotfiles.sh --fresh $TMP/Widget dotb widgetb"

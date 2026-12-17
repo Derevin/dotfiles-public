@@ -84,6 +84,7 @@ COMMON = [
     ("tmux/workspace-solo.sh", ".local/bin/workspace-solo.sh"),
     ("tmux/workspace-dual.sh", ".local/bin/workspace-dual.sh"),
     ("tmux/morning-wait.sh", ".local/bin/morning-wait.sh"),
+    ("tmux/tmux-state.sh", ".local/bin/tmux-state.sh"),
 ]
 
 WINDOWS_ONLY = [
