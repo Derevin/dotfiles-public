@@ -1,0 +1,751 @@
+#!/usr/bin/env python3
+"""Find, snapshot and restore Claude Code sessions across tmux windows.
+
+  cc-sessions restore [--dry-run] [--snapshot N|FILE]
+      Reopen, in the current tmux session, the windows that ran Claude in the
+      previous tmux server (i.e. before the last reboot): same window names,
+      pane splits, layout and pane tags, each Claude pane resuming its exact
+      session at its last effort. Windows holding a lab are left to
+      launchpad.sh, and a named window that is already open (say, one `just go`
+      rebuilt) is left alone. Without a snapshot, reopens the sessions last
+      active on the last day you worked before this tmux server started, one
+      window per directory.
+  cc-sessions list [TEXT] [--days N] [--limit N] [--json]
+      Recent sessions, newest first. TEXT filters on title, directory, branch,
+      id and the first/last prompt.
+  cc-sessions open ID... [--dry-run]
+      Resume the given sessions (full id or a prefix of at least 4 characters),
+      one window per directory.
+  cc-sessions next
+      What `restore` would reopen after a restart, as recorded so far in this
+      tmux server (at the last prompt or Claude start).
+  cc-sessions snapshots
+      List the stored snapshots, newest first, for `restore --snapshot N`.
+  cc-sessions snapshot
+      Record which tmux pane runs which Claude session. Run by the Claude Code
+      SessionStart and UserPromptSubmit hooks; prints nothing, always exits 0.
+
+Environment:
+  CC_SESSIONS_CLAUDE   command used to resume, e.g. "claude --effort max".
+                       Default: claude at the effort statusline.sh last
+                       recorded for the session's project, under its
+                       CLAUDE_LABEL.
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import select
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+CLAUDE_DIR = Path(os.environ.get('CLAUDE_CONFIG_DIR', HOME / '.claude'))
+PROJECTS = CLAUDE_DIR / 'projects'
+LIVE_DIR = CLAUDE_DIR / 'sessions'
+STATE_DIR = Path(os.environ.get('XDG_STATE_HOME', HOME / '.local' / 'state')) / 'cc-sessions'
+SNAP_DIR = STATE_DIR / 'snapshots'
+KEEP_SNAPSHOTS = 30
+HEAD_BYTES = 256 * 1024
+TAIL_BYTES = 1024 * 1024
+EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
+SESSION_ID_PREFIX = re.compile(r'[0-9a-f-]{4,36}')
+
+
+# --------------------------------------------------------------------------- processes
+
+def _stat_fields(pid):
+    """Fields of /proc/<pid>/stat after the command name (field 3 onwards)."""
+    try:
+        stat = Path(f'/proc/{pid}/stat').read_text()
+    except OSError:
+        return None
+    return stat[stat.rindex(')') + 2:].split()
+
+
+def proc_start(pid):
+    fields = _stat_fields(pid)
+    return fields[19] if fields else None
+
+
+def parent_pid(pid):
+    fields = _stat_fields(pid)
+    return int(fields[1]) if fields else 0
+
+
+def claude_label(pid):
+    """The CLAUDE_LABEL a Claude process was started under (the statusline shows it), or None."""
+    try:
+        environ = Path(f'/proc/{pid}/environ').read_bytes()
+    except OSError:
+        return None
+    for var in environ.split(b'\0'):
+        if var.startswith(b'CLAUDE_LABEL='):
+            return var[len(b'CLAUDE_LABEL='):].decode(errors='replace') or None
+    return None
+
+
+def live_sessions():
+    """pid -> Claude's own registry entry, for interactive Claude processes still running."""
+    live = {}
+    for f in LIVE_DIR.glob('*.json'):
+        try:
+            entry = json.loads(f.read_text())
+            pid = int(entry['pid'])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        start = proc_start(pid)
+        if start is None or str(entry.get('procStart', start)) != start:
+            continue  # dead, or the pid was reused
+        if entry.get('kind', 'interactive') != 'interactive' or not entry.get('sessionId'):
+            continue
+        live[pid] = entry
+    return live
+
+
+def live_session_ids():
+    return {entry['sessionId'] for entry in live_sessions().values()}
+
+
+# --------------------------------------------------------------------------- transcripts
+
+def _loads(line):
+    try:
+        return json.loads(line)
+    except ValueError:
+        return None
+
+
+def _one_line(text, width=None):
+    text = re.sub(r'\s+', ' ', text or '').strip()
+    if width and len(text) > width:
+        text = text[:width - 1] + '…'
+    return text
+
+
+def read_meta(path):
+    """Metadata of one transcript, or None for a session without a single prompt.
+
+    Titles and prompts are re-appended throughout a transcript, so the head and
+    the tail of even a 50 MB file are enough; the whole file is streamed only
+    when the tail holds none of them.
+    """
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    meta = dict(id=path.stem, file=str(path), mtime=st.st_mtime, size=st.st_size,
+                cwd=None, branch=None, title=None, first_prompt=None, last_prompt=None)
+    with open(path, 'rb') as fh:
+        head = fh.read(HEAD_BYTES)
+        if st.st_size > HEAD_BYTES:
+            fh.seek(max(st.st_size - TAIL_BYTES, HEAD_BYTES))
+            tail_lines = fh.read().split(b'\n')[1:]  # drop the partial first line
+        else:
+            tail_lines = head.split(b'\n')
+
+    for line in head.split(b'\n'):
+        if meta['cwd'] is None and b'"cwd":"' in line:
+            rec = _loads(line)
+            if rec and isinstance(rec.get('cwd'), str):
+                meta['cwd'] = rec['cwd']
+        if meta['first_prompt'] is None and b'"type":"last-prompt"' in line:
+            rec = _loads(line)
+            if rec and rec.get('lastPrompt'):
+                meta['first_prompt'] = rec['lastPrompt']
+        if meta['cwd'] is not None and meta['first_prompt'] is not None:
+            break
+
+    found = {}
+    wanted = (('custom-title', 'customTitle'), ('ai-title', 'aiTitle'), ('last-prompt', 'lastPrompt'))
+
+    def scan(lines, latest_first):
+        """Collect the latest branch/cwd and title/prompt records into `found`."""
+        for line in lines:
+            if not line:
+                continue
+            if b'"gitBranch":"' in line and not (latest_first and 'branch' in found):
+                rec = _loads(line)
+                if rec and isinstance(rec.get('gitBranch'), str):
+                    found['branch'], found['cwd'] = rec['gitBranch'], rec.get('cwd')
+            for typ, field in wanted:
+                if not (latest_first and typ in found) and f'"type":"{typ}"'.encode() in line:
+                    rec = _loads(line)
+                    if rec and rec.get('type') == typ and rec.get(field):
+                        found[typ] = rec[field]
+            if latest_first and len(found) == 5:
+                return
+
+    scan(reversed(tail_lines), latest_first=True)
+    if st.st_size > HEAD_BYTES + TAIL_BYTES and not any(t in found for t, _ in wanted):
+        with open(path, 'rb') as fh:
+            scan((line.rstrip(b'\n') for line in fh), latest_first=False)
+
+    meta['branch'] = found.get('branch')
+    meta['cwd'] = meta['cwd'] or found.get('cwd')
+    meta['last_prompt'] = found.get('last-prompt')
+    meta['first_prompt'] = meta['first_prompt'] or meta['last_prompt']
+    meta['title'] = found.get('custom-title') or found.get('ai-title') or meta['first_prompt']
+    if not meta['title']:
+        return None
+    return meta
+
+
+def recent_sessions(since=None):
+    sessions = []
+    for path in PROJECTS.glob('*/*.jsonl'):
+        try:
+            if since is not None and path.stat().st_mtime < since:
+                continue
+        except OSError:
+            continue
+        meta = read_meta(path)
+        if meta:
+            sessions.append(meta)
+    sessions.sort(key=lambda m: m['mtime'], reverse=True)
+    return sessions
+
+
+def transcript_for(session_id):
+    hits = list(PROJECTS.glob(f'*/{session_id}.jsonl'))
+    return hits[0] if hits else None
+
+
+def resolve_prefix(prefix):
+    if not SESSION_ID_PREFIX.fullmatch(prefix):
+        raise SystemExit(f'not a session id: {prefix!r}')
+    stems = sorted({p.stem for p in PROJECTS.glob(f'*/{prefix}*.jsonl')})
+    if not stems:
+        raise SystemExit(f'no session matches {prefix!r}')
+    if len(stems) > 1:
+        raise SystemExit(f'{prefix!r} is ambiguous: ' + ', '.join(s[:13] for s in stems))
+    return transcript_for(stems[0])
+
+
+def short_dir(cwd):
+    if not cwd:
+        return '?'
+    return os.path.basename(cwd.rstrip('/')) or cwd
+
+
+def when(ts):
+    t = dt.datetime.fromtimestamp(ts)
+    days = (dt.date.today() - t.date()).days
+    if days == 0:
+        return t.strftime('today %H:%M')
+    if days == 1:
+        return t.strftime('yesterday %H:%M')
+    if days < 7:
+        return t.strftime('%a %H:%M')
+    return t.strftime('%b %d %H:%M')
+
+
+# --------------------------------------------------------------------------- tmux
+
+class TmuxError(RuntimeError):
+    pass
+
+
+def tmux(*args, check=True):
+    result = subprocess.run(['tmux', *args], capture_output=True, text=True)
+    if check and result.returncode != 0:
+        raise TmuxError(f'tmux {" ".join(args)}: {result.stderr.strip()}')
+    return result.stdout.rstrip('\n')
+
+
+def in_tmux():
+    return bool(os.environ.get('TMUX'))
+
+
+def current_server():
+    pid, start = tmux('display-message', '-p', '#{pid} #{start_time}').split()
+    return f'{pid}-{start}', int(start)
+
+
+PANE_FIELDS = ['session_name', 'window_id', 'window_index', 'window_name', 'automatic-rename',
+               'window_layout', 'window_active', 'pane_id', 'pane_index', 'pane_pid',
+               'pane_current_path', 'pane_active', '@quadrant', '@unclosable',
+               '@split-dir', '@lab']
+# Pane options a restored pane gets back. @lab is not among them: a lab pane is
+# lab-attach.sh's to recreate, never a bare shell's.
+PANE_TAGS = ('quadrant', 'unclosable', 'split-dir')
+
+
+def list_panes():
+    fmt = '\t'.join('#{%s}' % f for f in PANE_FIELDS)
+    panes = []
+    for line in tmux('list-panes', '-a', '-F', fmt).splitlines():
+        values = line.split('\t')
+        if len(values) == len(PANE_FIELDS):
+            panes.append(dict(zip(PANE_FIELDS, values)))
+    return panes
+
+
+# --------------------------------------------------------------------------- snapshots
+
+def _read_hook_input():
+    """The hook's JSON on stdin, or {} when run by hand."""
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return {}
+        if not select.select([sys.stdin], [], [], 0.5)[0]:
+            return {}
+        return json.loads(sys.stdin.read() or '{}')
+    except (OSError, ValueError):
+        return {}
+
+
+def load_snapshots():
+    snaps = []
+    for f in SNAP_DIR.glob('*.json'):
+        try:
+            snap = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        snap['_file'] = str(f)
+        snaps.append(snap)
+    snaps.sort(key=lambda s: s.get('taken_at', 0), reverse=True)
+    return snaps
+
+
+def take_snapshot():
+    if not in_tmux():
+        return
+    hook = _read_hook_input()
+    server, server_start = current_server()
+    live = live_sessions()
+    panes = list_panes()
+    pane_by_pid = {int(p['pane_pid']): p for p in panes if p['pane_pid'].isdigit()}
+
+    snap_file = SNAP_DIR / f'{server}.json'
+    try:
+        overrides = json.loads(snap_file.read_text()).get('overrides', {})
+    except (OSError, ValueError):
+        overrides = {}
+
+    # The hook knows its own session id for sure (Claude's registry may lag after /clear or /resume).
+    hook_pane = os.environ.get('TMUX_PANE')
+    if hook.get('session_id') and hook_pane:
+        pid = os.getppid()
+        for _ in range(10):
+            if pid in live or pid <= 1:
+                break
+            pid = parent_pid(pid)
+        if pid in live:
+            overrides[hook_pane] = dict(session_id=hook['session_id'], claude_pid=pid,
+                                        cwd=hook.get('cwd') or live[pid].get('cwd'))
+
+    claude_in_pane = {}
+    for pid, entry in live.items():
+        ancestor = pid
+        for _ in range(20):
+            if ancestor in pane_by_pid:
+                pane_id = pane_by_pid[ancestor]['pane_id']
+                claude_in_pane[pane_id] = dict(session_id=entry['sessionId'], claude_pid=pid,
+                                               cwd=entry.get('cwd'))
+                break
+            ancestor = parent_pid(ancestor)
+            if ancestor <= 1:
+                break
+
+    for pane_id, override in list(overrides.items()):
+        current = claude_in_pane.get(pane_id)
+        if current and current['claude_pid'] == override['claude_pid']:
+            claude_in_pane[pane_id] = override
+        else:
+            del overrides[pane_id]
+
+    windows = {}
+    seen_panes = set()
+    for p in panes:
+        if p['pane_id'] in seen_panes:  # a window linked into several sessions
+            continue
+        seen_panes.add(p['pane_id'])
+        w = windows.setdefault(p['window_id'], dict(
+            session=p['session_name'], window_id=p['window_id'], index=int(p['window_index']),
+            name=p['window_name'], auto_rename=p['automatic-rename'] in ('1', 'on'),
+            layout=p['window_layout'], active=p['window_active'] == '1', panes=[]))
+        claude = claude_in_pane.get(p['pane_id'], {})
+        w['panes'].append(dict(
+            pane_id=p['pane_id'], index=int(p['pane_index']), cwd=p['pane_current_path'],
+            active=p['pane_active'] == '1', lab=p['@lab'] or None,
+            **{tag: p[f'@{tag}'] or None for tag in PANE_TAGS},
+            session_id=claude.get('session_id'), claude_cwd=claude.get('cwd'),
+            label=claude_label(claude['claude_pid']) if claude else None))
+    for w in windows.values():
+        w['panes'].sort(key=lambda p: p['index'])
+
+    snap = dict(version=1, server=server, server_start=server_start, taken_at=time.time(),
+                overrides=overrides,
+                windows=sorted(windows.values(), key=lambda w: (w['session'], w['index'])))
+    SNAP_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = snap_file.with_suffix(f'.{os.getpid()}.tmp')
+    tmp.write_text(json.dumps(snap, indent=1))
+    os.replace(tmp, snap_file)
+
+    for old in load_snapshots()[KEEP_SNAPSHOTS:]:
+        Path(old['_file']).unlink(missing_ok=True)
+
+
+def cmd_snapshot(_args):
+    try:
+        take_snapshot()
+    except BaseException as exc:  # a hook must never get in the way of a prompt
+        try:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            with open(STATE_DIR / 'snapshot-errors.log', 'a') as log:
+                log.write(f'{dt.datetime.now().isoformat(timespec="seconds")} {exc!r}\n')
+        except OSError:
+            pass
+    return 0
+
+
+def snapshot_session_count(snap):
+    return sum(1 for w in snap.get('windows', []) for p in w['panes'] if p.get('session_id'))
+
+
+def cmd_snapshots(_args):
+    snaps = load_snapshots()
+    if not snaps:
+        print('No snapshots yet: they are taken by the Claude Code hooks as you work in tmux.')
+        return 0
+    current = current_server()[0] if in_tmux() else None
+    for i, snap in enumerate(snaps, 1):
+        mark = '  (this tmux server)' if snap.get('server') == current else ''
+        windows = sum(1 for w in snap.get('windows', []) if any(p.get('session_id') for p in w['panes']))
+        print(f'{i:>3}  {when(snap.get("taken_at", 0)):<16} {windows:>2} windows  '
+              f'{snapshot_session_count(snap):>2} sessions{mark}')
+    return 0
+
+
+# --------------------------------------------------------------------------- restore plans
+# A plan is a list of windows: {name, layout, source, panes: [{cwd, resume, note, label, <PANE_TAGS>}]}.
+# `name` is set only for windows whose name was fixed (automatic-rename off), e.g. "dotfiles".
+
+# A lab worktree's directory name: the grammar lab_current in lab-lib.sh reads.
+LAB_DIR = re.compile(r'-([hdc](lab-(tmp[0-9]+|[0-9]{3}(-.+)?)|wt[0-9]+))$')
+
+
+def lab_of(cwd):
+    """The lab whose worktree `cwd` is in, or None. Its Claude is lab-attach.sh's to resume."""
+    path = Path(cwd or '/')
+    for part in (path, *path.parents):
+        m = LAB_DIR.search(part.name)
+        if m:
+            return m.group(1)
+    return None
+
+
+def plain_pane(cwd, resume, label=None):
+    return dict(cwd=cwd, resume=resume, note=None, label=label, **{tag: None for tag in PANE_TAGS})
+
+def previous_snapshot(choice):
+    snaps = load_snapshots()
+    if choice:
+        if choice.isdigit():
+            index = int(choice) - 1
+            if not 0 <= index < len(snaps):
+                raise SystemExit(f'no snapshot #{choice}; see `cc-sessions snapshots`')
+            return snaps[index]
+        return json.loads(Path(choice).read_text())
+    current = current_server()[0]
+    return next((s for s in snaps if s.get('server') != current and snapshot_session_count(s)), None)
+
+
+def plan_from_snapshot(snap, live_ids, open_names=frozenset()):
+    """The windows to reopen, the sessions skipped, and the windows left to something else.
+
+    A window holding a lab is launchpad.sh's: it rebuilds the quadrants and
+    lab-attach.sh resumes each lab in its own backend, which a bare
+    `claude --resume` here would not. A window whose fixed name is already open
+    was rebuilt by something else (a workspace script under `just go`).
+    """
+    plan, skipped, left = [], [], []
+    for w in snap.get('windows', []):
+        if not any(p.get('session_id') for p in w['panes']):
+            continue
+        name = None if w['auto_rename'] else w['name']
+        if any(p.get('lab') for p in w['panes']):
+            left.append((w['name'], 'holds a lab: launchpad.sh reopens it'))
+            continue
+        if name and name in open_names:
+            left.append((name, 'already open'))
+            continue
+        panes = []
+        for p in w['panes']:
+            resume, note = p.get('session_id'), None
+            cwd = (p.get('claude_cwd') if resume else None) or p['cwd']
+            if resume and resume in live_ids:
+                skipped.append((resume, 'already running'))
+                resume, note = None, f'{resume[:8]} already running elsewhere'
+            elif resume and not transcript_for(resume):
+                skipped.append((resume, 'transcript gone'))
+                resume, note = None, f'{resume[:8]} transcript gone'
+            elif resume and not os.path.isdir(cwd):  # e.g. the worktree was removed
+                skipped.append((resume, f'{cwd} is gone'))
+                resume, note = None, f'{resume[:8]} not resumed: {cwd} is gone'
+            panes.append(dict(cwd=cwd, resume=resume, note=note, label=p.get('label'),
+                              **{tag: p.get(tag) for tag in PANE_TAGS}))
+        if not any(p['resume'] for p in panes):
+            continue
+        plan.append(dict(name=name, layout=w['layout'],
+                         source=f'{w["session"]}:{w["index"]}', panes=panes))
+    return plan, skipped, left
+
+
+def group_by_cwd(sessions):
+    plan, by_cwd = [], {}
+    for s in sessions:
+        if s['cwd'] not in by_cwd:
+            by_cwd[s['cwd']] = dict(name=None, layout=None, source=None, panes=[])
+            plan.append(by_cwd[s['cwd']])
+        by_cwd[s['cwd']]['panes'].append(plain_pane(s['cwd'], s['id']))
+    return plan
+
+
+def plan_from_last_day(live_ids, before):
+    """Sessions last active on the last day with activity before `before`, one window per directory."""
+    candidates = [s for s in recent_sessions(since=before - 30 * 86400)
+                  if s['id'] not in live_ids and s['mtime'] < before and s['cwd'] and not lab_of(s['cwd'])]
+    if not candidates:
+        return [], None, []
+    day = dt.date.fromtimestamp(candidates[0]['mtime'])
+    that_day = [s for s in candidates if dt.date.fromtimestamp(s['mtime']) == day]
+    gone = [s for s in that_day if not os.path.isdir(s['cwd'])]  # e.g. the worktree was removed
+    return group_by_cwd([s for s in that_day if s not in gone]), day, gone
+
+
+# --------------------------------------------------------------------------- executing plans
+
+def recorded_effort(session_id):
+    """The effort statusline.sh last recorded beside the session's transcript, or None."""
+    path = transcript_for(session_id)
+    try:
+        effort = (path.parent / '.effort').read_text().strip() if path else None
+    except OSError:
+        return None
+    return effort if effort in EFFORTS else None
+
+
+def claude_command(pane):
+    """What is typed into a restored pane: the same launch lab_claude_cmd makes, plus --resume."""
+    resume = f'--resume {shlex.quote(pane["resume"])}'
+    if os.environ.get('CC_SESSIONS_CLAUDE'):
+        return f'{os.environ["CC_SESSIONS_CLAUDE"]} {resume}'
+    label = f'CLAUDE_LABEL={shlex.quote(pane["label"])} ' if pane.get('label') else ''
+    effort = recorded_effort(pane['resume'])
+    return f'{label}claude' + (f' --effort {effort}' if effort else '') + f' {resume}'
+
+
+def describe(plan):
+    titles = {}
+    for w in plan:
+        for p in w['panes']:
+            if p['resume'] and p['resume'] not in titles:
+                path = transcript_for(p['resume'])
+                meta = read_meta(path) if path else None
+                titles[p['resume']] = meta or {}
+    for w in plan:
+        label = w['name'] or short_dir(next(p['cwd'] for p in w['panes'] if p['resume']))
+        extra = f'  ({len(w["panes"])} panes)' if len(w['panes']) > 1 else ''
+        print(f'  ▸ {label}{extra}')
+        for p in w['panes']:
+            if p['resume']:
+                meta = titles[p['resume']]
+                branch = f'  [{meta["branch"]}]' if meta.get('branch') else ''
+                print(f'      ↻ {p["resume"][:8]}  {_one_line(meta.get("title"), 60)}{branch}')
+            else:
+                print(f'      · shell in {short_dir(p["cwd"])}' + (f'  ({p["note"]})' if p['note'] else ''))
+
+
+def create_window(window, target):
+    panes = window['panes']
+    args = ['new-window', '-d', '-P', '-F', '#{window_id} #{pane_id}', '-t', f'{target}:',
+            '-c', panes[0]['cwd']]
+    if window['name']:
+        args += ['-n', window['name']]
+    window_id, first_pane = tmux(*args).split()
+    if window['name']:
+        tmux('set-option', '-w', '-t', window_id, 'automatic-rename', 'off')
+    pane_ids = [first_pane]
+    for pane in panes[1:]:
+        split = ['split-window', '-d', '-P', '-F', '#{pane_id}', '-t', pane_ids[-1], '-c', pane['cwd']]
+        try:
+            pane_ids.append(tmux(*split))
+        except TmuxError:  # no room left: spread the panes out and try once more
+            tmux('select-layout', '-t', window_id, 'tiled', check=False)
+            pane_ids.append(tmux(*split))
+        tmux('select-layout', '-t', window_id, 'tiled', check=False)
+    if window['layout'] and len(pane_ids) > 1:
+        tmux('select-layout', '-t', window_id, window['layout'], check=False)
+    for pane_id, pane in zip(pane_ids, panes):
+        for tag in PANE_TAGS:
+            if pane.get(tag):
+                tmux('set-option', '-p', '-t', pane_id, f'@{tag}', pane[tag])
+        if pane['resume']:
+            tmux('send-keys', '-t', pane_id, '-l', claude_command(pane))
+            tmux('send-keys', '-t', pane_id, 'Enter')
+
+
+def execute(plan, dry_run):
+    if dry_run:
+        print('(dry run: nothing opened)')
+        return 0
+    target = tmux('display-message', '-p', '-t', os.environ.get('TMUX_PANE', ''), '#{session_id}')
+    for window in plan:
+        create_window(window, target)
+    print(f'Opened {len(plan)} window(s) after the current one; resumed '
+          f'{sum(1 for w in plan for p in w["panes"] if p["resume"])} session(s).')
+    return 0
+
+
+def require_tmux():
+    if not in_tmux():
+        raise SystemExit('Run this inside tmux: the windows are opened in the current tmux session.')
+
+
+def print_left(left):
+    for name, why in left:
+        print(f'  – {name}: {why}')
+
+
+def cmd_restore(args):
+    require_tmux()
+    live_ids = live_session_ids()
+    snap = previous_snapshot(args.snapshot)
+    if snap:
+        open_names = set(tmux('list-windows', '-t', os.environ.get('TMUX_PANE', ''),
+                              '-F', '#{window_name}').splitlines())
+        plan, skipped, left = plan_from_snapshot(snap, live_ids, open_names)
+        tmux_sessions = {w['source'].rsplit(':', 1)[0] for w in plan}
+        print(f'Snapshot taken {when(snap["taken_at"])}'
+              + (f', from {len(tmux_sessions)} tmux sessions merged into this one'
+                 if len(tmux_sessions) > 1 else '')
+              + ':')
+        print_left(left)
+    else:
+        _, server_start = current_server()
+        plan, day, gone = plan_from_last_day(live_ids, before=server_start)
+        skipped = []
+        if day:
+            print(f'No snapshot from before this tmux server; sessions last active on {day:%a %d %b}, '
+                  'one window per directory:')
+        for s in gone:
+            print(f'  ✗ {s["id"][:8]}  {_one_line(s["title"], 60)}  (not resumed: {s["cwd"]} is gone)')
+    if not plan:
+        print('Nothing to reopen' + (': every session in it is already running.' if skipped else '.'))
+        return 0
+    describe(plan)
+    return execute(plan, args.dry_run)
+
+
+def cmd_next(_args):
+    require_tmux()
+    current = current_server()[0]
+    snap = next((s for s in load_snapshots() if s.get('server') == current), None)
+    if not snap:
+        print('Nothing recorded in this tmux server yet: that happens when a Claude session starts '
+              'or you send a prompt.')
+        return 0
+    plan, _, left = plan_from_snapshot(snap, live_ids=set())
+    print(f'Recorded {when(snap["taken_at"])}. After a restart, `restore` reopens:')
+    print_left(left)
+    if not plan:
+        print('  nothing: no window runs Claude.')
+        return 0
+    describe(plan)
+    return 0
+
+
+def cmd_open(args):
+    require_tmux()
+    live_ids = live_session_ids()
+    sessions = []
+    for prefix in args.ids:
+        meta = read_meta(resolve_prefix(prefix))
+        if not meta:
+            raise SystemExit(f'{prefix}: empty session')
+        if meta['id'] in live_ids:
+            print(f'{meta["id"][:8]} is already running: skipped')
+        elif not meta['cwd'] or not os.path.isdir(meta['cwd']):
+            print(f'{meta["id"][:8]}: its directory {meta["cwd"] or "(unknown)"} is gone: skipped')
+        elif (lab := lab_of(meta['cwd'])) and not lab.startswith('h'):
+            # A plain pane would run it on the host, outside the lab's container or workspace.
+            print(f'{meta["id"][:8]} belongs to lab {lab}: skipped, reattach with lab-attach.sh {lab} --continue')
+        elif meta['id'] not in (s['id'] for s in sessions):
+            sessions.append(meta)
+    if not sessions:
+        return 0
+    plan = group_by_cwd(sessions)
+    describe(plan)
+    return execute(plan, args.dry_run)
+
+
+def cmd_list(args):
+    sessions = recent_sessions(since=time.time() - args.days * 86400)
+    if args.text:
+        needle = args.text.lower()
+        sessions = [s for s in sessions if any(needle in (s.get(k) or '').lower() for k in
+                                               ('title', 'first_prompt', 'last_prompt', 'cwd', 'branch', 'id'))]
+    sessions = sessions[:args.limit]
+    live_ids = live_session_ids()
+    snap = previous_snapshot(None) if in_tmux() else (load_snapshots() or [None])[0]
+    snap_ids = {p.get('session_id') for w in (snap or {}).get('windows', []) for p in w['panes']}
+    for s in sessions:
+        s['running'] = s['id'] in live_ids
+        s['in_last_snapshot'] = s['id'] in snap_ids
+    if args.json:
+        print(json.dumps([dict(id=s['id'], dir=short_dir(s['cwd']), cwd=s['cwd'], branch=s['branch'],
+                               title=s['title'], first_prompt=_one_line(s['first_prompt'], 300),
+                               last_prompt=_one_line(s['last_prompt'], 300),
+                               last_active=dt.datetime.fromtimestamp(s['mtime']).isoformat(timespec='minutes'),
+                               running=s['running'], in_last_snapshot=s['in_last_snapshot'])
+                          for s in sessions], indent=1, ensure_ascii=False))
+        return 0
+    if not sessions:
+        print('No sessions found.')
+        return 0
+    width = max(len(short_dir(s['cwd'])) for s in sessions)
+    for s in sessions:
+        mark = '●' if s['running'] else ('◆' if s['in_last_snapshot'] else ' ')
+        print(f'{mark} {s["id"][:8]}  {when(s["mtime"]):<15}  {short_dir(s["cwd"]):<{width}}  '
+              f'{_one_line(s["title"], 70)}')
+    print('\n● running now   ◆ was open before the last restart   resume: cc-sessions open <id>')
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(prog='cc-sessions', description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest='cmd', required=True)
+    p = sub.add_parser('restore')
+    p.add_argument('--dry-run', action='store_true')
+    p.add_argument('--snapshot', metavar='N|FILE')
+    p.set_defaults(func=cmd_restore)
+    p = sub.add_parser('list')
+    p.add_argument('text', nargs='?')
+    p.add_argument('--days', type=float, default=7)
+    p.add_argument('--limit', type=int, default=30)
+    p.add_argument('--json', action='store_true')
+    p.set_defaults(func=cmd_list)
+    p = sub.add_parser('open')
+    p.add_argument('ids', nargs='+')
+    p.add_argument('--dry-run', action='store_true')
+    p.set_defaults(func=cmd_open)
+    sub.add_parser('next').set_defaults(func=cmd_next)
+    sub.add_parser('snapshots').set_defaults(func=cmd_snapshots)
+    sub.add_parser('snapshot').set_defaults(func=cmd_snapshot)
+    args = parser.parse_args()
+    try:
+        return args.func(args)
+    except TmuxError as exc:
+        raise SystemExit(str(exc))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

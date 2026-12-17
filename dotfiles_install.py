@@ -144,6 +144,8 @@ LINUX_ONLY = [
     ("scripts/lab-list.sh", ".local/bin/lab-list.sh"),
     ("scripts/lab-current.sh", ".local/bin/lab-current.sh"),
     ("tmux/park-host-worktrees.sh", ".local/bin/park-host-worktrees.sh"),
+    # Reads /proc to tell which pane runs which Claude session.
+    ("tmux/cc-sessions", ".local/bin/cc-sessions"),
     ("scripts/apply-gnome-keybindings.sh", ".local/bin/apply-gnome-keybindings.sh"),
     # cargo wrapper: heavy builds run in a low-priority systemd scope.
     ("scripts/cargo", ".local/bin/cargo"),
