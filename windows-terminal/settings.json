@@ -108,6 +108,7 @@
                 "size": 14
             },
             "historySize": 50000,
+            "intenseTextStyle": "bold",
             "padding": "2"
         },
         "list":
