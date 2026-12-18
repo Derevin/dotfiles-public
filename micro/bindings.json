@@ -4,6 +4,9 @@
     "Ctrl-b": "command:browse",
     "Ctrl-w": "DeleteWordLeft",
     "Alt-d": "DeleteWordRight",
+    // Shift+Enter: the terminals send it as "\n", the same byte as Ctrl-J.
+    // Rebinding Ctrl-j breaks Shift+Enter.
+    "Ctrl-j": "InsertNewline",
     "Alt-g": "None",
     "Alt-k": "None",
     "Alt-r": "None",
