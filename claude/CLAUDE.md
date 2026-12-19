@@ -31,6 +31,8 @@ No `git -C` or `git --git-dir`. Don't `cd` into another worktree; read it with `
 
 `pgrep -f` / `pkill -f` match the matcher's own command line — `pgrep -f ctest` in a shell whose argv contains "ctest" never goes false. Match exact name (`-x`), or exclude `$$`.
 
+`TMUX_TMPDIR` is ignored while `$TMUX` is set — a scratch-server call then hits the user's own server. Target a scratch tmux server with `-S <socket>`.
+
 ## Output handling
 
 Large command output: dump once to a file — `/tmp` unless you have a better place (`> /tmp/<name>.out 2>&1`) — re-read slices via `Read` offset/limit. Don't rerun command with different ranges.
