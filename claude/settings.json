@@ -114,6 +114,7 @@
     "deep-research": "off",
     "design": "off",
     "design-sync": "off",
+    "eval-builder": "off",
     "fewer-permission-prompts": "off",
     "init": "off",
     "insights": "off",
