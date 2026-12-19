@@ -86,6 +86,60 @@ ok "Override excludes another project's staged changes" \
     "$status|$(published show --format= --name-only HEAD)|$(store_git diff --cached --name-only)" \
     $'0|beta/GLOSSARY.md\nbeta/new.md|alpha/GLOSSARY.md'
 
+fixture tiers
+echo staged > "$store/alpha/GLOSSARY.md"
+store_git add alpha
+echo unrelated > "$store/README.md"
+echo override > "$store/TIERS.md"
+invoke context-commit.sh --tiers 'Tiers: record override'
+ok "Tier override creation publishes only the root record" \
+    "$status|$(published log -1 --format=%s)|$(published show --format= --name-only HEAD)|$(store_git status --short)" \
+    $'0|Tiers: record override|TIERS.md|M  alpha/GLOSSARY.md\n?? README.md'
+
+fixture tiers-drop
+peer_change TIERS.md override
+store_git pull -q --ff-only
+store_git rm -q TIERS.md
+invoke context-commit.sh --tiers 'Tiers: drop override'
+ok "Tier override removal publishes deletion of the record" \
+    "$status|$(published show --format= --name-status HEAD)|$(store_git status --short)" \
+    $'0|D\tTIERS.md|'
+
+fixture tiers-update
+peer_change TIERS.md override
+store_git pull -q --ff-only
+echo changed > "$store/TIERS.md"
+invoke context-commit.sh --tiers 'Tiers: retier'
+ok "Tier override update publishes the edited record" \
+    "$status|$(published show HEAD:TIERS.md)|$(published show --format= --name-only HEAD)|$(store_git status --short)" \
+    '0|changed|TIERS.md|'
+
+fixture tiers-unlink
+peer_change TIERS.md override
+store_git pull -q --ff-only
+rm "$store/TIERS.md"
+invoke context-commit.sh --tiers 'Tiers: drop override'
+ok "Tier override removal stages an unstaged deletion" \
+    "$status|$(published show --format= --name-status HEAD)|$(store_git status --short)" \
+    $'0|D\tTIERS.md|'
+
+fixture tiers-args
+echo local > "$store/alpha/GLOSSARY.md"
+invoke context-commit.sh --tiers
+missing="$status|$(contains 'Usage:')"
+invoke context-commit.sh --tiers a b
+ok "Tier scope requires exactly one commit message" \
+    "$missing|$status|$(contains 'Usage:')|$(published log -1 --format=%s)|$(store_git status --short)" \
+    '1|yes|1|yes|Seed| M alpha/GLOSSARY.md'
+
+fixture tiers-directory
+mkdir "$store/TIERS.md"
+echo unrelated > "$store/TIERS.md/draft.md"
+invoke context-commit.sh --tiers 'Tiers: record override'
+ok "Tier scope refuses a directory at the record path" \
+    "$status|$(contains 'TIERS.md must be a file')|$(published log -1 --format=%s)|$(store_git status --short)" \
+    '1|yes|Seed|?? TIERS.md/'
+
 fixture retry
 printf '#!/bin/sh\necho rejected >&2\nexit 1\n' > "$remote/hooks/pre-receive"
 chmod +x "$remote/hooks/pre-receive"
