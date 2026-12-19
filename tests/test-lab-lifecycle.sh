@@ -56,6 +56,45 @@ for stub in docker coder uv; do
 done
 export PATH="$TMP/bin:$PATH"
 
+# Claude as well: a host lab's claim and drop stop its session, and the real one
+# would be asked about the real daemon. A session is started by hand where a
+# view would attach one.
+mkdir -p "$TMP/claude"
+ln -s "$SCRIPT_DIR/claude-stub.sh" "$TMP/bin/claude"
+export CLAUDE_STUB_DIR="$TMP/claude" LAB_SESSION_WAIT=1
+start_session() { (cd "$TMP/Widget-$1" && claude --bg --name "$1" >/dev/null); }
+# The newest session's state: lab names are reused once claimed or dropped.
+session_state() {
+    jq -r --arg cwd "$TMP/Widget-$1" '[.[] | select(.cwd == $cwd)] | max_by(.startedAt) | .state // ""' \
+        "$CLAUDE_STUB_DIR/roster.json"
+}
+# worker.sh <worktree> <out> <cmd...> — run cmd as if typed with ! in the lab's
+# own Claude: this process takes the place of the session's, and cmd runs in a
+# shell below it. Run under setsid with WORKER_KILLABLE=true, the stub's stop
+# kills its process group the way the real stop kills the session's.
+cat > "$TMP/worker.sh" <<'WORKER'
+#!/usr/bin/env bash
+wt=$1 out=$2
+shift 2
+jq --arg cwd "$wt" --argjson pid $$ --argjson kill "${WORKER_KILLABLE:-false}" \
+    'map(if .cwd == $cwd and .pid != null then .pid = $pid | .stub_kill = $kill else . end)' \
+    "$CLAUDE_STUB_DIR/roster.json" > "$CLAUDE_STUB_DIR/worker.json" \
+    && mv "$CLAUDE_STUB_DIR/worker.json" "$CLAUDE_STUB_DIR/roster.json"
+bash -c '"$@"; exit $?' _ "$@" > "$out" 2>&1
+rc=$?
+sleep "${WORKER_LINGER:-0}"
+exit $rc
+WORKER
+chmod +x "$TMP/worker.sh"
+wait_for() {
+    local i
+    for i in $(seq 1 100); do
+        "$@" >/dev/null 2>&1 && return 0
+        sleep 0.1
+    done
+    return 1
+}
+
 # A throwaway project with an origin to detach from.
 git init -q --bare "$TMP/origin.git"
 git clone -q "$TMP/origin.git" "$TMP/Widget" 2>/dev/null
@@ -119,6 +158,16 @@ CLEAN_PROJ_DIRS+=("$PROJ_OLD")
 mkdir -p "$PROJ_OLD"
 echo session > "$PROJ_OLD/x.jsonl"
 
+# The claim stops the lab's session before the worktree moves out from under it.
+# One that will not stop holds the whole claim.
+start_session "$N"
+fails env CLAUDE_STUB_STOP_IGNORED=1 lab-claim.sh "$N" 238
+ok "a session that will not stop holds the claim" "$([ -d "$TMP/Widget-$N" ] && echo y)" y
+# Typed in the lab's own Claude, the rename would die with the session it stops.
+fails "$TMP/worker.sh" "$TMP/Widget-$N" /dev/null lab-rename.sh "$N" 238
+ok "a rename inside the lab's session moves and stops nothing" \
+    "$([ -d "$TMP/Widget-$N" ] && echo kept) $(session_state "$N")" "kept working"
+
 TASKS_STATE=$(git -C "$TMP/tasks" rev-parse HEAD)
 NEW=$(lab-claim.sh "$N" 238 2>/dev/null)
 PROJ_NEW="$HOME/.claude/projects/$(enc "$TMP/Widget-$NEW")"
@@ -131,6 +180,9 @@ ok "claim moves the worktree" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
 ok "claim leaves no old worktree" "$([ -d "$TMP/Widget-$N" ] && echo y)" ""
 # Without this the conversation the claim exists to preserve is stranded.
 ok "claim carries the claude session dir" "$([ -f "$PROJ_NEW/x.jsonl" ] && echo y)" y
+# A moved session cannot continue under its own id; the next attach copies it.
+ok "claim stops the lab's session, and starts none at the new path" \
+    "$(session_state "$N")|$(session_state "$NEW")" "stopped|"
 # The lab's name is all that ties it to the task: the queue, the Worker: line
 # included, is not touched.
 ok "claim leaves the tasks repo alone" \
@@ -210,12 +262,20 @@ lab-drop.sh --force "$N2" >/dev/null
 ok "force drops past the guards" "$([ -d "$TMP/Widget-$N2" ] && echo y)" ""
 
 mv "$TASK" "$TMP/tasks/widget/done/"
+start_session "$NEW"
 # The picker only ever offers a lab whose check has passed, and the check leaves
 # it standing for the real drop that follows.
 ok "check passes a droppable lab" "$(lab-drop.sh --check "$NEW" >/dev/null 2>&1 && echo ok)" ok
 ok "check drops nothing" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
+AFTER_CHECK=$(session_state "$NEW")
+# No worktree goes away under a live session, --force or not.
+fails env CLAUDE_STUB_STOP_IGNORED=1 lab-drop.sh --force "$NEW"
+ok "a session that will not stop holds the drop" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
+fails "$TMP/worker.sh" "$TMP/Widget-$NEW" /dev/null lab-destroy.sh --force "$NEW"
+ok "a destroy inside the lab's session drops nothing" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
 lab-drop.sh "$NEW" >/dev/null
 ok "drop allows a finished task" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" ""
+ok "only the real drop stops the lab's session" "$AFTER_CHECK -> $(session_state "$NEW")" "working -> stopped"
 # Conversation history is small text and is wanted after the lab is gone.
 ok "drop keeps the claude session dir" "$([ -d "$PROJ_NEW" ] && echo y)" y
 
@@ -253,6 +313,41 @@ ok "claim works from outside the checkout" "$OUT" hlab-239-tidy-the-logs
 
 mv "$TASK239" "$TMP/tasks/widget/done/"
 lab-drop.sh "$OUT" >/dev/null
+
+# --- typed in the lab's own Claude --------------------------------------------
+# A claim or drop typed with ! there stops the session it runs in, so the view
+# verb hands itself to a setsid copy that the stop cannot reach, and says so.
+TASK242="$TMP/tasks/widget/active/N242-mind-the-gap.md"
+printf '# Mind the gap\n\nbody\n' > "$TASK242"
+q -C "$TMP/tasks" add -A
+q -C "$TMP/tasks" commit -m add-242
+q -C "$TMP/tasks" push
+L=$(lab-new.sh host 2>/dev/null)
+start_session "$L"
+WORKER_KILLABLE=true WORKER_LINGER=30 setsid "$TMP/worker.sh" "$TMP/Widget-$L" "$TMP/claim.out" \
+    lab-claim.sh "$L" 242 </dev/null >/dev/null 2>&1 &
+WPID=$!
+wait_for test -d "$TMP/Widget-hlab-242-mind-the-gap"
+# The copy runs on past the move; the next section must not race it.
+wait_for bash -c '! pgrep -f "lab-(claim|rename)\.sh $1"' _ "$L"
+ok "a claim in the lab's Claude says it went, and claims" \
+    "$(cat "$TMP/claim.out")|$([ -d "$TMP/Widget-hlab-242-mind-the-gap" ] && echo y)" "claiming $L|y"
+ok "and stops the session it was typed in" "$(session_state "$L")" stopped
+gone_pid() { ! kill -0 "$1" 2>/dev/null; }
+ok "taking down the shell it was typed in" "$(wait_for gone_pid "$WPID" && echo y)" y
+
+L=hlab-242-mind-the-gap
+mv "$TASK242" "$TMP/tasks/widget/done/"
+start_session "$L"
+WORKER_KILLABLE=true WORKER_LINGER=30 setsid "$TMP/worker.sh" "$TMP/Widget-$L" "$TMP/drop.out" \
+    lab-drop.sh "$L" </dev/null >/dev/null 2>&1 &
+WPID=$!
+wait_for test ! -d "$TMP/Widget-$L"
+wait_for bash -c '! pgrep -f "lab-(drop|destroy)\.sh( --force)? $1"' _ "$L"
+ok "a drop in the lab's Claude says it went, and drops" \
+    "$(cat "$TMP/drop.out")|$([ -d "$TMP/Widget-$L" ] && echo y)" "dropping $L|"
+ok "and stops the session it was typed in" "$(session_state "$L")" stopped
+ok "taking down the shell it was typed in" "$(wait_for gone_pid "$WPID" && echo y)" y
 
 # --- claiming a task that is still in todo/ ----------------------------------
 # The claim may not move queue state: a task still in todo/ stays there, for the

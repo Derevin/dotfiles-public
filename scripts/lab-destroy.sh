@@ -94,6 +94,17 @@ fi
 
 [ "$CHECK" -eq 1 ] && exit 0
 
+# A host lab's Claude session is the lab's, so it goes with it — first, so no
+# worktree is removed from under a live one. Typed in that session, this script
+# would be killed by the stop partway through.
+if [ "$LAB_BACKEND" = host ]; then
+    if lab_session_inside "$LAB_WORKTREE"; then
+        echo "lab-destroy: runs inside $NAME's Claude session, which the drop stops — use lab-drop.sh, or another shell" >&2
+        exit 1
+    fi
+    lab_session_stop "$LAB_WORKTREE" || { echo "lab-destroy: $NAME not dropped" >&2; exit 1; }
+fi
+
 case "$LAB_BACKEND" in
     docker) lab_container_exists "$LAB_CONTAINER" && docker rm -f "$LAB_CONTAINER" >/dev/null ;;
     coder) lab_workspace_exists "$LAB_CONTAINER" && coder delete "$LAB_CONTAINER" -y ;;

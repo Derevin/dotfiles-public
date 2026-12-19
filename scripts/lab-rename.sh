@@ -82,6 +82,20 @@ case "$BACKEND" in
     coder) lab_workspace_exists "$NEW_CONTAINER" && { echo "lab-rename: workspace $NEW_CONTAINER already exists" >&2; exit 1; } ;;
 esac
 
+# 0. A host lab's Claude session. A session cannot follow its cwd to a new path,
+# so it is stopped here and not restarted: the next view to attach with
+# --continue copies the conversation from the moved project dir. Typed in that
+# session, this script would be killed by the stop partway through.
+if [ "$BACKEND" = host ]; then
+    if lab_session_inside "$OLD_WORKTREE"; then
+        echo "lab-rename: runs inside $OLD's Claude session, which the claim stops — use lab-claim.sh, or another shell" >&2
+        exit 1
+    fi
+    lab_session_stop "$OLD_WORKTREE" || { echo "lab-rename: $OLD not renamed" >&2; exit 1; }
+elif [ "$BACKEND" = coder ]; then
+    lab_session_stop_backend "$OLD" || { echo "lab-rename: $OLD not renamed" >&2; exit 1; }
+fi
+
 # 1. The container. LAB_NAME is baked into a docker container's environment at
 # create and `docker rename` cannot change it, while lab_current reads it
 # and the provisioner derives the worktree path from it — so the container is

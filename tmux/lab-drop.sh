@@ -43,6 +43,14 @@ if [ "$FORCE" -eq 0 ]; then
     [ "$rc" -eq 0 ] || exit "$rc"
 fi
 
+# Typed in the lab's own Claude, the drop would die with the session it stops.
+# A setsid copy is out of the stop's reach; the guards have run, so it forces.
+if [ "$LAB_BACKEND" = host ] && lab_session_inside "$LAB_WORKTREE"; then
+    LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" setsid "$SCRIPT_DIR/lab-drop.sh" --force "$NAME" </dev/null >/dev/null 2>&1 &
+    echo "dropping $NAME"
+    exit 0
+fi
+
 PANES=()
 while read -r pane; do
     PANES+=("$pane")

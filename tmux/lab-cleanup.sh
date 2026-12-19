@@ -7,7 +7,8 @@
 # daemons, `just` recipes) — is orphaned and keeps running. Those processes are
 # reachable only by the LAB_PANE_ID env tag that lab-shell/lab-run injected; every
 # child inherits it, even after reparenting to init (so a host-side pstree walk
-# would miss them). Match on it, SIGTERM, then SIGKILL stragglers.
+# would miss them). Match on it, spare the Claude daemon's tree, then SIGTERM
+# and SIGKILL stragglers.
 #
 # Usage: lab-cleanup.sh <lab> <pane-id>
 #   lab:      a lab or legacy fixture; a host lab is a no-op (kill-pane reaps
@@ -41,22 +42,43 @@ done
 # degrades instead of stopping — a pane with no Claude, a recipe on the host.
 declare -F lab_resolve >/dev/null || { echo "lab-cleanup.sh: cannot find lab-lib.sh" >&2; exit 1; }
 
-# Remote killer (runs inside the backend). Anchors the LAB_PANE_ID match on the
-# value end so %1 doesn't also match %12/%13 — environ entries are NUL-separated,
-# so grep -z makes the trailing $ bind to the value, not a substring. No `set -e`:
-# killing an already-dead pid must not abort the sweep.
+# An attach client can start a daemon with its pane tag. Workers inherit it
+# and can outlive their parent during a daemon restart.
 read -r -d '' KILLER <<'SH' || true
 pane_id="$1"
+daemon_tree() {
+    local p=$1 stat
+    local argv=()
+    while [ "$p" -gt 1 ]; do
+        mapfile -d '' -n 4 -t argv < "/proc/$p/cmdline" || return 0
+        if [[ "${argv[0]:-}" = 'claude daemon run' ||
+              "${argv[0]:-}" = 'claude bg-pty-host' ||
+              "${argv[0]:-}" = 'claude bg-spare' ||
+              "${argv[1]:-} ${argv[2]:-}" = 'daemon run' ||
+              "${argv[2]:-} ${argv[3]:-}" = 'daemon run' ]]; then
+            return 0
+        fi
+        read -r stat < "/proc/$p/stat" || return 0
+        stat=${stat##*) }
+        stat=${stat#* }
+        p=${stat%% *}
+    done
+    return 1
+}
 pids=""
-for f in $(grep -alzE "LAB_PANE_ID=${pane_id}\$" /proc/*/environ 2>/dev/null); do
-    p=${f#/proc/}; pids="$pids ${p%/environ}"
+for f in $(grep -azlxF "LAB_PANE_ID=$pane_id" /proc/*/environ 2>/dev/null); do
+    p=${f#/proc/}; p=${p%/environ}
+    daemon_tree "$p" 2>/dev/null || pids="$pids $p"
 done
 [ -n "${pids// }" ] || exit 0
 kill -TERM $pids 2>/dev/null || true
 for _ in $(seq 1 20); do
     sleep 0.25
     alive=""
-    for p in $pids; do [ -e "/proc/$p" ] && alive="$alive $p"; done
+    for p in $pids; do
+        grep -azqxF "LAB_PANE_ID=$pane_id" "/proc/$p/environ" 2>/dev/null &&
+            ! daemon_tree "$p" 2>/dev/null && alive="$alive $p"
+    done
     pids="$alive"
     [ -n "${pids// }" ] || exit 0
 done

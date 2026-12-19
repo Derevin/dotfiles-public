@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run a single command in a lab's backend.
-# Usage: lab-run <lab> -- <cmd> [args...]
+# Usage: lab-run <lab> [--untagged] -- <cmd> [args...]
 #        lab-run "" -- <cmd> [args...]   # native: exec locally
 #
 # Backend derived from the lab name's first letter: h → host, d → docker,
@@ -14,7 +14,7 @@
 set -euo pipefail
 if [[ "${1:-}" == "--help" ]]; then
     echo "Run one command in a lab: h -> host, d -> docker, c -> coder, empty -> here."
-    echo "Usage: lab-run <lab> -- <cmd> [args...]"
+    echo "Usage: lab-run <lab> [--untagged] -- <cmd> [args...]"
     exit 0
 fi
 
@@ -30,6 +30,8 @@ declare -F lab_resolve >/dev/null || { echo "lab-run: cannot find lab-lib.sh" >&
 
 LAB="${1:-}"
 shift || true
+PANE_ID="${TMUX_PANE:-}"
+if [ "${1:-}" = --untagged ]; then PANE_ID=""; shift; fi
 if [ "${1:-}" = "--" ]; then shift; fi
 
 if [ $# -eq 0 ]; then
@@ -52,7 +54,6 @@ case "$LAB_BACKEND" in
         DOCKER_FLAGS=(-i)
         [ -t 0 ] && DOCKER_FLAGS+=(-t)
         DOCKER_FLAGS+=(-e "TERM=${TERM:-xterm-256color}")
-        PANE_ID="${TMUX_PANE:-}"
         [ -n "$PANE_ID" ] && DOCKER_FLAGS+=(-e "LAB_PANE_ID=$PANE_ID")
         exec docker exec "${DOCKER_FLAGS[@]}" -w "$LAB_WORKTREE" "$LAB_CONTAINER" "$@"
         ;;
@@ -85,7 +86,6 @@ case "$LAB_BACKEND" in
             CMD_STR="$CMD_STR $(printf %q "$arg")"
         done
         EXT_ENV=""
-        PANE_ID="${TMUX_PANE:-}"
         [ -n "$PANE_ID" ] && EXT_ENV="export LAB_PANE_ID='$PANE_ID'; "
         SSH_TTY=()
         [ -t 0 ] && SSH_TTY=(-t)

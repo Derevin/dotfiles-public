@@ -26,6 +26,17 @@ fi
 
 lab_resolve "$OLD"
 PROJECT="$LAB_PROJECT"
+
+# Typed in the lab's own Claude, the claim would die with the session the rename
+# stops. A setsid copy is out of the stop's reach; it reattaches every view.
+# Its output goes nowhere, so a mistyped task id is caught here.
+if [ "$LAB_BACKEND" = host ] && lab_session_inside "$LAB_WORKTREE"; then
+    lab_task_find "$PROJECT" "$ID" >/dev/null || exit 1
+    LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" setsid "$SCRIPT_DIR/lab-claim.sh" "$OLD" "$ID" </dev/null >/dev/null 2>&1 &
+    echo "claiming $OLD"
+    exit 0
+fi
+
 PANES=()
 while read -r pane; do PANES+=("$pane"); done < <(lab_panes_showing "$OLD")
 

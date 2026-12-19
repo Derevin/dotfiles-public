@@ -24,6 +24,9 @@ fi
 
 LAB_STATE_DIR="${LAB_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/labs}"
 
+# Session tools need no pane identity.
+LAB_SESSION_BLANK_ENV="TMUX TMUX_PANE LAB_PANE_ID"
+
 lab_just_caller() { tmux show-environment -g JUST_CALLER 2>/dev/null | cut -d= -f2-; }
 
 # Task recipes prefer the popup's caller, with a fallback for direct runs.

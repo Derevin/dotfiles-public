@@ -36,8 +36,8 @@ CONF
 export LAB_CONF="$TMP/lab.conf"
 export LAB_STATE_DIR="$TMP/state"
 export LAB_TASKS_ROOT="$TMP/tasks"
-export TMUX_TMPDIR="$TMP/tmux"
-mkdir -p "$TMUX_TMPDIR"
+export TMUX_TMPDIR="$TMP/tmux" XDG_RUNTIME_DIR="$TMP/run"
+mkdir -p "$TMUX_TMPDIR" "$XDG_RUNTIME_DIR"
 unset TMUX
 
 source "$SCRIPT_DIR/../scripts/lab-lib.sh"
@@ -92,6 +92,11 @@ ok "claude cmd takes the caller's effort" "$(lab_claude_cmd x --model fable --ef
     "CLAUDE_LABEL=x claude --model fable --effort medium"
 ok "caller's effort beats the recorded one" "$(lab_claude_cmd --recorded-effort x --effort high --continue)" \
     "CLAUDE_LABEL=x claude --effort high --continue"
+# A background session takes the daemon's environment, not its launcher's, so the
+# label goes in through --settings and the view's pane variables are blanked there.
+ok "claude bg cmd" "$(cd "$TMP" && LAB_SESSION_BLANK_ENV='PA PB' &&
+    lab_claude_cmd --bg Proj-hlab-tmp1 "$(lab_session_settings x)" x '/plan-task 039')" \
+    "env -u CLAUDE_LABEL -u PA -u PB claude --bg --name Proj-hlab-tmp1 --settings '{\"env\":{\"CLAUDE_LABEL\":\"x\",\"PA\":\"\",\"PB\":\"\"}}' --effort xhigh '/plan-task 039'"
 
 # The lookup runs in the command's own shell, so these eval it from the worktree.
 # Writing the record via statusline.sh pins writer and reader to the same file.
@@ -367,5 +372,121 @@ ok "a different id is not matched" \
 ok "scan reports backend, id and slug for each dir" \
     "$(HOME=$H lab_history_scan "$TMP/one/Proj" | cut -f2-4 | tr '\t' ' ' | sort | tr '\n' ';')" \
     "d 100 unrelated;d 265 selftest-constr;d 265 selftest-missin;h 265 host-side;"
+
+# --- lab session ------------------------------------------------------------
+# The stub keeps a roster the way the daemon does, so lookup, launch and stop
+# run without a real Claude.
+mkdir -p "$TMP/bin" "$TMP/stub"
+ln -s "$SCRIPT_DIR/claude-stub.sh" "$TMP/bin/claude"
+export PATH="$TMP/bin:$PATH" CLAUDE_STUB_DIR="$TMP/stub"
+SH="$TMP/session-home"
+SW="$TMP/one/Proj-hlab-tmp4"
+SO="$TMP/one/Proj-hlab-tmp4x"
+mkdir -p "$SW" "$SO" "$SH"
+SP=$(HOME=$SH lab_claude_project_dir "$SW")
+LAB_SESSION_WAIT=1
+LOGF="$CLAUDE_STUB_DIR/claude.log"
+
+row() { jq -r --arg id "$1" ".[] | select(.id == \$id) | $2" "$CLAUDE_STUB_DIR/roster.json"; }
+running_in() {
+    jq -r --arg cwd "$1" '[.[] | select(.cwd == $cwd and .kind == "background" and .pid != null) | .id] | join(" ")' \
+        "$CLAUDE_STUB_DIR/roster.json"
+}
+launches() { grep -c '^x|' "$LOGF"; }
+settle() { HOME=$SH lab_session_settle "$SW" x "$@"; }
+stop_all() { HOME=$SH lab_session_stop "$SW"; }
+plant() {
+    jq --argjson r "$1" '. + [$r]' "$CLAUDE_STUB_DIR/roster.json" > "$TMP/r.json" \
+        && mv "$TMP/r.json" "$CLAUDE_STUB_DIR/roster.json"
+}
+
+# A view's pane must not leak into the session: the launch runs without the
+# pane variables, and the session's env blanks them over the daemon's.
+S1=$(TMUX=/sock,1,0 TMUX_PANE=%3 LAB_PANE_ID=%3 CLAUDE_LABEL=stale settle '/plan-task 238')
+ok "a fresh start launches one session" "$(running_in "$SW")" "${S1:-no session}"
+ok "the session is named after the worktree" "$(row "$S1" .name)" Proj-hlab-tmp4
+ok "a fresh start passes the prompt" "$(tail -1 "$LOGF")" "x|--effort xhigh /plan-task 238"
+ok "the launch runs without the pane variables" "$(row "$S1" '.leaked | tojson')" '""'
+ok "the session's env carries the label and no pane" "$(row "$S1" '.settings.env | tojson')" \
+    '{"CLAUDE_LABEL":"x","TMUX":"","TMUX_PANE":"","LAB_PANE_ID":""}'
+
+ok "resume takes the running session" "$(settle --continue)" "${S1:-no session}"
+ok "resume starts no second session" \
+    "$(jq --arg cwd "$SW" '[.[] | select(.cwd == $cwd and .kind == "background")] | length' "$CLAUDE_STUB_DIR/roster.json")" 1
+
+S2=$(settle)
+ok "a fresh start stops the running session" "$(row "$S1" .state)" stopped
+ok "and starts its own" "$(running_in "$SW")" "${S2:-no session}"
+
+# Only a background session whose cwd is exactly the worktree belongs to the lab:
+# --cwd alone would match a prefix, and a pane's own Claude is listed too.
+plant '{"id":"0000beef","sessionId":"0000beef-x","cwd":"'"$SO"'","kind":"background","pid":1,"startedAt":900}'
+plant '{"id":"0000cafe","sessionId":"0000cafe-x","cwd":"'"$SW"'","kind":"interactive","pid":1,"startedAt":901}'
+ok "stop leaves the lab nothing running" "$(stop_all && echo "left: $(running_in "$SW")")" "left: "
+ok "stop leaves a prefix-sharing lab running" "$(running_in "$SO")" "0000beef"
+ok "stop leaves the lab's interactive Claude alone" "$(row 0000cafe .pid)" 1
+
+# No transcript anywhere: --continue would crash-loop the session, so none.
+S3=$(settle --continue)
+ok "resume with no conversation starts clean" "$(tail -1 "$LOGF")" "x|--effort xhigh"
+ok "resume takes a background session of its own" "$(row "$S3" .kind)" background
+stop_all
+
+# A stopped session whose transcript survives is reopened under its own id,
+# before any view attaches to it.
+mkdir -p "$SP" && touch "$SP/$(row "$S3" .sessionId).jsonl"
+ok "resume reopens the stopped session" "$(settle --continue)" "${S3:-no session}"
+ok "the reopen respawns it" "$(tail -1 "$LOGF")" "respawn|$S3"
+stop_all
+
+# A transcript without its session (a claim moved the lab) is continued as a
+# copy, at the effort it last ran at.
+rm "$SP/$(row "$S3" .sessionId).jsonl"
+touch "$SP/moved.jsonl"
+printf 'medium\n' > "$SP/.effort"
+S4=$(settle --continue)
+ok "resume copies a conversation with no session" "$(tail -1 "$LOGF")" "x|--effort medium --continue"
+ok "the copy runs under a new id" "$([ -n "$S4" ] && [ "$S4" != "$S3" ] && echo new)" new
+
+ok "a failing claude agents fails the settle" "$(CLAUDE_STUB_AGENTS_FAIL=1 settle 2>&1 >/dev/null || echo "exit $?")" \
+    "$(printf '%s\n' "lab: cannot list Claude sessions" "exit 1")"
+N0=$(launches)
+ok "a session that never appears fails the settle" "$(CLAUDE_STUB_BG_DIES=1 settle 2>&1 >/dev/null || echo "exit $?")" \
+    "$(printf '%s\n' "lab: no Claude session for $SW 1s after starting it" "exit 1")"
+ok "after launching it once" "$(launches)" "$((N0 + 1))"
+
+S5=$(settle)
+ok "a session that will not stop fails the stop" \
+    "$(CLAUDE_STUB_STOP_IGNORED=1 stop_all 2>&1 || echo "exit $?")" \
+    "$(printf '%s\n' "lab: Claude session ${S5:-none} of $SW is still running" "exit 1")"
+
+# Inside: the stop would take this process down with the session. A setsid
+# child of the session's shell escapes it. The subshell stands in for the
+# session, the first bash for the shell it runs a command in. IN_WT is the lab
+# asked about.
+inside() {
+    (
+        jq --arg id "$S5" --argjson pid "$BASHPID" 'map(if .id == $id then .pid = $pid else . end)' \
+            "$CLAUDE_STUB_DIR/roster.json" > "$TMP/r.json" && mv "$TMP/r.json" "$CLAUDE_STUB_DIR/roster.json"
+        bash -c '"$@"; true' _ "$@" bash -c 'source "$1"; lab_session_inside "$2"; echo $?' _ \
+            "$SCRIPT_DIR/../scripts/lab-lib.sh" "${IN_WT:-$SW}"
+        true    # or bash would exec the line above and stand in for the session
+    )
+}
+ok "a shell under the lab's session is inside it" "$(inside env)" 0
+ok "a setsid shell under it is not" "$(inside setsid)" 1
+ok "another lab's session is not this one" "$(IN_WT=$SO inside env)" 1
+
+# A pane-launched Claude gets the lab's .envrc from the pane's shell; a
+# background session, through --settings. Its unsets have nothing to
+# clear in a fresh env, and it cannot relabel the lab.
+DW="$TMP/direnv-lab"
+mkdir -p "$DW" && touch "$DW/.envrc"
+printf '#!/usr/bin/env bash\necho %s\n' "'{\"FOO\":\"bar\",\"GONE\":null,\"CLAUDE_LABEL\":\"other\"}'" > "$TMP/bin/direnv"
+chmod +x "$TMP/bin/direnv"
+ok "the lab's .envrc reaches the session" "$(cd "$DW" && LAB_SESSION_BLANK_ENV= lab_session_settings x)" \
+    '{"env":{"FOO":"bar","CLAUDE_LABEL":"x"}}'
+ok "no .envrc, nothing from direnv" "$(cd "$SW" && LAB_SESSION_BLANK_ENV= lab_session_settings x)" \
+    '{"env":{"CLAUDE_LABEL":"x"}}'
 
 report

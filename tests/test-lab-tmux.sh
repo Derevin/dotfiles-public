@@ -36,9 +36,9 @@ trap cleanup EXIT
 
 q() { git "$@" >/dev/null 2>&1; }
 
-export TMUX_TMPDIR="$TMP/tmux"
-mkdir -p "$TMUX_TMPDIR"
-unset TMUX
+export TMUX_TMPDIR="$TMP/tmux" XDG_RUNTIME_DIR="$TMP/run"
+mkdir -p "$TMUX_TMPDIR" "$XDG_RUNTIME_DIR"
+unset TMUX TMUX_PANE
 
 # Two of the pane assertions below call the library directly rather than through
 # a script — the split-empty ordering is the thing under test, not its callers.
@@ -52,12 +52,11 @@ source "$SCRIPT_DIR/../scripts/pane-lib.sh"
 export HOME="$TMP/home"
 mkdir -p "$HOME"
 
-mkdir -p "$TMP/bin"
-export CLAUDE_STUB_LOG="$TMP/claude.log"
-cat > "$TMP/bin/claude" <<'STUB'
-#!/usr/bin/env bash
-printf '%s|%s\n' "${CLAUDE_LABEL:-}" "$*" >> "$CLAUDE_STUB_LOG"
-STUB
+mkdir -p "$TMP/bin" "$TMP/claude"
+# A host lab's attach starts the lab's background session and types only the
+# attach into the pane; the stub keeps the roster that ties the two together.
+export CLAUDE_STUB_DIR="$TMP/claude" CLAUDE_STUB_LOG="$TMP/claude.log"
+ln -s "$SCRIPT_DIR/claude-stub.sh" "$TMP/bin/claude"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/bin/coder"
 # A container exists when $DOCKER_STUB_DIR names it, and none ever starts.
 export DOCKER_STUB_DIR="$TMP/docker"
@@ -108,6 +107,23 @@ yn() { if "$@" >/dev/null 2>&1; then echo y; else echo n; fi; }
 
 pane_opt() { tmux show-options -pvt "$1" "$2" 2>/dev/null; }
 claude_ran() { grep -q "^$1|" "$CLAUDE_STUB_LOG" 2>/dev/null; }
+# The lab's newest session, and whether it runs. Lab names are reused once dropped.
+session_of() {
+    jq -r --arg cwd "$TMP/Widget-$1" '[.[] | select(.cwd == $cwd)] | max_by(.startedAt) | .id // ""' \
+        "$CLAUDE_STUB_DIR/roster.json" 2>/dev/null
+}
+session_state() {
+    jq -r --arg cwd "$TMP/Widget-$1" '[.[] | select(.cwd == $cwd)] | max_by(.startedAt) | .state // ""' \
+        "$CLAUDE_STUB_DIR/roster.json" 2>/dev/null
+}
+session_runs() {
+    jq -e --arg id "$(session_of "$1")" 'any(.[]; .id == $id and .pid != null)' \
+        "$CLAUDE_STUB_DIR/roster.json" >/dev/null 2>&1
+}
+# The session is started before the pane is touched, so the attach the pane runs
+# is the last step of an attach, and what to wait on.
+attached() { grep -qx "attach|$(session_of "$1")" "$CLAUDE_STUB_LOG" 2>/dev/null; }
+attaches() { [ "$(grep -cx "attach|$(session_of "$1")" "$CLAUDE_STUB_LOG")" = "$2" ]; }
 tagged() { [ "$(pane_opt "$1" @lab)" = "$2" ]; }
 untagged() { [ -z "$(pane_opt "$1" @lab)" ]; }
 placed() { cut -f3 "$TMP/state/widget.tsv" 2>/dev/null | grep -qx "$1"; }
@@ -146,13 +162,31 @@ wait_for claude_ran "$A"
 ok "attach from outside launches claude" "$(yn claude_ran "$A")" y
 ok "attach from outside tags the pane" "$(yn tagged "$P1" "$A")" y
 ok "attach from outside records the placement" "$(yn placed "$A")" y
+ok "a host lab's attach starts the lab's session" "$(yn session_runs "$A")" y
+ok "and the pane attaches to it" "$(yn wait_for attached "$A")" y
+# The session takes the daemon's env, so a pane's would leak into it: the launch
+# runs without them and the session's settings blank them.
+ok "the launch carries no pane variables" \
+    "$(jq -r --arg id "$(session_of "$A")" '.[] | select(.id == $id) | .leaked | tojson' "$CLAUDE_STUB_DIR/roster.json")" '""'
+ok "the session has no pane of its own" \
+    "$(jq -c --arg id "$(session_of "$A")" '.[] | select(.id == $id) | .settings.env' "$CLAUDE_STUB_DIR/roster.json")" \
+    "{\"CLAUDE_LABEL\":\"$A\",\"TMUX\":\"\",\"TMUX_PANE\":\"\",\"LAB_PANE_ID\":\"\"}"
+
+# --- a second view of the same lab ---------------------------------------------
+# Views connect to the lab's one session rather than each starting their own.
+PS=$(new_pane)
+lab-attach.sh --pane "$PS" "$A" --continue >/dev/null 2>&1
+ok "a second view starts no second session" \
+    "$(jq --arg cwd "$TMP/Widget-$A" '[.[] | select(.cwd == $cwd)] | length' "$CLAUDE_STUB_DIR/roster.json")" 1
+ok "and attaches the same one" "$(yn wait_for attaches "$A" 2)" y
+tmux kill-pane -t "$PS"
 
 # --- attach from inside the target pane (typed by hand) ----------------------
 # respawn-pane -k kills the pane's process group, and the script is in it.
 P2=$(new_pane)
 tmux set-option -pt "$P2" @quadrant 2
 tmux send-keys -t "$P2" "lab-attach.sh $B" Enter
-wait_for claude_ran "$B"
+wait_for attached "$B"
 ok "attach from inside launches claude" "$(yn claude_ran "$B")" y
 ok "attach from inside tags the pane" "$(yn tagged "$P2" "$B")" y
 
@@ -164,7 +198,7 @@ tmux set-option -pt "$P3" @quadrant 3
 STALE=$(new_pane)
 tmux set-environment -g JUST_CALLER "$STALE"
 tmux send-keys -t "$P3" "lab-attach.sh $C" Enter
-wait_for claude_ran "$C"
+wait_for attached "$C"
 ok "hand-typed attach takes over the pane it was typed in" "$(yn tagged "$P3" "$C")" y
 ok "hand-typed attach leaves the stale caller alone" "$(yn untagged "$STALE")" y
 tmux set-environment -gu JUST_CALLER
@@ -178,7 +212,7 @@ tmux set-option -pt "$P4" @quadrant 4
 tmux set-environment -g JUST_CALLER "$P4"
 D=$(lab-new.sh host 2>/dev/null)
 tmux split-window -d -v -t "$P4" "lab-attach.sh $D"
-wait_for claude_ran "$D"
+wait_for attached "$D"
 ok "dispatched attach takes over the caller, not the split" "$(yn tagged "$P4" "$D")" y
 tmux set-environment -gu JUST_CALLER
 
@@ -191,6 +225,7 @@ ok "release from inside drops the placement" "$(yn unplaced "$B")" y
 # A launchpad names no backend either, or the quadrant still answers for a lab
 # it stopped showing.
 ok "release from inside clears the backend" "$(pane_opt "$P2" @backend)" ""
+ok "release leaves the lab's session running" "$(yn session_runs "$B")" y
 
 # --- drop reverts a pane still showing the lab --------------------------------
 # Otherwise the quadrant keeps a Claude running in a worktree that no longer
@@ -210,6 +245,7 @@ wait_for untagged "$P5"
 ok "drop reverts the pane showing the lab" "$(yn untagged "$P5")" y
 ok "drop drops the placement" "$(yn unplaced "$E")" y
 ok "drop scrubs the reverted pane's scrollback" "$(yn wait_for scrubbed "$P5" SENTINEL_E)" y
+ok "drop stops the lab's session" "$(session_state "$E")" stopped
 
 # --- drop typed inside the pane showing the lab -------------------------------
 # Releasing that pane respawns it, which kills the process group the drop itself
@@ -237,11 +273,13 @@ ok "drop checks once before the detached, forced destroy" \
 rm "$TMP/bin/lab-destroy.sh"
 
 # --- a relaunch resumes the recorded effort -----------------------------------
-# --continue is what every relaunch passes; a fresh attach ignores the record.
+# --continue is what every relaunch passes; a fresh attach ignores the record. A
+# relaunch that finds its session stopped and gone copies the conversation, so
+# there is one to copy.
 record_effort() {
     local pd
     pd=$(source "$SCRIPT_DIR/../scripts/lab-lib.sh" && lab_claude_project_dir "$1")
-    mkdir -p "$pd" && printf '%s\n' "$2" > "$pd/.effort"
+    mkdir -p "$pd" && printf '%s\n' "$2" > "$pd/.effort" && touch "$pd/earlier.jsonl"
 }
 # Lab names are reused once dropped, so match the resumed launch, not the name,
 # and count fresh launches rather than finding one.
@@ -254,6 +292,10 @@ N=$(fresh_count "$G")
 lab-attach.sh --pane "$(new_pane)" "$G" >/dev/null 2>&1
 wait_for fresh_since "$G" "$N"
 ok "a fresh attach ignores the recorded effort" "$(yn fresh_since "$G" "$N")" y
+# The pane's own `claude attach` would reopen a stopped session, so it must land
+# before the stop.
+wait_for attached "$G"
+claude stop "$(session_of "$G")" >/dev/null
 lab-attach.sh --pane "$(new_pane)" "$G" --continue >/dev/null 2>&1
 wait_for resumed "$G"
 ok "relaunch resumes the recorded effort" "$(resumed "$G")" "$G|--effort medium --continue"

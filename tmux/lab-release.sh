@@ -3,9 +3,8 @@
 # checkout, backend still set, no lab attached.
 #
 # Releasing is not a teardown. The lab keeps running; only the view goes away.
-# The in-backend process tree this pane started does get reaped, for the same
-# reason closing the pane reaps it — the local docker-exec / coder-ssh client
-# has no signal proxying, so everything behind it would be orphaned.
+# The lab's Claude session keeps running. On Docker and Coder, cleanup reaps
+# the pane's shell, attach client and other pane-owned processes.
 #
 # Usage: lab-release.sh [--pane <id>]
 set -euo pipefail

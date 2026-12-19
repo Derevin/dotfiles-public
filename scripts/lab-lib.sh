@@ -558,18 +558,22 @@ lab_history_scan() {
   done
 }
 
-# lab_claude_cmd [--no-auto-memory] [--recorded-effort] <label> [claude-arg...] —
-# the one definition of how Claude is launched. Every workspace and lab script
-# goes through it, so "the normal command plus --continue" means something.
-# Effort is xhigh unless a claude-arg sets it. --recorded-effort makes the default
-# the level statusline.sh last recorded in the cwd's project dir, still xhigh
-# without one. The lookup runs where the command runs: on a docker or coder lab,
-# that shell is the only one that sees the project dir.
+# lab_claude_cmd [--bg <session-name> <settings>] [--no-auto-memory] [--recorded-effort]
+# <label> [claude-arg...] — the one definition of how Claude is launched. Every
+# workspace and lab script goes through it, so "the normal command plus
+# --continue" means something. Effort is xhigh unless a claude-arg sets it.
+# --recorded-effort makes the default the level statusline.sh last recorded in
+# the cwd's project dir, still xhigh without one. The lookup runs where the
+# command runs: on a docker or coder lab, that shell is the only one that sees
+# the project dir.
+#
+# --bg launches a lab session with the supplied per-session settings.
 lab_claude_cmd() {
-  local prefix="" effort=" --effort xhigh" args="" label a
+  local prefix="" effort=" --effort xhigh" args="" label a bg="" memory="" settings
   while [ $# -gt 0 ]; do
     case "$1" in
-      --no-auto-memory) prefix="CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 "; shift ;;
+      --bg) bg=$2; settings=$3; shift 3 ;;
+      --no-auto-memory) memory=1; shift ;;
       # Same encoding as lab_claude_project_dir, spelled inline to run in the pane.
       --recorded-effort)
         effort=' --effort "$(cat ~/.claude/projects/${PWD//[^a-zA-Z0-9]/-}/.effort 2>/dev/null || echo xhigh)"'
@@ -583,7 +587,244 @@ lab_claude_cmd() {
     [ "$a" = --effort ] && effort=""
     [ -n "$a" ] && args+=" $(lab_arg "$a")"
   done
-  printf '%s' "CLAUDE_LABEL=$(lab_arg "$label") ${prefix}claude${effort}${args}"
+  if [ -z "$bg" ]; then
+    [ -z "$memory" ] || prefix="CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 "
+    printf '%s' "CLAUDE_LABEL=$(lab_arg "$label") ${prefix}claude${effort}${args}"
+    return
+  fi
+  printf '%s' "env $(lab_session_unset)claude --bg --name $(lab_arg "$bg") --settings $(lab_sq "$settings")${effort}${args}"
+}
+
+# --- lab session ------------------------------------------------------------
+# A lab owns one Claude Code background session, and its views run
+# `claude attach` on it: releasing a view leaves the work running, dropping the
+# lab stops it. "Running" is listed by `claude agents --json`; "stopped" only
+# with --all. Never `claude rm`: its help says it deletes the session's
+# worktree.
+
+# Seconds to wait for a launched session to appear, or a stopped one to go.
+LAB_SESSION_WAIT="${LAB_SESSION_WAIT:-10}"
+
+# These belong to the view, so blank them in session settings and unset them
+# on any command that could start the daemon.
+LAB_SESSION_BLANK_ENV="${LAB_SESSION_BLANK_ENV:-}"
+
+# lab_session_unset — env's -u options for a lab session's launch: the label it
+# gets through --settings, and the blanks.
+lab_session_unset() {
+  local v
+  for v in CLAUDE_LABEL $LAB_SESSION_BLANK_ENV; do printf -- '-u %s ' "$v"; done
+}
+
+# An empty lab runs locally. Parse JSON on the host so the backend needs no jq.
+lab_session_run() {
+  local lab=$1
+  shift
+  if [ -z "$lab" ]; then
+    "$@" 9>&-
+  else
+    LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" lab-run "$lab" --untagged -- \
+      bash -c 'export PATH="$HOME/.local/bin:$PATH"; exec "$@"' _ "$@" </dev/null 9>&-
+  fi
+}
+
+lab_session_claude() {
+  local lab=$1
+  shift
+  # shellcheck disable=SC2046
+  lab_session_run "$lab" env $(lab_session_unset) claude "$@"
+}
+
+lab_session_docker_isolated() {
+  lab_session_run "$1" bash -c '
+    config=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+    for dir in daemon jobs sessions; do
+      mountpoint -q "$config/$dir" || exit 1
+    done
+  '
+}
+
+# One daemon serves every lab on its backend. Settings carry the lab's .envrc
+# and override the identity inherited from the daemon.
+lab_session_settings() {
+  local label=$1 lab=${2:-} env='{}' de
+  if de=$(lab_session_run "$lab" bash -c 'if [ -f .envrc ] && command -v direnv >/dev/null; then direnv export json; fi' 2>/dev/null) && [ -n "$de" ]; then
+    env=$(jq -c 'with_entries(select(.value != null))' <<<"$de") || env='{}'
+  fi
+  jq -cn --argjson e "$env" --arg l "$label" --arg blank "$LAB_SESSION_BLANK_ENV" \
+    --arg lab "$lab" \
+    '{env: ($e + {CLAUDE_LABEL: $l} + ($blank | split(" ") | map(select(. != "")) | map({(.): ""}) | add // {})
+        + (if $lab == "" then {} else {CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"} end))}'
+}
+
+# lab_session_rows <cwd> <lab-or-empty> [--all] — background sessions as JSON
+# lines, newest first. A session belongs to a lab by exact cwd: `--cwd` matches
+# a prefix, and a pane's own Claude is listed as well.
+lab_session_rows() {
+  local wt=$1 lab=$2 phys=$1 json
+  shift 2
+  if [ -z "$lab" ]; then phys=$(cd "$wt" 2>/dev/null && pwd -P) || phys=$wt; fi
+  json=$(lab_session_claude "$lab" agents --json "$@" 2>/dev/null) || return 1
+  jq -c --arg a "$wt" --arg b "$phys" \
+    '[.[] | select(.kind == "background" and (.cwd == $a or .cwd == $b))] | sort_by(-.startedAt) | .[]' <<<"$json"
+}
+
+# lab_session_running <cwd> [lab] — the short ids of the lab's running sessions,
+# newest first. Non-zero when Claude cannot be asked.
+lab_session_running() {
+  local rows
+  rows=$(lab_session_rows "$1" "${2:-}") || return 1
+  jq -r 'select(.pid != null) | .id' <<<"$rows"
+}
+
+# lab_session_stop <cwd> [lab] — stop and wait for every running session of a
+# lab. Without Claude installed there is none.
+lab_session_stop() {
+  local wt=$1 lab=${2:-} ids id deadline has_claude
+  has_claude=$(lab_session_run "$lab" bash -c 'command -v claude || true') || return 1
+  [ -n "$has_claude" ] || return 0
+  ids=$(lab_session_running "$wt" "$lab") || { echo "lab: cannot list Claude sessions" >&2; return 1; }
+  [ -n "$ids" ] || return 0
+  for id in $ids; do lab_session_claude "$lab" stop "$id" >/dev/null 2>&1 || true; done
+  deadline=$((SECONDS + LAB_SESSION_WAIT))
+  while (( SECONDS <= deadline )); do
+    ids=$(lab_session_running "$wt" "$lab") || { echo "lab: cannot list Claude sessions" >&2; return 1; }
+    [ -n "$ids" ] || return 0
+    sleep 0.25
+  done
+  echo "lab: Claude session ${ids//$'\n'/ } of $wt is still running" >&2
+  return 1
+}
+
+lab_session_stop_backend() {
+  local wt
+  wt=$(lab_session_run "$1" bash -c 'pwd -P') || return 1
+  lab_session_stop "$wt" "$1"
+}
+
+# lab_session_inside <worktree> — true when stopping the lab's session would take
+# this process down with it. The stop kills the session's shells and what shares
+# their terminal session, but not a setsid descendant, so: a running session is
+# an ancestor, and this process is in the same session as the shell it spawned.
+lab_session_inside() {
+  command -v claude >/dev/null 2>&1 || return 1
+  local pids p=$BASHPID prev="" stat mine=""
+  pids=" $(lab_session_rows "$1" "" | jq -r 'select(.pid != null) | .pid' | tr '\n' ' ') "
+  [ -n "${pids// }" ] || return 1
+  while [ "$p" -gt 1 ] 2>/dev/null; do
+    stat=$(cat "/proc/$p/stat" 2>/dev/null) || return 1
+    # Fields after the parenthesised command name: state ppid pgrp session.
+    # shellcheck disable=SC2086
+    set -- ${stat##*) }
+    [ -n "$mine" ] || mine=$4
+    if [[ "$pids" == *" $p "* ]]; then
+      [ -z "$prev" ] || [ "$prev" = "$mine" ]
+      return
+    fi
+    prev=$4
+    p=$2
+  done
+  return 1
+}
+
+# lab_session_settle <worktree> <label> [claude-arg...] — find or start a lab's
+# session and print its short id, for a view to attach to. Under a per-worktree
+# lock, so two views attaching at once cannot both launch.
+#
+# With --continue (a relaunch): the running session; else the newest stopped one
+# whose transcript is still in the project dir, reopened under its own id; else
+# a copy of the latest conversation there; else a clean start. --continue only
+# reaches claude for the copy: with no conversation the session crash-loops.
+# Without it: stop what runs and start a new session with the args.
+lab_session_settle() {
+  local wt=$1 label=$2
+  shift 2
+  [ -d "$wt" ] || { echo "lab: no worktree at $wt" >&2; return 1; }
+  (cd "$wt" && lab_session_lock "$wt" lab_session_settle_locked "$wt" "$label" "${wt##*/}" "" "$@")
+}
+
+lab_session_settle_backend() {
+  local lab=$1 label=$2
+  shift 2
+  lab_session_lock "$LAB_BACKEND/$LAB_CONTAINER" \
+    lab_session_settle_locked "" "$label" "${LAB_WORKTREE##*/}" "$lab" "$@"
+}
+
+lab_session_lock() {
+  local key=$1 lock
+  shift
+  lock="${XDG_RUNTIME_DIR:-/tmp}/lab-session-${key//[^a-zA-Z0-9]/-}.lock"
+  (
+    flock -w 60 9 || { echo "lab: another attach of $key holds $lock" >&2; exit 1; }
+    "$@"
+  ) 9>"$lock"
+}
+
+lab_session_history() {
+  local dir short full
+  dir=$(lab_claude_project_dir "$PWD")
+  while read -r short full; do
+    if [ -n "$short" ] && [ -f "$dir/$full.jsonl" ]; then
+      printf '%s' "$short"
+      return
+    fi
+  done <<<"$1"
+  if compgen -G "$dir/*.jsonl" >/dev/null; then printf '%s' --continue; fi
+}
+
+lab_session_settle_locked() {
+  local wt=$1 label=$2 name=$3 lab=$4
+  local a resume=0 args=() id="" rows candidates reopen_name="" cmd settings out deadline opts=()
+  shift 4
+  if [ -n "$lab" ]; then wt=$(lab_session_run "$lab" bash -c 'pwd -P') || return 1; fi
+  for a in "$@"; do
+    if [ "$a" = --continue ]; then resume=1; else args+=("$a"); fi
+  done
+  if [ "$resume" = 1 ]; then
+    id=$(lab_session_running "$wt" "$lab") || { echo "lab: cannot list Claude sessions" >&2; return 1; }
+    id=${id%%$'\n'*}
+    [ -z "$id" ] || { printf '%s' "$id"; return 0; }
+    rows=$(lab_session_rows "$wt" "$lab" --all) || { echo "lab: cannot list Claude sessions" >&2; return 1; }
+    # A Coder claim keeps /workspace. Reopening its old row would restore the old label.
+    if [ -n "$lab" ] && [ "$LAB_BACKEND" = coder ]; then reopen_name=$name; fi
+    candidates=$(jq -r --arg name "$reopen_name" \
+      'select(.pid == null and ($name == "" or .name == $name)) | "\(.id) \(.sessionId)"' <<<"$rows") || return 1
+    if [ -z "$lab" ]; then
+      id=$(lab_session_history "$candidates")
+    else
+      id=$(lab_session_run "$lab" bash -c "$(declare -f lab_claude_project_dir lab_session_history)
+        lab_session_history \"\$1\"" _ "$candidates") || return 1
+    fi
+    opts=(--recorded-effort)
+    if [ "$id" = --continue ]; then args+=(--continue); id=""; fi
+  else
+    if [ -z "$lab" ] && lab_session_inside "$wt"; then
+      echo "lab: runs inside the Claude session of $wt, which a fresh start stops — run it from another shell" >&2
+      return 1
+    fi
+    lab_session_stop "$wt" "$lab" || return 1
+  fi
+
+  # Reopened by respawn, not left to the view's `claude attach`, so it runs
+  # before the lock drops and a second view finds it. Either call may start the
+  # daemon, which keeps the environment it was started with.
+  if [ -n "$id" ]; then
+    out=$(lab_session_claude "$lab" respawn "$id" 2>&1) \
+      || { echo "lab: cannot reopen Claude session $id: $out" >&2; return 1; }
+  else
+    settings=$(lab_session_settings "$label" "$lab") || return 1
+    cmd=$(lab_claude_cmd --bg "$name" "$settings" ${opts[@]+"${opts[@]}"} "$label" ${args[@]+"${args[@]}"})
+    out=$(lab_session_run "$lab" bash -c "$cmd" 2>&1 </dev/null) || { echo "lab: claude --bg failed: $out" >&2; return 1; }
+  fi
+  deadline=$((SECONDS + LAB_SESSION_WAIT))
+  while (( SECONDS <= deadline )); do
+    a=$(lab_session_running "$wt" "$lab") || { echo "lab: cannot list Claude sessions" >&2; return 1; }
+    a=${a%%$'\n'*}
+    if [ -n "$a" ]; then printf '%s' "$a"; return 0; fi
+    sleep 0.25
+  done
+  echo "lab: no Claude session for $wt ${LAB_SESSION_WAIT}s after starting it${out:+: $out}" >&2
+  return 1
 }
 
 # --- tasks ------------------------------------------------------------------
