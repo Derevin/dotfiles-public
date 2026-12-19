@@ -29,6 +29,15 @@ cat > "$TMP/bin/claude-update.sh" <<'STUB'
 printf 'gate|%s|%s\n' "$PWD" "$*" >> "$CALLS"
 until [[ -f $CALLS.release ]]; do sleep 0.05; done
 STUB
+cat > "$TMP/bin/sync.sh" <<'STUB'
+#!/usr/bin/env bash
+printf 'syncgate|%s|%s\n' "$PWD" "$*" >> "$CALLS"
+until [[ -f $CALLS.sync-release ]]; do sleep 0.05; done
+STUB
+cat > "$TMP/bin/lab-attach.sh" <<'STUB'
+#!/usr/bin/env bash
+printf 'lab-attach|%s|%s\n' "$TMUX_PANE" "$*" >> "$CALLS"
+STUB
 cat > "$TMP/bin/taskania" <<'STUB'
 #!/usr/bin/env bash
 printf 'taskania|%s|%s\n' "$PWD" "$*" >> "$CALLS"
@@ -146,15 +155,19 @@ plan=$(in_pane "$here" "$STATE" restore --dry-run)
 ok "preview includes the resumed id and a window from the other session" \
     "$(printf '%s\n' "$plan" | awk -v id="$id" 'index($0,id) {id_seen=1} /auto/ {auto=1} END {print id_seen+auto}')" 2
 ok "preview omits the Claude in a stray lab pane" "$(grep -Fc "$stray_id" <<< "$plan")" 0
+ok "preview lists the stray lab for reattach" "$(grep -c 'lab hlab-stray$' <<< "$plan")" 1
 ok "dry run leaves the new server alone" "$(tmux list-windows | wc -l)" 1
 
 in_pane "$here" "$STATE" restore --after-update 12345 || exit 1
-gates_started() { [[ $(grep -c '^gate|' "$CALLS") -ge 2 ]]; }
+gates_started() { [[ $(grep -c '^gate|' "$CALLS") -ge 2 && $(grep -c '^syncgate|' "$CALLS") -ge 1 ]]; }
 wait_for gates_started || exit 1
-ok "launches gated before the update" "$(cut -d'|' -f1 "$CALLS" | sort -u)" gate
-ok "restored topology skips the launchpad window, dispatch pane and stray lab pane" \
-    "$(tmux list-windows -F '#{window_panes} #{automatic-rename}')" $'1 0\n3 0\n1 1'
-ok "no pane is tagged as an attached lab" \
+ok "Claude launches wait for the host update and lab attaches for sync" \
+    "$(cut -d'|' -f1 "$CALLS" | sort -u)" $'gate\nsyncgate'
+ok "lab attach waits for the sync that go started" \
+    "$(grep '^syncgate|' "$CALLS")" "syncgate|$TMP/b|--wait 12345"
+ok "restored topology skips the launchpad window and dispatch pane" \
+    "$(tmux list-windows -F '#{window_panes} #{automatic-rename}')" $'1 0\n4 0\n1 1'
+ok "no pane is tagged as an attached lab before its attach" \
     "$(tmux list-panes -a -F '#{@lab}#{@backend}' | sed '/^$/d')" ''
 new_claude=$(tmux list-panes -t new:work -F '#{pane_id} #{pane_left} #{pane_top}' | awk '$2==0 && $3==0 {print $1}')
 ok "recorded Claude occupies the left side" "$(tmux display-message -t "$new_claude" -p '#{pane_width} #{pane_height}')" "42 40"
@@ -165,6 +178,11 @@ ok "the pane reference points to the new Claude pane" \
 ok "the right-side shell keeps its changed cwd" \
     "$(tmux list-panes -t new:work -F '#{?@just_caller,#{pane_current_path},} ' | sed '/^ $/d')" "$TMP/a repo "
 ok "arbitrary tag survives" "$(tmux list-panes -a -F '#{@test}' | sed '/^$/d')" 'spaces "and";'
+touch "$CALLS.sync-release"
+wait_for grep -q '^lab-attach|' "$CALLS" || exit 1
+ok "the stray lab reattaches in its own pane and continues its conversation" \
+    "$(awk -F'|' '/^lab-attach\|/ { split($3, a, " "); print ($2 == a[2]), a[1], a[3], a[4] }' "$CALLS")" \
+    '1 --pane hlab-stray --continue'
 
 # A second interruption happens before Claude has a chance to register again.
 stop_server || exit 1

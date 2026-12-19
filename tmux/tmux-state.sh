@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Keep a rolling record per tmux server in ${XDG_STATE_HOME:-$HOME/.local/state}/tmux-state.
 # It holds the socket path, window layouts and names, pane tags and cwd, and
-# Claude session IDs. Replay skips launchpad windows and lab or dispatch panes.
-# It types Claude resumes and @restore commands into shells in their saved dirs.
+# Claude session IDs. Replay skips launchpad windows and dispatch panes. It types
+# Claude resumes, @restore commands and lab attaches into shells in their saved
+# dirs.
 set -euo pipefail
 
 if [[ ${1:-} == --help ]]; then
@@ -158,9 +159,10 @@ snapshot() {
         tags=$(pane_tags "$p_id") || return 1
         panes_by_window[$w_id]+=$(jq -cn --arg id "$p_id" --arg cwd "$cwd" \
             --arg remain "$remain" --argjson tags "$tags" --argjson sessions "$sessions" '
-            ($remain == "failed" or ($tags["@lab"] // "") != "") as $skip |
+            ($remain == "failed") as $skip |
+            (($tags["@lab"] // "") != "") as $lab |
             {id: $id, cwd: $cwd, $skip, tags: $tags,
-                claude: (if $skip then null else $sessions[$id] end)}
+                claude: (if $skip or $lab then null else $sessions[$id] end)}
         ') || return 1
     done <<< "$table"
 
@@ -211,13 +213,14 @@ show_plan() {
     jq -r '.windows[] |
         (if .fixed then .name else "\(.name) (auto name)" end),
         (.panes[] | select(.skip | not) |
-            if .claude then "  \(.claude.cwd)  claude --resume \(.claude.id)"
+            if (.tags["@lab"] // "") != "" then "  \(.cwd)  lab \(.tags["@lab"])"
+            elif .claude then "  \(.claude.cwd)  claude --resume \(.claude.id)"
             elif .tags["@restore"] then "  \(.cwd)  \(.tags["@restore"])"
             else "  \(.cwd)" end)' <<< "$plan"
 }
 
 restore() {
-    local window pane path result w_id p_id old_id tag value cmd row
+    local window pane path result w_id p_id old_id tag value cmd row lab gate
     local args=() pending=() panes=() skipped=()
     local -A pane_map=() launches=()
     local target script_dir d
@@ -289,25 +292,32 @@ restore() {
         while IFS= read -r row; do
             tag=$(jq -r '.key' <<< "$row")
             value=$(jq -r '.value' <<< "$row")
+            # A failed attach must not leave a plain shell claiming the lab.
+            [[ $tag != @lab && $tag != @backend ]] || continue
             if [[ $tag == @just_caller ]]; then
                 value=${pane_map[${value:-missing}]:-}
                 [[ -n $value ]] || continue
             fi
             tmux set-option -pt "$p_id" "$tag" "${value/%;/\\;}" || return 1
         done < <(jq -c '.tags | to_entries[]' <<< "$pane")
-        if value=$(jq -ce '.claude | select(.) | del(.pid, .start)' <<< "$pane"); then
+        gate="claude-update.sh --wait-host $epoch &&"
+        if lab=$(jq -er '.tags["@lab"] // empty' <<< "$pane"); then
+            # Sync updates Claude inside the labs too, so wait for all of it, as
+            # the launchpad does, whatever its outcome.
+            gate="sync.sh --wait $epoch;"
+            cmd="lab-attach.sh --pane $p_id $(printf %q "$lab") --continue"
+        elif value=$(jq -ce '.claude | select(.) | del(.pid, .start)' <<< "$pane"); then
             sessions=$(jq -c --arg pane "$p_id" --argjson claude "$value" '.[$pane] = $claude' <<< "$sessions") || return 1
             cmd=$(lab_claude_cmd --recorded-effort "$(jq -r '.label' <<< "$value")" --resume "$(jq -r '.id' <<< "$value")") || return 1
         else
             cmd=$(jq -r '.tags["@restore"] // empty' <<< "$pane")
         fi
-        [[ -z $cmd ]] || launches[$p_id]=$cmd
+        [[ -z $cmd ]] || launches[$p_id]=${epoch:+$gate }$cmd
     done
 
     snapshot || return 1
     for p_id in "${!launches[@]}"; do
         cmd=${launches[$p_id]}
-        [[ -z $epoch ]] || cmd="claude-update.sh --wait-host $epoch && $cmd"
         tmux send-keys -t "$p_id" -l -- "${cmd/%;/\\;}" \; send-keys -t "$p_id" Enter
     done
     return 0

@@ -57,8 +57,9 @@ On Linux, tmux hooks maintain one record per server under
 session hooks refresh it too. Records keep pane tags, cwd, layout, and exact
 Claude session IDs. The first snapshot can pick up live Claudes that started
 before the hooks were installed. Launchpad owns windows with a quadrant.
-Dispatch panes and panes attached to labs are removed when rebuilding the
-layout. Stray lab attachments can be reopened with `lab-attach.sh`.
+Dispatch panes are removed when rebuilding the layout. A pane attached to a lab
+reattaches it with `lab-attach.sh --continue`; under `--after-update` it waits
+for the whole sync, which also updates Claude inside the labs.
 
 Inside tmux, run `tmux-state.sh show` or `tmux-state.sh restore --dry-run` to see
 what would reopen. `tmux-state.sh restore` appends windows from the newest usable
