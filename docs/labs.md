@@ -1,0 +1,86 @@
+# Labs
+
+A **lab** is a provisioned place for one piece of work — `hlab` (host worktree),
+`dlab` (docker over a worktree), `clab` (Coder workspace) — created on demand and
+outliving any pane that shows it.
+
+- The lab core in `scripts/` has no tmux dependencies. Its `lab-lib.sh`
+  owns lab names, project resolution and the Claude launch command.
+- The tmux front end calls the core. In `tmux/`, `lab-drop.sh`,
+  `lab-claim.sh`, `lab-start.sh` and `lab-reconstruct.sh` coordinate views and
+  delegate to `lab-destroy.sh`, `lab-rename.sh`, `lab-for-task.sh` and
+  `lab-rebuild.sh`, respectively. The view library `lab-view-lib.sh` owns caller
+  pane lookup.
+- `~/.config/dotfiles/lab.conf` (optional, not shipped) declares projects, five
+  keys each, named `LAB_<PROJECT>_<KEY>`. `<PROJECT>` must be `find-project.sh`'s
+  answer uppercased, non-alphanumerics mapped to `_`, or cwd resolution never
+  matches. Keys: `CHECKOUT` (main checkout; a lab's worktree is
+  `<CHECKOUT>-<lab-name>`), `CONTAINER_PREFIX` (docker container / Coder
+  workspace name prefix), `PROVISIONER`, `BASE` (base-branch override),
+  `BACKEND` (default backend).
+- A repo the conf doesn't list still gets labs — host ones, beside its main
+  checkout, which only a cwd inside it can locate. So the lab recipes work in any
+  repo; declare a project only for a provisioner, a prefix or another default.
+  Undeclared labs are listed and resolved only from inside their repo.
+- Creation delegates the backend body to the project's `PROVISIONER`, called as
+  `<PROVISIONER> <backend> <lab-name> <worktree>`; the scripts here own only the
+  flow.
+- `launchpad.sh` opens a labs window of launchpads, one per project rather than
+  per backend: a launchpad is a plain host shell, and which backend a lab lives
+  in is decided when it is created. Each call opens an empty window (`labs`,
+  then `labs2`, …). Labs in quadrants come back only through `go`'s tmux replay,
+  so closing a labs window forgets what it showed; the labs keep running.
+- The backend comes from the argument, then the caller's lab, then the project's
+  `BACKEND` in lab.conf. The view reads the caller's lab and hands that value to
+  `lab_backend_fallback`, which falls back to the project's. The chooser
+  `tmux/lab-backends.sh` leads with that answer and omits backends the
+  project cannot provision. So `new-lab`, `plan-task` and `implement-task` don't
+  ask, and the picker's preview names what they will use (ctrl-o there to pick
+  another). Without a provisioner host is the only backend, so it is the default;
+  a project with one that declares none is asked every time — nothing is guessed.
+- Legacy fixtures can be attached to and dropped but never claimed — no task.
+- A drop destroys the backend but keeps the conversation
+  (`~/.claude/projects/<encoded>`, keyed on the worktree path).
+  `lab-reconstruct.sh` rebuilds a dropped lab around that surviving conversation —
+  recovery, not undo; the `reconstruct` recipe's chooser (`--list`) offers only ids
+  a rebuild can recover.
+- A lab owns one Claude Code background session, the **lab session**.
+  It runs on the host, in the container, or in the Coder workspace. Every view
+  runs `claude attach <id>` on that session. Release disconnects the view while
+  running turns and background shells carry on. Drop and claim stop the
+  session. After a claim, the next attach copies the conversation under the
+  claimed name, including in Coder where the cwd stays `/workspace`.
+- Docker labs need private mounts at `~/.claude/{daemon,jobs,sessions}` to
+  isolate their session roster from the host. A container missing any mount
+  uses a pane-owned Claude with agent view disabled. Releasing that pane stops
+  its Claude. To pick up the mounts after updating the provisioner, drop and
+  recreate the lab. For a claimed lab with conversation history, run
+  `lab-rebuild.sh <task-id> docker` from the project checkout after dropping it.
+  Restarting a container clears its private roster. The next resume attach
+  copies the latest conversation from the shared transcript directory.
+- What to expect from a lab session:
+  - It takes the daemon's environment, not the attaching pane's, so the label,
+    the lab's `.envrc` and blanked pane variables go in through `--settings`.
+    Claude's own shells there see no `TMUX`/`TMUX_PANE`.
+  - The daemon stops a session about an hour after its last turn ended, even one
+    holding a background shell; the next relaunch reopens the conversation. A
+    background shell outlives any stop, orphaned — drop and claim don't hunt it.
+  - `/exit` and `ctrl+d` in a view go to agent view; the session keeps running.
+    `←` lists the sessions on that backend.
+  - Views of one lab share one terminal size; the last resized wins.
+  - Without a view attached, a permission prompt rings no bell.
+  - In a host lab, drop or claim typed with `!` hands off to a `setsid` copy
+    before the session stops and says `dropping` or `claiming`.
+    `lab-destroy.sh`, `lab-rename.sh` and a fresh attach refuse there.
+- A relaunch (an attach passing `--continue`) resumes at the session's last
+  effort. `claude/statusline.sh` records the live level as `.effort`
+  beside the transcript; `lab_claude_cmd --recorded-effort` reads it back in the
+  lab's own shell, falling back to xhigh. A replayed workspace uses that same
+  lookup. Scripted workspace launches default to xhigh. A lab's stopped
+  session reopens with the options it was launched with.
+
+## Tests
+
+The lifecycle test builds throwaway repos and puts the working tree ahead of
+`~/.local/bin` on `PATH`, so it exercises what you just edited rather than what
+was last installed.

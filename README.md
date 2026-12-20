@@ -17,6 +17,10 @@ cd ~/repos/dotfiles
 It symlinks each config to its home location and applies GNOME keybindings
 where applicable (a no-op elsewhere). It's idempotent — re-run any time.
 
+On Debian/Ubuntu it also provisions prerequisites through `sudo`: a few apt
+packages, sysstat collection, earlyoom, gh (from GitHub's apt repo), Node.js, and
+the Claude Code and Codex CLIs. `--no-provision` skips that and only links.
+
 The CLI tools the configs expect (`fzf`, `ripgrep`, `just`, `delta`,
 `tmux`, `micro`) aren't bundled — install them with your package manager.
 Nor is micro's `lsp` plugin (`micro -plugin install lsp`), which the c++

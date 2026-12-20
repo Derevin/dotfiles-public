@@ -134,6 +134,7 @@ LINUX_ONLY = [
     ("tmux/lab-claim.sh", ".local/bin/lab-claim.sh"),
     ("tmux/lab-drop.sh", ".local/bin/lab-drop.sh"),
     ("tmux/lab-backends.sh", ".local/bin/lab-backends.sh"),
+    ("tmux/lab-status.sh", ".local/bin/lab-status.sh"),
     ("tmux/launchpad.sh", ".local/bin/launchpad.sh"),
     ("tmux/go.sh", ".local/bin/go.sh"),
     ("scripts/lab-new.sh", ".local/bin/lab-new.sh"),
@@ -145,6 +146,7 @@ LINUX_ONLY = [
     ("scripts/lab-list.sh", ".local/bin/lab-list.sh"),
     ("scripts/lab-current.sh", ".local/bin/lab-current.sh"),
     ("tmux/park-host-worktrees.sh", ".local/bin/park-host-worktrees.sh"),
+    ("scripts/cpu-usage.sh", ".local/bin/cpu-usage.sh"),
     ("scripts/apply-gnome-keybindings.sh", ".local/bin/apply-gnome-keybindings.sh"),
     # cargo wrapper: heavy builds run in a low-priority systemd scope.
     ("scripts/cargo", ".local/bin/cargo"),
@@ -608,6 +610,306 @@ def reload_tmux_conf(dry_run: bool, verbose: bool = False):
         action(f"  warn: tmux conf reload failed ({conf})")
 
 
+# --- System provisioning (Debian/Ubuntu) ------------------------------------
+
+def is_container():
+    """Docker/Podman container or Coder workspace."""
+    if Path("/.dockerenv").exists() or Path("/run/.containerenv").exists():
+        return True
+    if os.environ.get("container"):
+        return True
+    return any(k.startswith("CODER_") for k in os.environ)
+
+
+# python3 can't self-install (it runs the installer); sync.sh checks for it first.
+LINUX_APT_PACKAGES = [
+    "build-essential",
+    "curl",
+    "jq",
+    "xclip",
+    "git-lfs",
+    "bash-completion",
+    "python3",
+    "python-is-python3",
+    "sysstat",
+]
+
+NODE_SETUP_URL = "https://deb.nodesource.com/setup_22.x"  # Node 22 LTS (nodesource)
+
+
+def _missing_apt_packages(packages):
+    missing = []
+    for pkg in packages:
+        r = subprocess.run(
+            ["dpkg-query", "-W", "-f=${Status}", pkg],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+        if r.returncode != 0 or b"install ok installed" not in r.stdout:
+            missing.append(pkg)
+    return missing
+
+
+def _apt_install(packages):
+    subprocess.run(["sudo", "apt-get", "update"], check=True)
+    subprocess.run(["sudo", "apt-get", "install", "-y", *packages], check=True)
+
+
+def _ensure_apt_packages(dry_run, verbose):
+    missing = _missing_apt_packages(LINUX_APT_PACKAGES)
+    if not missing:
+        if verbose:
+            print("  skip (apt packages present)")
+        return
+    action("  apt install: " + " ".join(missing))
+    if dry_run:
+        return
+    _apt_install(missing)
+
+
+def _systemctl_reports(expected, *args):
+    result = subprocess.run(["systemctl", *args], text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return result.returncode == 0 and result.stdout.strip() == expected
+
+
+def _unit_settled(service, active_unit):
+    """Enabled, running, and no drop-in awaiting a daemon-reload — a failed reload
+    can leave a drop-in on disk while the old config stays active."""
+    return (_systemctl_reports("enabled", "is-enabled", service)
+            and _systemctl_reports("active", "is-active", active_unit)
+            and _systemctl_reports("no", "show", "--property=NeedDaemonReload", "--value", active_unit))
+
+
+def _write_root_file(path, data):
+    if isinstance(data, str):
+        data = data.encode()
+    subprocess.run(["sudo", "mkdir", "-p", str(path.parent)], check=True)
+    subprocess.run(["sudo", "tee", str(path)], input=data,
+                   stdout=subprocess.DEVNULL, check=True)
+
+
+def _ensure_sysstat(dry_run, verbose):
+    if not Path("/run/systemd/system").is_dir():
+        return
+
+    timer = "sysstat-collect.timer"
+    config = Path("/etc/sysstat/sysstat")
+    drop_in = Path(f"/etc/systemd/system/{timer}.d/interval.conf")
+    drop_in_text = "[Timer]\nOnCalendar=\nOnCalendar=*:*:00\n"
+    config_text = config.read_text() if config.exists() else ""
+    settings = dict(line.lstrip().split("=", 1) for line in config_text.splitlines() if "=" in line)
+    desired = {"HISTORY": "28", "COMPRESSAFTER": "29"}
+    updates = {key: value for key, value in desired.items() if settings.get(key) != value}
+    update_drop_in = not drop_in.exists() or drop_in.read_text() != drop_in_text
+
+    if not updates and not update_drop_in and _unit_settled("sysstat", timer):
+        if verbose:
+            print("  skip (sysstat configured)")
+        return
+
+    if updates:
+        action("  configure sysstat: " + " ".join(f"{key}={value}" for key, value in updates.items()))
+    if update_drop_in:
+        action("  set sysstat collection interval to one minute")
+    action(f"  enable sysstat and restart {timer}")
+    if dry_run:
+        return
+
+    edits = []
+    missing = []
+    for key, value in updates.items():
+        if key in settings:
+            edits.extend(["-e", f"s/^[[:blank:]]*{key}=.*/{key}={value}/"])
+        else:
+            missing.append(f"{key}={value}\n")
+    if edits:
+        subprocess.run(["sudo", "sed", "-i", *edits, str(config)], check=True)
+    if missing:
+        separator = "\n" if config_text and not config_text.endswith("\n") else ""
+        subprocess.run(["sudo", "tee", "-a", str(config)], input=separator + "".join(missing),
+                       text=True, stdout=subprocess.DEVNULL, check=True)
+    if update_drop_in:
+        _write_root_file(drop_in, drop_in_text)
+    subprocess.run(["sudo", "systemctl", "daemon-reload"], check=True)
+    subprocess.run(["sudo", "systemctl", "enable", "--now", "sysstat"], check=True)
+    subprocess.run(["sudo", "systemctl", "restart", timer], check=True)
+
+
+# earlyoom matches these against the process name and shifts its oom_score by
+# ±300. Under ExecStart, systemd reads `$$` as a literal `$`.
+EARLYOOM_DROP_IN_TEXT = (
+    "[Service]\n"
+    "ExecStart=\n"
+    "ExecStart=/usr/bin/earlyoom -r 3600"
+    " --prefer ^(cc1|cc1plus|ld|ld[.]lld|ld[.]gold|mold|rustc)$$"
+    " --avoid ^(gnome-shell|gnome-session-b|Xwayland|alacritty|tmux.*|sshd|claude)$$\n"
+)
+# Ubuntu's default has systemd-oomd kill the entire user session under memory
+# pressure; this hands that job to earlyoom, which kills one process instead.
+OOMD_USER_DROP_IN_TEXT = "[Service]\nManagedOOMMemoryPressure=auto\n"
+
+
+def _ensure_earlyoom(dry_run, verbose):
+    """Containers are skipped: their host owns OOM handling."""
+    if not Path("/run/systemd/system").is_dir() or is_container():
+        return
+
+    missing = _missing_apt_packages(["earlyoom"])
+    drop_ins = {
+        Path("/etc/systemd/system/earlyoom.service.d/dotfiles.conf"): EARLYOOM_DROP_IN_TEXT,
+        Path("/etc/systemd/system/user@.service.d/90-dotfiles-earlyoom.conf"): OOMD_USER_DROP_IN_TEXT,
+    }
+    stale = {path: text for path, text in drop_ins.items()
+             if not path.exists() or path.read_text() != text}
+    if not missing and not stale and _unit_settled("earlyoom", "earlyoom"):
+        if verbose:
+            print("  skip (earlyoom configured)")
+        return
+
+    if missing:
+        action("  apt install: earlyoom")
+    for path in stale:
+        action(f"  write {path}")
+    action("  enable and restart earlyoom")
+    if dry_run:
+        return
+
+    if missing:
+        _apt_install(missing)
+    for path, text in stale.items():
+        _write_root_file(path, text)
+    subprocess.run(["sudo", "systemctl", "daemon-reload"], check=True)
+    subprocess.run(["sudo", "systemctl", "enable", "--now", "earlyoom"], check=True)
+    subprocess.run(["sudo", "systemctl", "restart", "earlyoom"], check=True)
+
+
+# gh from GitHub's apt repo: Ubuntu's package lags upstream by years, while with
+# the repo in place a plain `apt upgrade` keeps gh current. The pinned keyring
+# carries both GitHub CLI signing keys; bump the sha when GitHub rotates.
+GH_KEYRING = "/etc/apt/keyrings/githubcli-archive-keyring.gpg"
+GH_KEYRING_URL = "https://cli.github.com/packages/githubcli-archive-keyring.gpg"
+GH_KEYRING_SHA = "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b"
+GH_SOURCES = "/etc/apt/sources.list.d/github-cli.list"
+
+
+def _fetch(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "dotfiles-installer"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read()
+
+
+def _ensure_gh(dry_run, verbose):
+    keyring = Path(GH_KEYRING)
+    sources = Path(GH_SOURCES)
+    arch = subprocess.run(["dpkg", "--print-architecture"], text=True,
+                          stdout=subprocess.PIPE, check=True).stdout.strip()
+    sources_text = (f"deb [arch={arch} signed-by={GH_KEYRING}]"
+                    " https://cli.github.com/packages stable main\n")
+    stale_key = (not keyring.exists()
+                 or hashlib.sha256(keyring.read_bytes()).hexdigest() != GH_KEYRING_SHA)
+    stale_sources = not sources.exists() or sources.read_text() != sources_text
+    # Ubuntu's gh counts as installed; a stale repo still triggers the install,
+    # which upgrades it to GitHub's build.
+    missing = _missing_apt_packages(["gh"])
+    if not (stale_key or stale_sources or missing):
+        if verbose:
+            print("  skip (gh from GitHub's apt repo)")
+        return
+
+    if stale_key:
+        action(f"  write {keyring}")
+    if stale_sources:
+        action(f"  write {sources}")
+    action("  apt install: gh")
+    if dry_run:
+        return
+
+    if stale_key:
+        key = _fetch(GH_KEYRING_URL)
+        digest = hashlib.sha256(key).hexdigest()
+        if digest != GH_KEYRING_SHA:
+            raise OSError(f"gh keyring sha256 mismatch (got {digest})")
+        _write_root_file(keyring, key)
+    if stale_sources:
+        _write_root_file(sources, sources_text)
+    _apt_install(["gh"])
+
+
+def _ensure_node(dry_run, verbose):
+    if shutil.which("node"):
+        if verbose:
+            print("  skip (node present)")
+        return
+    action("  install Node.js (nodesource setup_22.x)")
+    if dry_run:
+        return
+    # nodesource's documented install: setup script adds the apt repo, then nodejs.
+    # -E keeps the invoking env for the piped root shell.
+    setup = subprocess.run(["curl", "-fsSL", NODE_SETUP_URL],
+                           stdout=subprocess.PIPE, check=True)
+    subprocess.run(["sudo", "-E", "bash", "-"], input=setup.stdout, check=True)
+    subprocess.run(["sudo", "apt-get", "install", "-y", "nodejs"], check=True)
+
+
+def _ensure_npm_cli(command, package, dry_run, verbose):
+    if shutil.which(command):
+        if verbose:
+            print(f"  skip ({command} present)")
+        return
+    action(f"  npm install -g {package}")
+    if dry_run:
+        return
+    subprocess.run(["sudo", "npm", "install", "-g", package], check=True)
+
+
+def _ensure_claude_code(dry_run, verbose):
+    _ensure_npm_cli("claude", "@anthropic-ai/claude-code", dry_run, verbose)
+
+
+def _ensure_codex(dry_run, verbose):
+    _ensure_npm_cli("codex", "@openai/codex", dry_run, verbose)
+
+
+# Each CLI's own login check: local, works offline, exits 0 when logged in.
+CLI_LOGIN_CHECKS = [
+    ("claude", ["auth", "status"], "claude auth login"),
+    ("codex", ["login", "status"], "codex login"),
+]
+
+
+def _check_cli_logins(verbose):
+    """Warn about an installed agent CLI that isn't logged in: its headless runs
+    (`claude -p`, `codex exec`) fail until someone logs in interactively."""
+    for command, args, fix in CLI_LOGIN_CHECKS:
+        path = shutil.which(command)
+        if not path:
+            continue
+        try:
+            r = subprocess.run([path, *args], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=30)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            action(f"  warn: {command} login check failed: {e}")
+            continue
+        if r.returncode != 0:
+            action(f"  warn: {command} not logged in, run `{fix}`")
+        elif verbose:
+            print(f"  skip ({command} logged in)")
+
+
+def provision(dry_run, verbose):
+    """Ensure Debian/Ubuntu prerequisites that can't be symlinked, then warn about
+    agent CLIs needing a login. No-op elsewhere bar the login check; idempotent;
+    a failing step warns rather than aborts."""
+    if not IS_WINDOWS and shutil.which("apt-get"):
+        for step in (_ensure_apt_packages, _ensure_sysstat, _ensure_earlyoom, _ensure_gh,
+                     _ensure_node, _ensure_claude_code, _ensure_codex):
+            try:
+                step(dry_run, verbose)
+            except (subprocess.CalledProcessError, OSError) as e:
+                action(f"  warn: {step.__name__} failed: {e}")
+    _check_cli_logins(verbose)
+
+
 def main(extra_layers=(), install_root=None, provision=None, prepare=None):
     layers = [own_layer(), *extra_layers]
     if install_root is None:
@@ -649,11 +951,9 @@ def main(extra_layers=(), install_root=None, provision=None, prepare=None):
     if prepare is not None:
         prepare(args.dry_run)
 
-    # A layer may provision system-level prerequisites that can't be symlinked
-    # (apt packages, runtimes). The mechanism is generic and dormant for a public
-    # clone (which passes no provision); the private composer supplies the
-    # Debian/Ubuntu logic. --no-provision skips it for environments that supply
-    # their own prerequisites (e.g. a container reusing only the symlinks).
+    # System-level prerequisites that can't be symlinked (apt packages, runtimes).
+    # --no-provision skips them for environments that supply their own (e.g. a
+    # container reusing only the symlinks).
     if provision is not None and not args.no_provision:
         provision(args.dry_run, args.verbose)
 
@@ -707,4 +1007,4 @@ def main(extra_layers=(), install_root=None, provision=None, prepare=None):
 
 
 if __name__ == "__main__":
-    main()
+    main(provision=provision)
