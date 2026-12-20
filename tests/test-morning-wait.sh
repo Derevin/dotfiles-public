@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Unit tests for morning-wait.sh: the detached step of the `go` bootstrap. It
-# waits for sync, opens the launchpad, then lands where the outcome points — on
-# the labs window the launchpad opened when sync was clean, back on the workspace
-# window when it was not.
+# waits for sync, then focuses the sync window when sync failed.
 #
-# Self-contained: no real sync or tmux. `sync.sh`, `tmux` and the launchpad
-# opener are faked on a prepended PATH, each logging its call to $CALLS, so the
-# order the log records is the order morning-wait.sh ran them. The sync fake exits
-# FAKE_SYNC_RC, so both outcomes can be driven.
+# Self-contained: no real sync or tmux. `sync.sh` and `tmux` are faked on a
+# prepended PATH, each logging its call to $CALLS, so the order the log records
+# is the order morning-wait.sh ran them. The sync fake exits FAKE_SYNC_RC, so
+# both outcomes can be driven.
 # Usage: test-morning-wait.sh
 set -uo pipefail
 
@@ -29,8 +27,6 @@ mkdir -p "$BIN"
 export PATH="$BIN:$PATH"
 export CALLS="$TMP/calls"
 
-# Fakes: each logs its invocation so order is observable. sync.sh and tmux are
-# called by bare name from morning-wait.sh; the launchpad opener is passed in.
 cat > "$BIN/sync.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "sync:$*" >> "$CALLS"
@@ -40,27 +36,26 @@ cat > "$BIN/tmux" <<'EOF'
 #!/usr/bin/env bash
 echo "tmux:$*" >> "$CALLS"
 EOF
-cat > "$BIN/fake-launchpad.sh" <<'EOF'
-#!/usr/bin/env bash
-echo "launchpad:$*" >> "$CALLS"
-EOF
-chmod +x "$BIN/sync.sh" "$BIN/tmux" "$BIN/fake-launchpad.sh"
+chmod +x "$BIN/sync.sh" "$BIN/tmux"
 
-# --- clean sync: wait, launchpad, then stay on labs (no select-window) --------
+# --- clean sync: wait, focus left alone ---------------------------------------
 : > "$CALLS"
-FAKE_SYNC_RC=0 "$MW" 12345 dotbee fake-launchpad.sh go; rc=$?
+FAKE_SYNC_RC=0 "$MW" 12345 @12; rc=$?
 ok "exit 0 on a clean sync" "$rc" 0
-got=$(cat "$CALLS")
-want=$(printf '%s\n' "sync:--wait 12345" "launchpad:go")
-ok "clean sync: waits, opens launchpad, leaves focus on labs" "$got" "$want"
+ok "clean sync: waits, leaves focus alone" "$(cat "$CALLS")" "sync:--wait 12345"
 
-# --- failed sync: wait, launchpad, then return to the workspace window --------
+# --- failed sync: wait, then focus the sync window ----------------------------
 : > "$CALLS"
-FAKE_SYNC_RC=1 "$MW" 999 dotspell fake-launchpad.sh go; rc=$?
+FAKE_SYNC_RC=1 "$MW" 999 @12; rc=$?
 ok "exit 0 on a failed sync" "$rc" 0
-got=$(cat "$CALLS")
-want=$(printf '%s\n' "sync:--wait 999" "launchpad:go" "tmux:select-window -t dotspell")
-ok "failed sync: waits, opens launchpad, returns to workspace" "$got" "$want"
+ok "failed sync: waits, focuses the sync window" "$(cat "$CALLS")" \
+    "$(printf '%s\n' "sync:--wait 999" "tmux:select-window -t @12")"
+
+# --- extra arguments are refused ----------------------------------------------
+: > "$CALLS"
+"$MW" 1 @12 extra >/dev/null 2>&1; rc=$?
+ok "extra arguments exit 2" "$rc" 2
+ok "extra arguments run nothing" "$(cat "$CALLS")" ""
 
 # --- a failing select-window must not fail the bootstrap ----------------------
 cat > "$BIN/tmux" <<'EOF'
@@ -70,6 +65,6 @@ exit 1
 EOF
 chmod +x "$BIN/tmux"
 : > "$CALLS"
-FAKE_SYNC_RC=1 "$MW" 1 dotspell fake-launchpad.sh; ok "survives a missing workspace window" "$?" 0
+FAKE_SYNC_RC=1 "$MW" 1 @12; ok "survives a missing sync window" "$?" 0
 
 report

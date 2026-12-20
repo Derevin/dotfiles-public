@@ -135,6 +135,7 @@ LINUX_ONLY = [
     ("tmux/lab-drop.sh", ".local/bin/lab-drop.sh"),
     ("tmux/lab-backends.sh", ".local/bin/lab-backends.sh"),
     ("tmux/launchpad.sh", ".local/bin/launchpad.sh"),
+    ("tmux/go.sh", ".local/bin/go.sh"),
     ("scripts/lab-new.sh", ".local/bin/lab-new.sh"),
     ("scripts/lab-rename.sh", ".local/bin/lab-rename.sh"),
     ("scripts/lab-destroy.sh", ".local/bin/lab-destroy.sh"),
