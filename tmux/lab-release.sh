@@ -32,9 +32,9 @@ LAB=$(tmux show-options -pvt "$PANE" @lab 2>/dev/null || true)
 lab_resolve "$LAB" || exit 1
 
 # respawn-pane -k below kills the target pane's process group, ours included when
-# we were typed into that pane. Everything after it — the untag, the backend, the
-# dropped placement row — would be lost, leaving a plain shell still claiming a
-# lab. Hand the rest to a detached copy.
+# we were typed into that pane. Everything after it — the untag, the backend —
+# would be lost, leaving a plain shell still claiming a lab. Hand the rest to a
+# detached copy.
 if [ "$PANE" = "${TMUX_PANE:-}" ] && [ -z "${LAB_RELEASE_DETACHED:-}" ]; then
     LAB_RELEASE_DETACHED=1 setsid "$SCRIPT_DIR/lab-release.sh" --pane "$PANE" \
         </dev/null >/dev/null 2>&1 &
@@ -60,9 +60,5 @@ tmux set-option -pu -t "$PANE" @lab
 # A launchpad names no backend, so the released lab's goes with it. Leaving one
 # behind would have the quadrant answering for a lab it no longer shows.
 tmux set-option -pu -t "$PANE" @backend
-
-# A launchpad is the absence of a row, so the release leaves nothing behind.
-IFS='|' read -r WINDOW QUADRANT <<<"$(tmux display-message -t "$PANE" -p '#{window_name}|#{@quadrant}')"
-[ -n "${QUADRANT:-}" ] && lab_state_drop "$LAB_PROJECT" "$WINDOW" "$QUADRANT"
 
 echo "released $LAB"

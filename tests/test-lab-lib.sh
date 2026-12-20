@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Unit tests for lab-lib.sh — the derivations every lab script shares: names,
-# heads, truncation, project resolution, task lookup. Also checks lab-view-lib.sh's placement state.
+# heads, truncation, project resolution, task lookup. Also checks lab-view-lib.sh's
+# caller backend.
 #
 # Self-contained: temp checkouts and a temp lab.conf, no docker, coder or tmux.
 # Usage: test-lab-lib.sh
@@ -34,7 +35,6 @@ LAB_THREE_PROVISIONER=$TMP/provision.sh
 CONF
 
 export LAB_CONF="$TMP/lab.conf"
-export LAB_STATE_DIR="$TMP/state"
 export LAB_TASKS_ROOT="$TMP/tasks"
 export TMUX_TMPDIR="$TMP/tmux" XDG_RUNTIME_DIR="$TMP/run"
 mkdir -p "$TMUX_TMPDIR" "$XDG_RUNTIME_DIR"
@@ -226,7 +226,7 @@ ok "no supplied backend leaves the project's" "$(lab_backend_fallback)" docker
 lab_project_paths three
 ok "neither answers" "$(lab_backend_fallback '')" ""
 
-# --- quadrant state ---------------------------------------------------------
+# --- view lib ---------------------------------------------------------------
 source "$SCRIPT_DIR/../tmux/lab-view-lib.sh"
 
 # The caller pane's lab answers before the project: standing in one backend and
@@ -236,25 +236,6 @@ lab_project_paths one
 ok "caller pane's backend answers before the project" "$(lab_backend_fallback "$(lab_pane_backend %9)")" coder
 ok "no caller pane leaves the project's" "$(lab_backend_fallback "$(lab_pane_backend '')")" docker
 unset -f tmux
-
-lab_state_put proj labs 1 dlab-238-x
-lab_state_put proj labs 3 hlab-tmp1
-lab_state_put proj labs2 1 clab-007-y
-ok "rows of one window" "$(lab_state_rows proj labs | tr '\t' ' ' | tr '\n' ';')" \
-    "1 dlab-238-x;3 hlab-tmp1;"
-lab_state_put proj labs10 2 hlab-tmp2
-ok "windows in number order, once each" "$(lab_state_windows proj | tr '\n' ' ')" "labs labs2 labs10 "
-lab_state_drop proj labs10 2
-# Re-attaching a quadrant replaces its row rather than adding a second.
-lab_state_put proj labs 1 clab-007-y
-ok "put replaces" "$(lab_state_rows proj labs | wc -l)" 2
-lab_state_rename proj clab-007-y clab-007-z
-ok "rename carries every row" "$(grep -c 'clab-007-z' "$(lab_state_file proj)")" 2
-# A launchpad is the absence of a row.
-lab_state_drop proj labs 1
-ok "drop leaves nothing behind" "$(lab_state_rows proj labs | wc -l)" 1
-lab_state_drop_lab proj clab-007-z
-ok "dropping a lab forgets every quadrant" "$(grep -c 'clab-007-z' "$(lab_state_file proj)")" 0
 
 # --- tasks ------------------------------------------------------------------
 mkdir -p "$TMP/tasks/proj"/{todo,planning,planned,active}

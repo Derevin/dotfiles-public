@@ -51,8 +51,8 @@ if [ -z "${LAB_ATTACH_DETACHED:-}" ]; then
 fi
 
 # respawn-pane -k kills the target pane's process group, and when the target is
-# the pane we were typed into, that group is ours — the tagging, the placement
-# row and the Claude launch below would all die with the pane they are for.
+# the pane we were typed into, that group is ours — the tagging and the Claude
+# launch below would both die with the pane they are for.
 # Hand the rest to a detached copy that nothing about this pane can reach.
 if [ "$PANE" = "${TMUX_PANE:-}" ] && [ -z "${LAB_ATTACH_DETACHED:-}" ]; then
     LAB_ATTACH_DETACHED=1 LAB_ATTACH_SESSION=$SESSION setsid "$SCRIPT_DIR/lab-attach.sh" --pane "$PANE" "$LAB" "$@" \
@@ -77,15 +77,6 @@ CWD="$LAB_WORKTREE"
 tmux respawn-pane -k -c "$CWD" -t "$PANE" "lab-shell $(lab_sq "$LAB")"
 tmux set-option -pt "$PANE" @lab "$LAB"
 tmux set-option -pt "$PANE" @backend "$LAB_BACKEND"
-
-# Remember where the lab was put, keyed on window name: launchpad
-# allocates labs, labs2, … deterministically, so two windows of one
-# project do not fight. Only quadrants are tracked — a stray split is not a
-# placement anyone wants restored.
-# '|' rather than spaces: a window name may hold one, and default IFS would
-# shift the quadrant out of the field it belongs to.
-IFS='|' read -r WINDOW QUADRANT <<<"$(tmux display-message -t "$PANE" -p '#{window_name}|#{@quadrant}')"
-[ -n "${QUADRANT:-}" ] && lab_state_put "$LAB_PROJECT" "$WINDOW" "$QUADRANT" "$LAB"
 
 # Claude goes in by send-keys, after the pane exists at its final size:
 # launching it as the pane command renders it against the pre-split geometry.

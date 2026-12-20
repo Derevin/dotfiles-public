@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Shared caller lookup and saved placements for lab views. Source this file.
+# Shared caller lookup for lab views. Source this file.
 
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-  echo "Define shared caller and placement functions for lab views."
+  echo "Define shared caller functions for lab views."
   echo "Usage: source lab-view-lib.sh"
   exit 0
 fi
@@ -21,8 +21,6 @@ if ! declare -F lab_resolve >/dev/null; then
   echo "lab-view-lib.sh: cannot find lab-lib.sh" >&2
   return 1
 fi
-
-LAB_STATE_DIR="${LAB_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/labs}"
 
 # Session tools need no pane identity.
 LAB_SESSION_BLANK_ENV="TMUX TMUX_PANE LAB_PANE_ID"
@@ -71,67 +69,4 @@ lab_caller_pane() {
     return 0
   fi
   lab_just_caller
-}
-
-# --- quadrant state ---------------------------------------------------------
-#
-# Rows are (window, quadrant, lab). Existence is never stored — only where a lab
-# was last put — so the file can never disagree with reality about what exists.
-# Keyed on window NAME because launchpad allocates labs, labs2, …
-# deterministically, so two windows of one project do not fight.
-
-lab_state_file() { printf '%s/%s.tsv' "$LAB_STATE_DIR" "$1"; }
-
-# lab_state_put <project> <window> <quadrant> <lab>
-lab_state_put() {
-  local f; f=$(lab_state_file "$1")
-  mkdir -p "$LAB_STATE_DIR"
-  [ -f "$f" ] || : > "$f"
-  local tmp; tmp=$(mktemp)
-  awk -F'\t' -v w="$2" -v q="$3" '!($1 == w && $2 == q)' "$f" > "$tmp"
-  printf '%s\t%s\t%s\n' "$2" "$3" "$4" >> "$tmp"
-  sort -o "$f" "$tmp"
-  rm -f "$tmp"
-}
-
-# lab_state_drop <project> <window> <quadrant> — a launchpad is the absence of a
-# row, so releasing a quadrant leaves nothing behind.
-lab_state_drop() {
-  local f; f=$(lab_state_file "$1")
-  [ -f "$f" ] || return 0
-  local tmp; tmp=$(mktemp)
-  awk -F'\t' -v w="$2" -v q="$3" '!($1 == w && $2 == q)' "$f" > "$tmp"
-  mv "$tmp" "$f"
-}
-
-# lab_state_drop_lab <project> <lab> — forget every quadrant a dropped lab held.
-lab_state_drop_lab() {
-  local f; f=$(lab_state_file "$1")
-  [ -f "$f" ] || return 0
-  local tmp; tmp=$(mktemp)
-  awk -F'\t' -v l="$2" '$3 != l' "$f" > "$tmp"
-  mv "$tmp" "$f"
-}
-
-# lab_state_rename <project> <old> <new> — the claim rename, in the state file.
-lab_state_rename() {
-  local f; f=$(lab_state_file "$1")
-  [ -f "$f" ] || return 0
-  local tmp; tmp=$(mktemp)
-  awk -F'\t' -v OFS='\t' -v o="$2" -v n="$3" '{ if ($3 == o) $3 = n; print }' "$f" > "$tmp"
-  mv "$tmp" "$f"
-}
-
-# lab_state_windows <project> — every window holding a row, labs before labs2.
-lab_state_windows() {
-  local f; f=$(lab_state_file "$1")
-  [ -f "$f" ] || return 0
-  cut -f1 "$f" | sort -uV
-}
-
-# lab_state_rows <project> <window> — the (quadrant, lab) rows of one window.
-lab_state_rows() {
-  local f; f=$(lab_state_file "$1")
-  [ -f "$f" ] || return 0
-  awk -F'\t' -v OFS='\t' -v w="$2" '$1 == w { print $2, $3 }' "$f"
 }

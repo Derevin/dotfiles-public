@@ -24,7 +24,7 @@ cleanup() {
 trap cleanup EXIT
 
 export FIXTURE=$TMP CLAUDE_STUB="$SCRIPT_DIR/claude-stub.sh"
-export XDG_RUNTIME_DIR="$TMP/run" LAB_STATE_DIR="$TMP/state" LAB_SESSION_WAIT=1
+export XDG_RUNTIME_DIR="$TMP/run" LAB_SESSION_WAIT=1
 export LAB_CONF="$TMP/lab.conf" LAB_TASKS_ROOT="$TMP/tasks" LAB_PROJECT_OVERRIDE=widget
 export TEST_HOST_PATH=$PATH HOME="$TMP/host"
 unset TMUX TMUX_PANE

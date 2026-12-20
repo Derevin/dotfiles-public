@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Keep a rolling record per tmux server in ${XDG_STATE_HOME:-$HOME/.local/state}/tmux-state.
 # It holds the socket path, window layouts and names, pane tags and cwd, and
-# Claude session IDs. Replay skips launchpad windows and dispatch panes. It types
-# Claude resumes, @restore commands and lab attaches into shells in their saved
-# dirs.
+# Claude session IDs. Replay skips dispatch panes. It types Claude resumes,
+# @restore commands and lab attaches into shells in their saved dirs.
 set -euo pipefail
 
 if [[ ${1:-} == --help ]]; then
@@ -179,7 +178,7 @@ snapshot() {
             INDEX(.id) as $panes |
             [$layout | scan("[0-9]+x[0-9]+,[0-9]+,[0-9]+,([0-9]+)")[0] | $panes["%" + .]] as $ordered |
             select(($ordered | length) == length and all($ordered[]; . != null)) |
-            select(all($ordered[]; .tags["@quadrant"] == null) and any($ordered[]; .skip | not)) |
+            select(any($ordered[]; .skip | not)) |
             {name: $name, fixed: ($fixed == "0"), layout: $layout, panes: $ordered}
         ' <<< "$panes_json")") || return 1
     done <<< "$table"
@@ -302,8 +301,8 @@ restore() {
         done < <(jq -c '.tags | to_entries[]' <<< "$pane")
         gate="claude-update.sh --wait-host $epoch &&"
         if lab=$(jq -er '.tags["@lab"] // empty' <<< "$pane"); then
-            # Sync updates Claude inside the labs too, so wait for all of it, as
-            # the launchpad does, whatever its outcome.
+            # Sync updates Claude inside the labs too, so wait for all of it,
+            # whatever its outcome.
             gate="sync.sh --wait $epoch;"
             cmd="lab-attach.sh --pane $p_id $(printf %q "$lab") --continue"
         elif value=$(jq -ce '.claude | select(.) | del(.pid, .start)' <<< "$pane"); then

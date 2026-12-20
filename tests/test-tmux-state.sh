@@ -95,8 +95,8 @@ tmux set-option -pt "$p2" @unclosable 1
 tmux set-option -pt "$p3" @restore 'taskania --watch --with dotfiles'
 tmux set-option -pt "$p1" @just_caller "$p2"
 
-lab=$(tmux new-window -d -n empty-launchpad -P -F '#{pane_id}')
-tmux set-option -pt "$lab" @quadrant 1
+quadrant=$(tmux new-window -d -n labs -c "$TMP/b" -P -F '#{pane_id}')
+tmux set-option -pt "$quadrant" @quadrant 1
 auto=$(tmux new-session -ds other -P -F '#{pane_id}' -c "$TMP/b")
 existing=$(tmux new-window -dt old: -n existing -c "$TMP/b" -P -F '#{window_id} #{pane_id} #{pane_pid}' 'exec sleep 300')
 read -r existing_window existing_pane existing_pid <<< "$existing"
@@ -165,8 +165,9 @@ ok "Claude launches wait for the host update and lab attaches for sync" \
     "$(cut -d'|' -f1 "$CALLS" | sort -u)" $'gate\nsyncgate'
 ok "lab attach waits for the sync that go started" \
     "$(grep '^syncgate|' "$CALLS")" "syncgate|$TMP/b|--wait 12345"
-ok "restored topology skips the launchpad window and dispatch pane" \
-    "$(tmux list-windows -F '#{window_panes} #{automatic-rename}')" $'1 0\n4 0\n1 1'
+ok "restored topology skips the dispatch pane and keeps the labs window" \
+    "$(tmux list-windows -F '#{window_panes} #{automatic-rename}')" $'1 0\n4 0\n1 0\n1 1'
+ok "the labs window keeps its quadrant" "$(tmux list-panes -t new:labs -F '#{@quadrant}')" 1
 ok "no pane is tagged as an attached lab before its attach" \
     "$(tmux list-panes -a -F '#{@lab}#{@backend}' | sed '/^$/d')" ''
 new_claude=$(tmux list-panes -t new:work -F '#{pane_id} #{pane_left} #{pane_top}' | awk '$2==0 && $3==0 {print $1}')

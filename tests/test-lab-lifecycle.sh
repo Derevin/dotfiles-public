@@ -133,7 +133,7 @@ printf '%s %s %s\n' "$1" "$2" "$3" >> "$(dirname "$0")/provision.log"
 PROV
 chmod +x "$TMP/provision.sh"
 
-export LAB_CONF="$TMP/lab.conf" LAB_STATE_DIR="$TMP/state"
+export LAB_CONF="$TMP/lab.conf"
 export LAB_TASKS_ROOT="$TMP/tasks" TASKS_ROOT="$TMP/tasks"
 cd "$TMP/Widget"
 

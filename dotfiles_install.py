@@ -128,7 +128,6 @@ LINUX_ONLY = [
     ("tmux/lab-popup", ".local/bin/lab-popup"),
     ("tmux/lab-attach.sh", ".local/bin/lab-attach.sh"),
     ("tmux/lab-release.sh", ".local/bin/lab-release.sh"),
-    ("tmux/lab-restore.sh", ".local/bin/lab-restore.sh"),
     ("tmux/lab-inflight.sh", ".local/bin/lab-inflight.sh"),
     ("tmux/lab-start.sh", ".local/bin/lab-start.sh"),
     ("tmux/lab-reconstruct.sh", ".local/bin/lab-reconstruct.sh"),
@@ -177,6 +176,7 @@ REMOVED = [
     ".local/bin/task-next-id.sh",
     ".local/bin/task-commit.sh",
     ".local/bin/task-restamp.sh",
+    ".local/bin/lab-restore.sh",
 ]
 
 # Sibling repos under ~/repos are declared in each layer's repos.conf (shared

@@ -41,7 +41,6 @@ PANES=()
 while read -r pane; do PANES+=("$pane"); done < <(lab_panes_showing "$OLD")
 
 NEW=$(LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" lab-rename.sh "$OLD" "$ID")
-lab_state_rename "$PROJECT" "$OLD" "$NEW"
 
 # The rename moved the worktree out from under a claim typed inside it, and
 # lab-attach falls back to the cwd to find an undeclared project.

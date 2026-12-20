@@ -28,9 +28,9 @@ if [[ "${1:-}" == "--help" ]]; then
 fi
 
 # Done-marker, touched at the end of every completed run (clean or dirty) and
-# read by --wait. The `go` bootstrap waits on it before opening the launchpad, so
-# the labs land in a fleet whose Claude sync has finished. Path mirrors
-# claude-update.sh's host marker.
+# read by --wait. Lab attaches replayed by `go` wait on it, so the labs land in a
+# fleet whose Claude sync has finished. Path mirrors claude-update.sh's host
+# marker.
 SYNC_DONE_MARKER="${XDG_RUNTIME_DIR:-/tmp}/dotfiles-sync.done"
 
 # --wait <epoch>: block until the done-marker is at least as fresh as <epoch>,
@@ -519,7 +519,7 @@ if [[ "$relink" == 1 ]]; then
 fi
 
 # A run reached the end (clean or dirty) — record its status in the done-marker so
-# a `go` bootstrap waiting on it opens the launchpad either way and learns the
+# a `go` bootstrap waiting on it reattaches labs either way and learns the
 # outcome. Writing (not touch) both freshens the mtime --wait keys on and carries
 # the status. Runs that abort earlier (no python, re-exec loop) leave it untouched
 # on purpose: the waiter times out.

@@ -27,7 +27,6 @@ NAME="${1:-}"
 [ -n "$NAME" ] || { echo "usage: lab-drop.sh [--force] [--check] <lab>" >&2; exit 2; }
 
 lab_resolve "$NAME"
-PROJECT="$LAB_PROJECT"
 
 if [ "$CHECK" -eq 1 ]; then
     LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" exec lab-destroy.sh "${ARGS[@]}"
@@ -68,4 +67,3 @@ for pane in ${PANES+"${PANES[@]}"}; do
     lab-release.sh --pane "$pane" >/dev/null
 done
 LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" lab-destroy.sh --force "$NAME"
-lab_state_drop_lab "$PROJECT" "$NAME"

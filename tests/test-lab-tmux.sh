@@ -88,7 +88,7 @@ LAB_WIDGET_CHECKOUT=$TMP/Widget
 LAB_WIDGET_CONTAINER_PREFIX=widget-
 LAB_WIDGET_PROVISIONER=
 CONF
-export LAB_CONF="$TMP/lab.conf" LAB_STATE_DIR="$TMP/state"
+export LAB_CONF="$TMP/lab.conf"
 export LAB_CORE_SCRIPTS="$SCRIPT_DIR/../scripts" LAB_DESTROY_LOG="$TMP/destroy.log"
 cd "$TMP/Widget"
 
@@ -126,8 +126,8 @@ attached() { grep -qx "attach|$(session_of "$1")" "$CLAUDE_STUB_LOG" 2>/dev/null
 attaches() { [ "$(grep -cx "attach|$(session_of "$1")" "$CLAUDE_STUB_LOG")" = "$2" ]; }
 tagged() { [ "$(pane_opt "$1" @lab)" = "$2" ]; }
 untagged() { [ -z "$(pane_opt "$1" @lab)" ]; }
-placed() { cut -f3 "$TMP/state/widget.tsv" 2>/dev/null | grep -qx "$1"; }
-unplaced() { ! placed "$1"; }
+# The backend goes last, so a cleared one means the release finished.
+released() { untagged "$1" && [ -z "$(pane_opt "$1" @backend)" ]; }
 gone() { [ ! -d "$TMP/Widget-$1" ]; }
 # The whole pane, scrollback included: respawn blanks the visible screen on its
 # own, but the dropped lab's frame lingers in history until the revert scrubs it.
@@ -135,9 +135,8 @@ retains() { tmux capture-pane -p -S - -t "$1" 2>/dev/null | grep -q -- "$2"; }
 scrubbed() { ! retains "$1" "$2"; }
 
 # -a: append after the current window rather than claim an index already taken.
-# The name is fixed because the placement row is keyed on it and automatic-rename
-# would retitle the window as its command changed — launchpad.sh turns the same
-# option off for the same reason.
+# The name is fixed because automatic-rename would retitle the window as its
+# command changed — launchpad.sh turns the same option off for the same reason.
 new_pane() {
     local id
     id=$(tmux new-window -a -t t: -P -F '#{pane_id}' 'bash --norc')
@@ -161,7 +160,6 @@ lab-attach.sh --pane "$P1" "$A" >/dev/null 2>&1
 wait_for claude_ran "$A"
 ok "attach from outside launches claude" "$(yn claude_ran "$A")" y
 ok "attach from outside tags the pane" "$(yn tagged "$P1" "$A")" y
-ok "attach from outside records the placement" "$(yn placed "$A")" y
 ok "a host lab's attach starts the lab's session" "$(yn session_runs "$A")" y
 ok "and the pane attaches to it" "$(yn wait_for attached "$A")" y
 # The session takes the daemon's env, so a pane's would leak into it: the launch
@@ -218,10 +216,8 @@ tmux set-environment -gu JUST_CALLER
 
 # --- release from inside the pane --------------------------------------------
 tmux send-keys -t "$P2" "lab-release.sh" Enter
-# The row is dropped after the untag, so it is the later of the two to wait on.
-wait_for unplaced "$B"
+wait_for released "$P2"
 ok "release from inside untags the pane" "$(yn untagged "$P2")" y
-ok "release from inside drops the placement" "$(yn unplaced "$B")" y
 # A launchpad names no backend either, or the quadrant still answers for a lab
 # it stopped showing.
 ok "release from inside clears the backend" "$(pane_opt "$P2" @backend)" ""
@@ -243,14 +239,13 @@ wait_for retains "$P5" SENTINEL_E
 lab-drop.sh "$E" >/dev/null 2>&1
 wait_for untagged "$P5"
 ok "drop reverts the pane showing the lab" "$(yn untagged "$P5")" y
-ok "drop drops the placement" "$(yn unplaced "$E")" y
 ok "drop scrubs the reverted pane's scrollback" "$(yn wait_for scrubbed "$P5" SENTINEL_E)" y
 ok "drop stops the lab's session" "$(session_state "$E")" stopped
 
 # --- drop typed inside the pane showing the lab -------------------------------
 # Releasing that pane respawns it, which kills the process group the drop itself
-# is running in. Everything past the release — the worktree, the placement — has
-# to land anyway, or the lab is half gone and nothing says so.
+# is running in. The worktree removal after the release has to land anyway, or
+# the lab is half gone and nothing says so.
 P6=$(new_pane)
 tmux set-option -pt "$P6" @quadrant 6
 F=$(lab-new.sh host 2>/dev/null)
@@ -264,9 +259,7 @@ STUB
 chmod +x "$TMP/bin/lab-destroy.sh"
 tmux send-keys -t "$P6" "lab-drop.sh $F" Enter
 wait_for gone "$F"
-wait_for unplaced "$F"
 ok "drop from inside removes the worktree" "$(yn gone "$F")" y
-ok "drop from inside drops the placement" "$(yn unplaced "$F")" y
 ok "drop from inside reverts the pane" "$(yn untagged "$P6")" y
 ok "drop checks once before the detached, forced destroy" \
     "$(cat "$LAB_DESTROY_LOG" 2>/dev/null)" "$(printf '%s\n' "--check $F" "--force $F")"
@@ -441,22 +434,6 @@ ok "quadrant 2 is top-right"    "$(qpos 2)" "top right"
 ok "quadrant 3 is bottom-left"  "$(qpos 3)" "bottom left"
 ok "quadrant 4 is bottom-right" "$(qpos 4)" "bottom right"
 
-# --- --all also opens every other saved window --------------------------------
-# The `labs` rows above belong to windows still open, so --all leaves them be;
-# `spare` is saved but closed, so it gets a window of its own. Focus stays on the
-# window asked for.
-printf 'spare\t2\tgone-lab\n' >> "$TMP/state/widget.tsv"
-count_windows() { tmux list-windows -t t -F '#{window_name}' | grep -cx "$1"; }
-ALL=$(new_pane)
-LABS_BEFORE=$(count_windows labs)
-tmux run-shell -t "$ALL" "launchpad.sh $TMP/Widget --window primary --all"
-ok "--all opens a saved window that is closed" "$(count_windows spare)" 1
-ok "--all builds the saved window's quadrants" \
-    "$(tmux list-panes -t t:spare -F '#{@quadrant}' 2>/dev/null | sort | tr '\n' ' ')" "1 2 3 4 "
-ok "--all leaves an open saved window be" "$(count_windows labs)" "$LABS_BEFORE"
-ok "--all keeps focus on the window asked for" \
-    "$(tmux display-message -t t -p '#{window_name}')" primary
-
 # --- attach starts a docker lab's container first -----------------------------
 # lab-shell starts it too, but a failure there degrades the pane to a host shell,
 # and the Claude launch typed in after it runs on the host. A container that will
@@ -472,26 +449,6 @@ ok "attach refuses a lab whose container will not start" "$(yn lab-attach.sh --p
 ok "a refused attach retries the start" "$(grep -c "^start widget-$H$" "$DOCKER_STUB_DIR/calls")" 3
 ok "a refused attach leaves the pane as it was" "$(tmux display-message -pt "$PC" -p '#{pane_pid}')" "$PID"
 ok "a refused attach leaves the pane untagged" "$(yn untagged "$PC")" y
-ok "a refused attach records no placement" "$(yn unplaced "$H")" y
-
-# --- restore holds a quadrant whose container will not start ------------------
-# The quadrant stays a launchpad and says why, and the ones after it still open.
-# A bare dir is all a host lab needs to exist. lab-new.sh would hand out the
-# lowest free name, which an earlier section's deleted worktree still holds.
-K=hlab-tmp20
-mkdir -p "$TMP/Widget-$K"
-printf 'held\t1\t%s\nheld\t2\t%s\n' "$H" "$K" >> "$TMP/state/widget.tsv"
-HELD=$(new_pane)
-tmux run-shell -t "$HELD" "launchpad.sh $TMP/Widget --window held"
-quad() { tmux list-panes -t t:held -F '#{@quadrant} #{pane_id}' | awk -v q="$1" '$1 == q { print $2 }'; }
-# -J: the message is one long line, and a wrap could split the phrase.
-says() { tmux capture-pane -p -J -S - -t "$1" 2>/dev/null | grep -q -- "$2"; }
-ok "restore says why a quadrant stayed a launchpad" \
-    "$(yn wait_for says "$(quad 1)" 'left as a launchpad')" y
-ok "restore passes docker's error on" "$(yn says "$(quad 1)" 'mountpoint was moved')" y
-ok "restore leaves that quadrant untagged" "$(yn untagged "$(quad 1)")" y
-ok "restore keeps that quadrant's placement" "$(grep -cx "held	1	$H" "$TMP/state/widget.tsv")" 1
-ok "restore goes on to the quadrants after it" "$(yn wait_for tagged "$(quad 2)" "$K")" y
 
 # --- the dotfiles workspace resumes each pane by default ----------------------
 # workspace-dotfiles.sh appends --continue unless --fresh is passed; in extra-repo
