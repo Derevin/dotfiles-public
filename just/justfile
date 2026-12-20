@@ -133,35 +133,6 @@ _implement-task-effort:
 _implement-task-agent:
     @printf '%s\n' codex claude
 
-# Fast-path a bugfix in its own lab: /fix-task — frame, recon, one gate, then
-# implement + full review, one session. No grill, nothing written to the task
-# file until bail or completion. Agent as for implement-task.
-[linux]
-fix-task id backend='' effort='xhigh' agent='codex':
-    @# background
-    @# host_only
-    lab-start.sh {{quote(id)}} {{quote('/fix-task ' + id + (if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) }))}} {{quote(backend)}} --effort {{quote(effort)}}
-
-[private]
-[linux]
-_fix-task-id:
-    @taskania list --status todo --ids
-
-[private]
-[linux]
-_fix-task-backend:
-    @lab-backends.sh
-
-[private]
-[linux]
-_fix-task-effort:
-    @printf '%s\n' xhigh low medium high max
-
-[private]
-[linux]
-_fix-task-agent:
-    @printf '%s\n' codex claude
-
 # Plan a todo task unattended, then implement it, in its own lab: /yolo-task.
 # The planner subagent picks its own model; the session is implement-task's,
 # so effort and agent are as for implement-task.
