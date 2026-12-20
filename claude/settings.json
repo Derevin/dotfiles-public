@@ -1,7 +1,6 @@
 {
   "syncClaudeAiSkills": false,
   "env": {
-    "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN": "1",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
     "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
     "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
@@ -249,7 +248,7 @@
   "emojiCompletionEnabled": false,
   "awaySummaryEnabled": false,
   "autoUpdatesChannel": "latest",
-  "tui": "default",
+  "tui": "fullscreen",
   "prefersReducedMotion": true,
   "wheelScrollAccelerationEnabled": false,
   "theme": "light-ansi",
