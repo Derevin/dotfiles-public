@@ -1,0 +1,17 @@
+# just
+
+Conventions for recipes in `just/justfile`, and for `tmux/just.sh`, which
+dispatches them.
+
+- **Dispatch**: Default is foreground — caller's pane if idle, split if busy. Dispatch mode is set with a `@#` body marker (silent no-op — `@` suppresses just's echo, `#` makes it a shell comment — so the doc-comment slot stays free for real descriptions): `@# background` → ephemeral split that auto-closes; `@# background_takeover` → background unless caller is idle bash/zsh in a single-pane window, where it runs in the caller pane (taking over the window); `@# host_only` → run on host, skip worktree routing; `@# inline` → run on host in the M-j popup itself, which closes on success and holds on failure — for one-shots a split would only flash over the caller; the recipe gets the caller pane as `$JUST_CALLER_PANE`. Without tmux: inline.
+- **Chooser convention**: `[private] _recipe-param` provides fzf values for a parameter. just.sh runs chooser in popup before dispatching. A chooser bodied `@# picker` instead owns its own fzf (own binds, live reload) and prints the choice; just.sh runs it attached to the popup, not piped into fzf (piping would pick twice). E.g. `_drop-lab-lab` → `lab-drop-pick.sh`.
+- **Optional params**: with jq, rows show `param=…` for defaults supplied by choosers. The list opens while choosers run in parallel, once per scope for choosers alike but for name and doc. The preview shows the selected recipe's fills (`enter passes: backend=host`). Enter waits for that recipe's fills and passes each chooser's **first line** or the recipe default. **ctrl-o** opens the chooser for each defaulted param. A standalone `just.sh --preview <scope> <recipe>` runs its own choosers.
+- **Profiling**: `just.sh --profile` prints stage timings through the fzf launch point. The dump stage measures time left after the parallel lists finish. Stage times sum to the total. Chooser times and share counts follow the total. `just.sh --profile N` reports median, minimum and maximum per stage and job across N listings.
+- **Brace escape**: literal `{{` in a recipe body is `{{{{`; closing `}}` stays unescaped (`--format '{{{{.Names}}'`). `{{{{X}}}}` renders `{{X}}}}` — broken template, silent empty output under `2>/dev/null`.
+
+On a fresh tmux server, `go` replays the last usable windows, labs windows
+included, and resumes each saved Claude session by ID. The invoking pane runs
+sync and closes on success. Replayed commands wait for the host update; lab
+panes reattach after sync. A failed sync leaves focus on its dispatch window. If
+replay is unavailable or fails, `go` runs sync in the invoking pane and opens
+nothing else.

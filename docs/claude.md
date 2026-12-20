@@ -1,0 +1,34 @@
+# Claude Code config
+
+Gotchas for editing `claude/` (settings, hooks, commands) and the fork
+registry those hooks feed.
+
+## Bash permission rules
+
+Trailing `*` matches the argless command too (`git push *` matches bare
+`git push`) but respects word boundaries (`gh pr create *` ≠ `gh pr checks`).
+Precedence deny > ask > allow (category, not specificity). Compound commands
+match per-segment — a prompt on a pipeline may be gating a sibling segment
+(`sleep`, `grep`), not the headline command. Rule/hook changes in settings.json
+need a session restart; hook *script* edits apply immediately, but a new
+*command* file takes a minute to register.
+
+## Fork recovery
+
+`context: fork` commands run as subagents, so a fork that dies leaves its edits in
+the tree and its reasoning nowhere. `SubagentStart`/`SubagentStop` hooks
+(`scripts/fork-registry.sh`, wired in `claude/settings.json`) log every
+run under `~/.claude/forks/<agent_id>/` — **a dead fork is an entry that never
+closed.** `fork-recover.sh` lists open entries and reconstructs one from its
+transcript and scratchpad; `/recover-fork` folds that together with the working tree;
+`fork-recover.sh --tokens` rolls up what a session's forks kept out of the caller's
+context.
+
+The registry is also the only channel a fork has to its own children: a dispatching
+subagent is not reliably notified when a child finishes, `TaskOutput` doesn't exist
+inside a fork, and a child's return goes to the top-level session instead. So a child
+writes its report to a file and returns only that path, and the dispatcher waits on
+`fork-collect.sh <report-dir> <agent-id>:<file>...`, which gives up rather than hanging
+when an entry never closes. When reading
+entries: `TaskStop` doesn't fire `SubagentStop`, so a killed fork looks exactly like a
+dead one, and `started` is rewritten on resume.

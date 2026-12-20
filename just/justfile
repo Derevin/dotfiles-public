@@ -3,6 +3,12 @@
 sync:
     sync.sh
 
+# Replay tmux windows on a fresh server, then sync. Without a record, just sync.
+go:
+    @# background_takeover
+    @# host_only
+    go.sh
+
 # A chooser for a param the recipe defaults (see `model` below) only opens when
 # the M-j picker's recipe is accepted with ctrl-o. Plain Enter takes its first
 # line, and the picker shows that line in place of the default — so lead with
@@ -33,3 +39,223 @@ dotfiles:
 # myrepo-dual:
 #     @# background_takeover
 #     workspace-dual.sh ~/repos/myrepo      # claude ×2 + two terminals below
+
+# Set this lab's status (󰔟 PR, custom) on its Claude statusline
+[linux]
+[no-cd]
+lab-status status:
+    @# inline
+    @lab-status.sh {{quote(status)}}
+
+[private]
+[linux]
+_lab-status-status:
+    @# picker
+    @lab-status.sh --pick
+
+# --- Labs --------------------------------------------------------------------
+# A lab is a provisioned place for one piece of work, outliving any pane that
+# shows it. These recipes are global so they reach every project's labs, and
+# global recipes always run host-side — which is what provisioning needs. They
+# carry `@# host_only` so just.sh never tries to route them into a backend, and
+# the ones that take over the caller's quadrant carry `@# background` too:
+# dispatched into that quadrant they would respawn the pane they are running in.
+#
+# The backend is left empty: lab-backends.sh leads with the one this project's
+# labs land in, the picker passes that without asking and shows it in the
+# preview, and ctrl-o there is what reaches the rest. An empty argument still
+# reaches the scripts on a hand-typed run, where they resolve it the same way.
+
+# Model and effort are set on the session, not in the command: a command's
+# `model:` and `effort:` last only the turn that invoked it, and the grill spans
+# many. Agent codex hands Codex the cold read, Claude taking it back near
+# Codex's usage limit; Claude still grills and triages.
+# Groom a task in its own lab: /plan-task with the id already resolved.
+[linux]
+plan-task id backend='' model='fable' effort='medium' agent='codex':
+    @# background
+    @# host_only
+    lab-start.sh {{quote(id)}} {{quote('/plan-task ' + id + (if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) }))}} {{quote(backend)}} --model {{quote(model)}} --effort {{quote(effort)}}
+
+[private]
+[linux]
+_plan-task-id:
+    @taskania list --status todo --ids
+
+[private]
+[linux]
+_plan-task-backend:
+    @lab-backends.sh
+
+# Opus leads once Fable's weekly usage is over 95%, so M-j degrades to it.
+[private]
+[linux]
+_plan-task-model:
+    @if [ "$(fable-usage.sh)" -gt 95 ] 2>/dev/null; then printf '%s\n' opus fable; else printf '%s\n' fable opus; fi
+
+[private]
+[linux]
+_plan-task-effort:
+    @printf '%s\n' medium low high xhigh max
+
+[private]
+[linux]
+_plan-task-agent:
+    @printf '%s\n' codex claude
+
+# Effort configures the Claude session. Agent codex hands Codex the
+# implementation, Claude taking it back near Codex's usage limit; Claude still
+# reviews and hands off.
+# Implement a groomed task in its own lab.
+[linux]
+implement-task id backend='' effort='xhigh' agent='codex':
+    @# background
+    @# host_only
+    lab-start.sh {{quote(id)}} {{quote('/implement-task ' + id + (if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) }))}} {{quote(backend)}} --effort {{quote(effort)}}
+
+[private]
+[linux]
+_implement-task-id:
+    @taskania list --status planned --ids
+
+[private]
+[linux]
+_implement-task-backend:
+    @lab-backends.sh
+
+[private]
+[linux]
+_implement-task-effort:
+    @printf '%s\n' xhigh low medium high max
+
+[private]
+[linux]
+_implement-task-agent:
+    @printf '%s\n' codex claude
+
+# Fast-path a bugfix in its own lab: /fix-task — frame, recon, one gate, then
+# implement + full review, one session. No grill, nothing written to the task
+# file until bail or completion. Agent as for implement-task.
+[linux]
+fix-task id backend='' effort='xhigh' agent='codex':
+    @# background
+    @# host_only
+    lab-start.sh {{quote(id)}} {{quote('/fix-task ' + id + (if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) }))}} {{quote(backend)}} --effort {{quote(effort)}}
+
+[private]
+[linux]
+_fix-task-id:
+    @taskania list --status todo --ids
+
+[private]
+[linux]
+_fix-task-backend:
+    @lab-backends.sh
+
+[private]
+[linux]
+_fix-task-effort:
+    @printf '%s\n' xhigh low medium high max
+
+[private]
+[linux]
+_fix-task-agent:
+    @printf '%s\n' codex claude
+
+# Plan a todo task unattended, then implement it, in its own lab: /yolo-task.
+# The planner subagent picks its own model; the session is implement-task's,
+# so effort and agent are as for implement-task.
+[linux]
+yolo-task id backend='' effort='xhigh' agent='codex':
+    @# background
+    @# host_only
+    lab-start.sh {{quote(id)}} {{quote('/yolo-task ' + id + (if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) }))}} {{quote(backend)}} --effort {{quote(effort)}}
+
+[private]
+[linux]
+_yolo-task-id:
+    @taskania list --status todo --ids
+
+[private]
+[linux]
+_yolo-task-backend:
+    @lab-backends.sh
+
+[private]
+[linux]
+_yolo-task-effort:
+    @printf '%s\n' xhigh low medium high max
+
+[private]
+[linux]
+_yolo-task-agent:
+    @printf '%s\n' codex claude
+
+# Destroy a lab. Refuses while it holds work; force=yes (ctrl-o) overrides.
+[linux]
+drop-lab lab force='no':
+    @# background
+    @# host_only
+    lab-drop.sh {{ if force =~ '^(yes|--force)$' { '--force' } else if force == 'no' { '' } else { error('force: yes or no, not ' + force) } }} {{quote(lab)}}
+
+[private]
+[linux]
+_drop-lab-lab:
+    @# picker
+    @lab-drop-pick.sh
+
+[private]
+[linux]
+_drop-lab-force:
+    @printf '%s\n' no yes
+
+# Rebuild a dropped lab around its surviving Claude conversation and resume it.
+[linux]
+reconstruct id:
+    @# background
+    @# host_only
+    lab-reconstruct.sh {{quote(id)}}
+
+[private]
+[linux]
+_reconstruct-id:
+    @lab-reconstruct.sh --list
+
+# Create an anonymous lab — where investigation starts before it is worth filing.
+[linux]
+new-lab backend='':
+    @# host_only
+    lab-new.sh {{quote(backend)}}
+
+[private]
+[linux]
+_new-lab-backend:
+    @lab-backends.sh
+
+# Show an existing lab in this quadrant, resuming its conversation the way
+# restore does. The chooser lists the legacy fixtures too, which can be attached
+# but never claimed or dropped.
+[linux]
+attach lab:
+    @# background
+    @# host_only
+    lab-attach.sh {{quote(lab)}} --continue
+
+[private]
+[linux]
+_attach-lab:
+    @lab-list.sh --here
+
+# Revert this quadrant to a launchpad. The lab keeps running.
+[linux]
+release-lab:
+    @# background
+    @# host_only
+    lab-release.sh
+
+# One shell pane per existing lab, for looking rather than working.
+[linux]
+inflight:
+    @# background
+    @# host_only
+    lab-inflight.sh
