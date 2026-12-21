@@ -19,6 +19,9 @@ Write it self-sufficient. Whoever picks this up gets this file and the context s
 4. **Update.** Edit the task file in place:
    - **Preserve**: `# Title`, `Depends:`, user-written background `## Context`, any user-written `## Notes`. An agent-written `## Context` the user has since superseded is not background — correct it.
    - **Refresh or add**: the progress sections that match the task's existing shape (e.g. `## What's done` / `## What's left` / `## How to pick up <X>`). Don't invent boilerplate sections the task doesn't need. No `## Status:` line — the directory is the status.
+   - **Write `## Acceptance`** from the agreed plan. Put it after the plan sections, before `## Decided unasked` and `## Context`. Rewrite the whole section whenever you refresh the plan snapshot. The criteria restate the approved plan and need no separate approval.
+     - Number one independently decidable criterion per plan item with an observable outcome. Each line is `<n>. WHEN <trigger or condition> THEN <observable outcome>. Proof: <command or test>`. State what a user or caller can observe, never an implementation step such as editing a file.
+     - Include `Proof:` only if you can name an existing test or a command whose output shows the outcome. Leave test design to the implementer.
    - **Capture the resume breadcrumb**: branch name, commands to re-enter the loop, gotchas surfaced this session, anything a cold reader would otherwise miss.
    - **Do NOT** add `## Resolution` — that's for `/complete-task`.
 

@@ -1,5 +1,5 @@
 ---
-description: Deep-review the branch in a fork — the diff and the reviewer reports die there, only the judgment calls come back
+description: Deep-review the branch in a fork — the diff and the reviewer reports die there, only conformance gaps and judgment calls come back
 context: fork
 background: false
 agent: general-purpose
@@ -17,7 +17,7 @@ Run the deep review in isolation. You start cold, which is what makes this a bac
 
 1. **Find.** The argument is the filename of the task the diff is meant to satisfy. The task file is under `~/repos/tasks/<project>/active/`, `<project>` from `taskania project`; the context store is at `~/repos/context/<p>/`, `<p>` from `find-project.sh`. No argument: there is no task file, review the diff on its own.
 
-2. **Review.** Invoke `/review-branch`. Don't skip a perspective because something upstream already called the diff clean.
+2. **Review.** With a task filename, invoke `/review-branch <task file path>` using the `active/` path from step 1. Otherwise invoke `/review-branch` bare. Run every perspective even if an earlier review called the diff clean.
 
 3. **Gate.** Sort every finding on cost of being wrong, not on how weighty the idea sounds. A cheap, locally revertible change is cheaper to make than to return a question about — the user inspects the working tree either way.
 
@@ -27,10 +27,12 @@ Run the deep review in isolation. You start cold, which is what makes this a bac
 
    The in-repo precedent test carries the most weight — "the codebase already does this" is what separates consistency from novelty. Check it, don't assume it. Precedent legitimizes a style choice, not a documented-rule violation: a rule the repo already breaks elsewhere is not precedent that shields the same break in the diff — Apply still wins.
 
+   Keep conformance verdicts outside Apply/Drop/Ask. Never fix a rejected criterion here, even one a finding would qualify for Apply: it leaves through your return, back to the implementer, who holds the plan.
+
 4. **Apply that bucket.** Edit directly, in place. Don't commit — leave the changes in the working tree for the user to inspect.
 
-5. **Record.** Write `triage.md` beside the reviewers' reports in your scratchpad's `reports/`: a header naming the branch, the commit (`git rev-parse HEAD`) and the task file, then one line per finding — verdict (Apply/Drop/Ask), perspective, `file:line`, the finding in a sentence. The registry keeps it after the fork closes, for later introspection; it stays out of your return.
+5. **Record.** Write `triage.md` beside the reviewers' reports in your scratchpad's `reports/`: a header naming the branch, the commit (`git rev-parse HEAD`) and the task file, then one line per finding — verdict (Apply/Drop/Ask), perspective, `file:line`, the finding in a sentence. With a task file, also record the overall conformance verdict and one line per criterion, or the reason there are no criterion lines. The registry keeps the file after the fork closes; it stays out of your return.
 
-6. **Return.** Before listing anything, put every surviving item to one question: *is this the user's to decide, or mine?* Anything you could settle by reading further is yours. Most of the bucket fails this, and a review that returns no questions is a good review.
+6. **Return.** If the conformance verdict is rejected or indeterminate, open with `Conformance: rejected` or `Conformance: indeterminate`. List each rejected criterion as `<n> — <criterion> — <where the trace breaks> — <what would close it>`, then each indeterminate one as `<n> — <criterion> — <why reading can't decide it>`. For a task file with no acceptance criteria, use the single line `Conformance: indeterminate — no acceptance criteria`. If collection gave up on the conformance reviewer or it closed without a report, use only `Conformance: indeterminate — reviewer returned no report` for that block. Continue straight to the Ask list after an accepted verdict or a review with no task file.
 
-   Then the **Ask** bucket as a numbered list, each item `file:line — one-line description — proposed fix — strongest case against`. If the against-case is plainly stronger, the item was a **Drop** — resolve it there rather than returning it. Then one line for how many findings you applied and how many you dropped. Nothing else: no walk through the diff, no recap of the review.
+   Before listing any **Ask**, decide whose call it is. Anything you can settle by reading further is yours. Most of the bucket fails this, and a review that returns no questions is a good review. Return the remaining **Ask** bucket as a numbered list, each item `file:line — one-line description — proposed fix — strongest case against`. If the against-case is plainly stronger, the item was a **Drop** — resolve it there rather than returning it. Then one line for how many findings you applied and how many you dropped. Nothing else: no walk through the diff, no recap of the review.

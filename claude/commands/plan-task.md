@@ -20,8 +20,10 @@ Groom the next task: pick it, grill it to an agreed plan, snapshot that plan, an
 
 7. **Wait for go.** Don't snapshot a half-agreed plan. Grilling's closing checkpoint puts the plan and the doc writes in one message — a clear yes on the plan half unlocks step 8, anything less reopens the grill. Don't re-ask after the docs commit.
 
-8. **Snapshot.** Invoke `/forkwc-update-task`: it inherits the grill and records the agreed plan as a self-sufficient brief, then returns one line. The git reads, the file re-reads, and the commit die in the fork.
+8. **Snapshot.** Invoke `/forkwc-update-task`. It inherits the grill, records the agreed plan and acceptance criteria as a self-sufficient brief, then returns one line. The git reads, the file re-reads, and the commit die in the fork.
 
 9. **Cold-read.** Invoke `/fork-cold-read`, passing the task filename as its argument: forked, it puts a context-free reader on the brief and returns the gaps that survive triage. The reader's report and the triage stay in the fork. Answer each returned gap into the task file yourself — the fork returns questions rather than filling them because you hold the grill and it doesn't. Leave those edits uncommitted; `taskania planned` sweeps them into the park commit. A gap you can't answer means the plan wasn't final after all: take it to the user, then run the cold read again. Codex does the read by default; with `--claude` in this command's arguments, pass the flag on, `/fork-cold-read <filename> --claude`, for a Claude reader. If it returns a Codex failure instead of gaps, stop and report it to the user; don't park.
+
+   If an answer changes the plan, refresh `## Acceptance` under the snapshot rules in `~/.claude/commands/update-task.md`.
 
 10. **Park.** Run `taskania planned <filename>` to move the task into `planned/`. Stop there: do NOT implement, do NOT run `/complete-task`. Tell the user it's parked in `planned/`, ready for `/implement-task`.

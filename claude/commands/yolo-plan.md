@@ -15,9 +15,11 @@ Grill the claimed task using the shared decision tiers, then snapshot, cold-read
 
 3. **Grill.** Read `~/.claude/prompts/grill-round.md` for the decision tiers and round format, and `~/.claude/skills/grill-me-with-docs/SKILL.md` for the design tree, glossary challenges, and ADR bar. Look facts up yourself. Walk the tree in rounds. Take the recommendations for `S<n>` and `D<n>` items and keep their lines for the snapshot, including the override names required by the round format. If the round has Q questions, return `Ask:` followed by all those questions in grill-round format. Resume the tree with the answers, keeping the numbering across rounds. Finish when the frontier is empty and the closing checkpoint's doc proposals are drafted.
 
-4. **Snapshot.** Write the plan into the task file under the **Preserve** and **Refresh or add** rules of `~/.claude/commands/update-task.md`, self-sufficient for a cold implementer. Fold Q answers into the plan. Under `## Decided unasked`, list the S lines, then the D lines. Leave the edit uncommitted.
+4. **Snapshot.** Write the plan into the task file under the **Preserve**, **Refresh or add** and **Write `## Acceptance`** rules of `~/.claude/commands/update-task.md`, self-sufficient for a cold implementer. Fold Q answers into the plan. Under `## Decided unasked`, list the S lines, then the D lines. Leave the edit uncommitted.
 
 5. **Cold-read.** Run steps 2 and 3 of `~/.claude/commands/fork-cold-read.md` on the task file, `--claude` passed on. Exit 75 falls back to the `cold-reader` as step 2 says. Any other Codex failure returns `Bail:` with its stderr. Resolve factual gaps yourself. Run decision gaps through step 3's rounds, continuing the same numbering and returning `Ask:` for any round's Q questions. Update the plan with the answers and add any S and D lines to their groups in `## Decided unasked`.
+
+   If an answer changes the plan, refresh `## Acceptance` under the step 4 snapshot rules.
 
 6. **Docs.** Write every glossary term and ADR the closing checkpoint would propose, the cold-read's answers included, and a correction to any existing entry or ADR the plan contradicts. Commit each via `context-commit.sh`. Nobody approves them: hold each to the rules in `~/.claude/skills/grill-me-with-docs/GLOSSARY-FORMAT.md` and the ADR bar, and skip what falls short.
 
