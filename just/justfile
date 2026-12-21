@@ -162,6 +162,99 @@ _yolo-task-effort:
 _yolo-task-agent:
     @printf '%s\n' codex claude
 
+# The -bg recipes start their sibling's session in each picked task's lab and
+# show it nowhere (tab marks several, ctrl-a all); attach to the lab to get
+# there. Unviewed, a session waiting on a question or a permission rings no bell.
+# Defaults and choosers are the siblings'.
+# Groom tasks in their own labs, unshown: plan-task for each.
+[linux]
+plan-task-bg ids backend='' model='fable' effort='medium' agent='codex':
+    @# background
+    @# host_only
+    rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/plan-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --model {{quote(model)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
+
+[private]
+[linux]
+_plan-task-bg-ids:
+    @# picker
+    @taskania list --status todo --ids | fzf --multi --exit-0 --prompt 'ids> ' --bind ctrl-a:select-all | paste -sd' '
+
+[private]
+[linux]
+_plan-task-bg-backend:
+    @lab-backends.sh
+
+[private]
+[linux]
+_plan-task-bg-model:
+    @if [ "$(fable-usage.sh)" -gt 95 ] 2>/dev/null; then printf '%s\n' opus fable; else printf '%s\n' fable opus; fi
+
+[private]
+[linux]
+_plan-task-bg-effort:
+    @printf '%s\n' medium low high xhigh max
+
+[private]
+[linux]
+_plan-task-bg-agent:
+    @printf '%s\n' codex claude
+
+# Implement groomed tasks in their own labs, unshown: implement-task for each.
+[linux]
+implement-task-bg ids backend='' effort='xhigh' agent='codex':
+    @# background
+    @# host_only
+    rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/implement-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
+
+[private]
+[linux]
+_implement-task-bg-ids:
+    @# picker
+    @taskania list --status planned --ids | fzf --multi --exit-0 --prompt 'ids> ' --bind ctrl-a:select-all | paste -sd' '
+
+[private]
+[linux]
+_implement-task-bg-backend:
+    @lab-backends.sh
+
+[private]
+[linux]
+_implement-task-bg-effort:
+    @printf '%s\n' xhigh low medium high max
+
+[private]
+[linux]
+_implement-task-bg-agent:
+    @printf '%s\n' codex claude
+
+# Yolo todo tasks in their own labs, unshown: yolo-task for each.
+[linux]
+yolo-task-bg ids backend='' effort='xhigh' agent='codex':
+    @# background
+    @# host_only
+    rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/yolo-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
+
+[private]
+[linux]
+_yolo-task-bg-ids:
+    @# picker
+    @taskania list --status todo --ids | fzf --multi --exit-0 --prompt 'ids> ' --bind ctrl-a:select-all | paste -sd' '
+
+[private]
+[linux]
+_yolo-task-bg-backend:
+    @lab-backends.sh
+
+[private]
+[linux]
+_yolo-task-bg-effort:
+    @printf '%s\n' xhigh low medium high max
+
+[private]
+[linux]
+_yolo-task-bg-agent:
+    @printf '%s\n' codex claude
+
 # Destroy a lab. Refuses while it holds work; force=yes (ctrl-o) overrides.
 [linux]
 drop-lab lab force='no':

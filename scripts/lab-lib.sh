@@ -750,6 +750,27 @@ lab_session_settle_backend() {
     lab_session_settle_locked "" "$label" "${LAB_WORKTREE##*/}" "$lab" "$@"
 }
 
+# lab_session_open <lab> [claude-arg...] — after lab_resolve: start the lab's
+# container if it has one, then settle its session (above) and print the id.
+# Returns 3 for a docker container without the private session mounts, whose
+# Claude has to be owned by a pane.
+lab_session_open() {
+  local lab=$1 label
+  shift
+  if [ "$LAB_BACKEND" = docker ]; then
+    lab_container_up "$LAB_CONTAINER" \
+      || { echo "lab: cannot start container $LAB_CONTAINER" >&2; return 1; }
+  fi
+  label=$(lab_head "$lab")
+  if [ "$LAB_BACKEND" = host ]; then
+    lab_session_settle "$LAB_WORKTREE" "$label" "$@"
+  elif [ "$LAB_BACKEND" = coder ] || lab_session_docker_isolated "$lab"; then
+    lab_session_settle_backend "$lab" "$label" "$@"
+  else
+    return 3
+  fi
+}
+
 lab_session_lock() {
   local key=$1 lock
   shift

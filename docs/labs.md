@@ -50,6 +50,10 @@ outliving any pane that shows it.
   running turns and background shells carry on. Drop and claim stop the
   session. After a claim, the next attach copies the conversation under the
   claimed name, including in Coder where the cwd stays `/workspace`.
+- `lab-start.sh --detach` starts a task's lab session on its prompt with no view,
+  and the `-bg` recipes do it for several tasks at once. `attach` gets you there
+  later; rerunning a task recipe on that lab would restart its session instead.
+  A container without the private mounts below can't run detached.
 - Docker labs need private mounts at `~/.claude/{daemon,jobs,sessions}` to
   isolate their session roster from the host. A container missing any mount
   uses a pane-owned Claude with agent view disabled. Releasing that pane stops

@@ -297,6 +297,28 @@ mv "$TMP/tasks/widget/active/"?241-*.md "$TMP/tasks/widget/canceled/"
 ok "destroy drops a canceled task without a caller pane" \
     "$(lab-destroy.sh "$NEWC" 2>/dev/null)|$(lab-list.sh)" "dropped hlab-241-abandoned|"
 
+# --- starting a task with no view --------------------------------------------
+# --detach starts the session a view would attach to, and leaves it unshown for a
+# later attach. Nothing takes a pane over, so no caller pane is needed.
+printf '# Unattended\n\nbody\n' > "$TMP/tasks/widget/todo/N250-unattended.md"
+q -C "$TMP/tasks" add -A
+q -C "$TMP/tasks" commit -m add-250
+q -C "$TMP/tasks" push
+cat > "$TMP/bin/lab-attach.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$TMP_ATTACH_LOG"
+STUB
+chmod +x "$TMP/bin/lab-attach.sh"
+rm -f "$TMP_ATTACH_LOG"
+ok "detach starts a new lab without a caller pane" \
+    "$(lab-start.sh --detach 250 '/yolo-task 250' '' --effort high 2>/dev/null)" "started hlab-250-unattended"
+ok "detach attaches no view" "$([ -e "$TMP_ATTACH_LOG" ] && echo attached)" ""
+ok "detach runs the prompt in the lab's session" \
+    "$(session_state hlab-250-unattended)|$(tail -1 "$CLAUDE_STUB_DIR/claude.log")" \
+    "working|hlab-250|--effort high /yolo-task 250"
+rm "$TMP/bin/lab-attach.sh"
+lab-destroy.sh --force hlab-250-unattended >/dev/null 2>&1
+
 ok "nothing left to list" "$(lab-list.sh)" ""
 
 # --- claiming from outside the checkout --------------------------------------

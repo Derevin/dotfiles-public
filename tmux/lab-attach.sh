@@ -30,24 +30,17 @@ export TMUX=
 
 lab_resolve "$LAB" || exit 1
 
-# lab-shell starts the container too, but a failure there degrades the pane to a
-# host shell, and the Claude launch typed in below would run on the host.
-# Starting it here, before the pane is touched, leaves the pane as it was.
-if [ "$LAB_BACKEND" = docker ]; then
-    lab_container_up "$LAB_CONTAINER" \
-        || { echo "lab-attach: cannot start container $LAB_CONTAINER" >&2; exit 1; }
-fi
-
 # Settled before the pane is touched, and before the handoff below, so a failure
 # leaves the pane as it was and its reason where whoever ran this can read it.
+# That includes starting the container: lab-shell starts it too, but a failure
+# there degrades the pane to a host shell, and the Claude launch typed in below
+# would run on the host. A container without private session mounts (3) gets a
+# pane-owned Claude.
 SESSION=${LAB_ATTACH_SESSION:-}
 if [ -z "${LAB_ATTACH_DETACHED:-}" ]; then
-    LABEL=$(lab_head "$LAB")
-    if [ "$LAB_BACKEND" = host ]; then
-        SESSION=$(lab_session_settle "$LAB_WORKTREE" "$LABEL" "$@") || exit 1
-    elif [ "$LAB_BACKEND" = coder ] || lab_session_docker_isolated "$LAB"; then
-        SESSION=$(lab_session_settle_backend "$LAB" "$LABEL" "$@") || exit 1
-    fi
+    rc=0
+    SESSION=$(lab_session_open "$LAB" "$@") || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit 1
 fi
 
 # respawn-pane -k kills the target pane's process group, and when the target is
