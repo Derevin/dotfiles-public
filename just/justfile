@@ -303,8 +303,8 @@ _new-lab-backend:
     @lab-backends.sh
 
 # Show an existing lab in this quadrant, resuming its conversation the way
-# restore does. The chooser lists the legacy fixtures too, which can be attached
-# but never claimed or dropped.
+# restore does. The chooser offers labs no pane shows yet (ctrl-a for all),
+# legacy fixtures included, which can be attached but never claimed or dropped.
 [linux]
 attach lab:
     @# background
@@ -314,7 +314,8 @@ attach lab:
 [private]
 [linux]
 _attach-lab:
-    @lab-list.sh --here
+    @# picker
+    @lab-attach-pick.sh
 
 # Revert this quadrant to a launchpad. The lab keeps running.
 [linux]
