@@ -360,6 +360,16 @@ ok "the held pane keeps the error" "$(yn wait_for pane_shows "$D8" 'instant boom
 ok "the held pane names the exit status" "$(yn wait_for pane_shows "$D8" 'status 3')" y
 tmux kill-pane -t "$D8" 2>/dev/null
 
+# --- a dispatch on a host without direnv says nothing about it ----------------
+# Most machines and most dirs have no direnv; the env load must not complain.
+H=$(lab-new.sh host 2>/dev/null)
+PH=$(new_pane)
+pane_dispatch "$PH" "lab-shell $H 'echo recipe-ran; exit 3'"
+DH=$(split_of "$PH")
+ok "a dispatch without direnv runs the recipe" "$(yn wait_for pane_shows "$DH" 'recipe-ran')" y
+ok "a dispatch without direnv does not mention it" "$(yn pane_shows "$DH" 'direnv')" n
+tmux kill-pane -t "$DH" 2>/dev/null
+
 # --- interactive-after survives a recipe that kills its own process group -----
 # `just mock` ends in launch.bash, which traps SIGINT and `kill 0`s its group to
 # reap the backend. The --interactive-after wrapper runs the recipe in that same

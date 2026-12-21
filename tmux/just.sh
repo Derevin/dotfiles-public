@@ -797,7 +797,7 @@ fi
 # would build with none of the worktree's .envrc (ccache base_dir, max_size).
 # The send-keys paths need no such load: they type into an interactive pane that
 # already sits in the target dir. Backend dispatch is lab-shell's own business.
-DIRENV_LOAD='eval "$(direnv export bash)"; '
+DIRENV_LOAD='command -v direnv >/dev/null && eval "$(direnv export bash)"; '
 
 # Dispatch to target pane if running inside tmux popup with caller context
 if [ -n "$CALLER_PANE_ID" ]; then

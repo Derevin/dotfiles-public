@@ -67,8 +67,9 @@ lab_resolve "$LAB" || degrade_or_exit "cannot resolve '$LAB'"
 # The direnv hook rides on PROMPT_COMMAND, which a non-interactive `bash -lc`
 # never runs, so a dispatched recipe would build with none of the lab's .envrc
 # (ccache base_dir, max_size). Load it by hand, after any cd into the worktree.
-# Stderr stays visible: a blocked .envrc must not fail silently.
-DIRENV_LOAD='eval "$(direnv export bash)"; '
+# Skipped where direnv is absent; otherwise stderr stays visible, since a blocked
+# .envrc must not fail silently.
+DIRENV_LOAD='command -v direnv >/dev/null && eval "$(direnv export bash)"; '
 
 # Build the in-backend command for --interactive-after: run the recipe, append
 # it verbatim to the history file, then exec an interactive login shell. The
