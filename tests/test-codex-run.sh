@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unit tests for codex-run.sh: what it hands codex (prompt on stdin, model, effort,
-# sandbox, cwd, output file, resume), the fork-registry entry it keeps for the run
+# sandbox, cwd, output file, schema, resume, fork), the registry entry for the run
 # (open while codex runs, closed on every exit), and how it finds a session to
 # resume.
 #
@@ -40,6 +40,7 @@ cat > "$BIN/codex" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$CR_LOG.argv"
 cat > "$CR_LOG.stdin"
+pwd > "$CR_LOG.cwd"
 echo $$ > "$CR_LOG.pid"
 sid=${FAKE_SID:-sid-1}
 [ "$2" = resume ] && sid=${*: -2:1}
@@ -62,6 +63,10 @@ refuse() {
 case "${FAKE_CODEX:-ok}" in
     ok) printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"; rollout
         echo "final from $sid" > "$out" ;;
+    json) echo '{"type":"other","thread_id":"not-the-session"}'
+        printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"; rollout
+        printf '{"status":"done"}\n' > "$out" ;;
+    two-json) printf '{}\n{}\n' > "$out" ;;
     fail) echo "error: not logged in" >&2; exit 1 ;;
     # Out of credits or past a usage window: the turn fails before any item, and
     # only the event log and the rollout say why.
@@ -109,6 +114,9 @@ wait_for() {
 out=$(run --help); rc=$?
 ok "help exit" "$rc" 0
 ok "help usage line" "$(grep -c '^Usage: codex-run.sh' <<<"$out")" 1
+for flag in --schema --fork --fork-latest; do
+    ok "help documents $flag" "$(grep -c "^  $flag " <<<"$out")" 1
+done
 ok "help ran no codex" "$(test -e "$CR_LOG.argv" && echo ran || echo none)" none
 ok "help registered nothing" "$(entries)" 0
 
@@ -144,6 +152,36 @@ ok "effort" "$(argv_after -c)" 'model_reasoning_effort="xhigh"'
 ok "sandbox" "$(argv_after -s)" read-only
 ok "cwd as -C" "$(argv_after -C)" "$TMP/work"
 ok "output as -o" "$(argv_after -o)" "$SCRATCH/final.md"
+
+SCHEMA="$TMP/schema with spaces.json"
+echo '{}' > "$SCHEMA"
+schema_run() {
+    (cd "$TMP" && run --schema "${SCHEMA##*/}" -C "$TMP/work" "$@")
+}
+structured_id=$(FAKE_SID=sid-schema FAKE_CODEX=json schema_run <<<"return JSON"); rc=$?
+ok "fresh schema exit" "$rc" 0
+ok "fresh schema absolute" "$(argv_after --output-schema)" "$SCHEMA"
+ok "schema final message kept" "$(cat "$(meta "$structured_id" output)")" '{"status":"done"}'
+
+before=$(entries)
+rm -f "$CR_LOG.argv"
+echo keep > "$TMP/schema-output"
+err=$(run --schema "$TMP/missing.json" -o "$TMP/schema-output" <<<p 2>&1 >"$TMP/schema.id"); rc=$?
+ok "missing schema exit" "$rc" 2
+ok "missing schema reason" "$(grep -c 'missing.json' <<<"$err")" 1
+ok "missing schema no run id" "$(cat "$TMP/schema.id")" ""
+ok "missing schema ran no codex" "$(test -e "$CR_LOG.argv" && echo ran || echo none)" none
+ok "missing schema registered nothing" "$(entries)" "$before"
+ok "missing schema preserved output" "$(cat "$TMP/schema-output")" keep
+
+for mode in ok two-json; do
+    err=$(FAKE_CODEX="$mode" schema_run <<<p 2>&1 >"$TMP/schema.id"); rc=$?
+    bad_id=$(cat "$TMP/schema.id")
+    ok "$mode invalid final exit" "$rc" 1
+    ok "$mode invalid final reason" "$err" "codex-run.sh: codex returned a final message that is not JSON: $FORK_REGISTRY_ROOT/$bad_id/scratch/final.md"
+    ok "$mode invalid final entry closed" "$(meta "$bad_id" status)" closed
+    ok "$mode invalid final exit recorded" "$(meta "$bad_id" exit)" 1
+done
 
 # Caller's output path; no effort leaves Codex's default; bypass replaces -s.
 echo p | FAKE_CODEX=ok run -o "$TMP/out/final.md" -s bypass -C "$TMP/work" >/dev/null
@@ -253,6 +291,32 @@ ok "resume entry rollout" "$(meta "$rid" fork_transcript)" \
     "$CODEX_HOME/sessions/2026/11/19/rollout-2026-11-19T10-00-00-sid-1.jsonl"
 ok "resume entry is its own" "$([ "$rid" != "$id" ] && echo new || echo reused)" new
 
+FAKE_CODEX=json schema_run --resume sid-1 -e xhigh -s bypass <<<"fix with JSON" >/dev/null
+ok "resume schema exit" "$?" 0
+ok "resume schema absolute" "$(argv_after --output-schema)" "$SCHEMA"
+ok "resume bypass" "$(has_arg --dangerously-bypass-approvals-and-sandbox)" 1
+ok "resume bypass has no sandbox key" "$(grep -c sandbox_mode "$CR_LOG.argv")" 0
+ok "resume effort" "$(argv_after -c)" 'model_reasoning_effort="xhigh"'
+
+source_rollout=$(meta "$rid" fork_transcript)
+cp "$source_rollout" "$TMP/source-rollout"
+fid=$(FAKE_SID=sid-fork FAKE_CODEX=json schema_run --fork sid-1 -s read-only <<<"fork this"); rc=$?
+ok "fork exit" "$rc" 0
+ok "fork subcommand" "$(sed -n 2p "$CR_LOG.argv")" fork
+ok "fork source arg" "$(tail -2 "$CR_LOG.argv" | head -1)" sid-1
+ok "fork prompt from stdin arg" "$(tail -1 "$CR_LOG.argv")" -
+ok "fork prompt" "$(cat "$CR_LOG.stdin")" "fork this"
+ok "fork runs in requested cwd" "$(cat "$CR_LOG.cwd")" "$TMP/work"
+ok "fork schema absolute" "$(argv_after --output-schema)" "$SCHEMA"
+ok "fork sandbox via config" "$(argv_after -c)" 'sandbox_mode="read-only"'
+ok "fork has no -s" "$(has_arg -s)" 0
+ok "fork has no -C" "$(has_arg -C)" 0
+ok "fork records source" "$(meta "$fid" forked_from)" sid-1
+ok "fork entry session" "$(meta "$fid" codex_session_id)" sid-fork
+ok "fork entry uses new rollout" "$(basename "$(meta "$fid" fork_transcript)")" \
+    rollout-2026-11-19T10-00-00-sid-fork.jsonl
+ok "fork leaves source rollout intact" "$(cmp -s "$source_rollout" "$TMP/source-rollout"; echo "$?")" 0
+
 # Resume latest: the newest closed codex entry with this label and cwd.
 mkentry() { # mkentry <id> <type> <status> <label> <cwd> <sid> <started>
     mkdir -p "$FORK_REGISTRY_ROOT/$1/scratch"
@@ -280,12 +344,18 @@ ok "latest exit" "$rc" 0
 ok "latest picks newest closed match" "$(tail -2 "$CR_LOG.argv" | head -1)" sid-want
 ok "latest entry session" "$(meta "$lid" codex_session_id)" sid-want
 
-# The fix round's own flags: bypass stays a flag on resume, effort a config key.
-echo "fix" | FAKE_CODEX=ok run --resume-latest -l implement -e xhigh -s bypass -C "$TMP/work" >/dev/null
-ok "fix round resumes" "$(sed -n 2p "$CR_LOG.argv")" resume
+# Reset the fixture's selected run so both selectors see the same candidates.
+rm -r "$FORK_REGISTRY_ROOT/$lid"
+fid=$(FAKE_SID=sid-latest-fork FAKE_CODEX=json schema_run --fork-latest -l implement -e xhigh -s bypass <<<"fix"); rc=$?
+ok "latest fork exit" "$rc" 0
+ok "fix round forks" "$(sed -n 2p "$CR_LOG.argv")" fork
+ok "latest fork picks newest closed match" "$(tail -2 "$CR_LOG.argv" | head -1)" sid-want
+ok "latest fork records source" "$(meta "$fid" forked_from)" sid-want
 ok "fix round bypass" "$(has_arg --dangerously-bypass-approvals-and-sandbox)" 1
 ok "fix round no sandbox key" "$(grep -c sandbox_mode "$CR_LOG.argv")" 0
 ok "fix round effort" "$(argv_after -c)" 'model_reasoning_effort="xhigh"'
+FAKE_SID=sid-next-fork FAKE_CODEX=json schema_run --fork-latest -l implement <<<"fix again" >/dev/null
+ok "next fork chains from the child" "$(tail -2 "$CR_LOG.argv" | head -1)" sid-latest-fork
 
 # One session to resume, named two ways, is a usage error.
 before=$(entries)
@@ -301,6 +371,42 @@ ok "latest none exit" "$rc" 3
 ok "latest none stdout" "$out" ""
 ok "latest none ran no codex" "$(test -e "$CR_LOG.argv" && echo ran || echo none)" none
 ok "latest none registered nothing" "$(entries)" "$before"
+
+out=$(run --fork-latest -l review -C "$TMP/work" <<<fix 2>/dev/null); rc=$?
+ok "latest fork none exit" "$rc" 3
+ok "latest fork none stdout" "$out" ""
+ok "latest fork none ran no codex" "$(test -e "$CR_LOG.argv" && echo ran || echo none)" none
+ok "latest fork none registered nothing" "$(entries)" "$before"
+
+# Every pair of session selectors conflicts, regardless of whether a session exists.
+selectors=(--resume --resume-latest --fork --fork-latest)
+for ((i = 0; i < ${#selectors[@]}; i++)); do
+    for ((j = i + 1; j < ${#selectors[@]}; j++)); do
+        pair=()
+        for flag in "${selectors[i]}" "${selectors[j]}"; do
+            pair+=("$flag")
+            [[ "$flag" == *-latest ]] || pair+=(sid-1)
+        done
+        err=$(run "${pair[@]}" -l absent <<<fix 2>&1 >/dev/null); rc=$?
+        ok "${selectors[i]} and ${selectors[j]} conflict" "$rc" 2
+        ok "conflict diagnosed for ${pair[*]}" "$(grep -c 'exclusive' <<<"$err")" 1
+    done
+done
+ok "conflicts registered nothing" "$(entries)" "$before"
+
+# A session selector needs an ID, not a missing value or the next flag.
+for flag in --resume --fork; do
+    for next in none flag; do
+        tail=()
+        [ "$next" = flag ] && tail=(--schema "$SCHEMA")
+        rm -f "$CR_LOG.argv"
+        err=$(run -l implement -C "$TMP/work" "$flag" "${tail[@]}" <<<p 2>&1 >/dev/null); rc=$?
+        ok "$flag then $next exit" "$rc" 2
+        ok "$flag then $next reason" "$(grep -c -- "$flag needs a session ID" <<<"$err")" 1
+        ok "$flag then $next ran no codex" "$(test -e "$CR_LOG.argv" && echo ran || echo none)" none
+    done
+done
+ok "missing IDs registered nothing" "$(entries)" "$before"
 
 # Near the usage limit (by default 5h >= 93% or weekly >= 98%): exit 75 before any side
 # effect, so the caller falls back to Claude. A window past its reset is empty.

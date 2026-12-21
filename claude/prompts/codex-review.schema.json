@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "severity": { "type": "string", "enum": ["high", "medium", "low"] },
+          "problem": { "type": "string" },
+          "fix": { "type": "string" },
+          "evidence": { "type": "string", "enum": ["REPRODUCED", "SOURCE", "REASONED"] },
+          "evidence_detail": { "type": "string" }
+        },
+        "required": ["file", "line", "severity", "problem", "fix", "evidence", "evidence_detail"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["findings"],
+  "additionalProperties": false
+}

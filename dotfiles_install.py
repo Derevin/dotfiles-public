@@ -77,6 +77,7 @@ COMMON = [
     ("scripts/subtrees-push.sh", ".local/bin/subtrees-push.sh"),
     ("scripts/review-diff.sh", ".local/bin/review-diff.sh"),
     ("scripts/codex-run.sh", ".local/bin/codex-run.sh"),
+    ("scripts/codex-claims.sh", ".local/bin/codex-claims.sh"),
     ("scripts/codex-review.sh", ".local/bin/codex-review.sh"),
     ("scripts/codex-usage.sh", ".local/bin/codex-usage.sh"),
     ("scripts/fable-usage.sh", ".local/bin/fable-usage.sh"),

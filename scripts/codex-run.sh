@@ -11,18 +11,21 @@ set -uo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     echo "Run Codex (gpt-6.2-sol) on the prompt from stdin, registered in the fork registry."
-    echo "Usage: codex-run.sh [-l LABEL] [-e EFFORT] [-s SANDBOX|bypass] [-C DIR] [-o FILE] [--max-5h N] [--max-week N] [--resume ID | --resume-latest] < prompt"
+    echo "Usage: codex-run.sh [-l LABEL] [-e EFFORT] [-s SANDBOX|bypass] [-C DIR] [-o FILE] [--schema FILE] [--max-5h N] [--max-week N] [--resume ID | --resume-latest | --fork ID | --fork-latest] < prompt"
     echo
     echo "  -l LABEL         what the run is for (implement, cold-read, review), kept in meta.json"
     echo "  -e EFFORT        reasoning effort; unset leaves Codex's default"
     echo "  -s SANDBOX       read-only | workspace-write | danger-full-access | bypass"
     echo "  -C DIR           working root (default: current directory)"
     echo "  -o FILE          final message (default: the entry's scratch/final.md)"
+    echo "  --schema FILE    require a JSON final message under this schema"
     echo "  --max-5h N       5-hour usage % that stops the run (default 93)"
     echo "  --max-week N     weekly usage % that stops the run (default 98)"
     echo "  --resume ID      continue Codex session ID with the prompt as the next turn"
     echo "  --resume-latest  continue the newest closed run with this label and DIR;"
     echo "                   exit 3 when there is none, before any side effect"
+    echo "  --fork ID        start a new session with the context of session ID"
+    echo "  --fork-latest    fork the same run --resume-latest would select"
     echo
     echo "Exits 75 when Codex can't take the run and nothing ran, for the caller to"
     echo "fall back to Claude: before any side effect when either usage window is at"
@@ -41,28 +44,43 @@ SESSIONS="${CODEX_HOME:-$HOME/.codex}/sessions"
 
 die() { echo "codex-run.sh: $1" >&2; exit "${2:-1}"; }
 
-LABEL="" EFFORT="" SANDBOX="" DIR="$PWD" OUTPUT="" RESUME="" LATEST=0
+LABEL="" EFFORT="" SANDBOX="" DIR="$PWD" OUTPUT="" SCHEMA=""
+MODE="" SESSION="" LATEST=0
 while [ $# -gt 0 ]; do
     case "$1" in
-    -l|-e|-s|-C|-o|--resume|--max-5h|--max-week)
+    -l|-e|-s|-C|-o|--schema|--max-5h|--max-week)
         [ $# -ge 2 ] || die "$1 needs a value" 2
         case "$1" in
         -l) LABEL=$2 ;; -e) EFFORT=$2 ;; -s) SANDBOX=$2 ;;
-        -C) DIR=$2 ;; -o) OUTPUT=$2 ;; --resume) RESUME=$2 ;;
+        -C) DIR=$2 ;; -o) OUTPUT=$2 ;;
+        --schema) SCHEMA=$2; [ -n "$SCHEMA" ] || die "--schema needs a file" 2 ;;
         --max-5h) MAX_5H=$2 ;; --max-week) MAX_WEEK=$2 ;;
         esac
         shift ;;
-    --resume-latest) LATEST=1 ;;
+    --resume|--resume-latest|--fork|--fork-latest)
+        [ -z "$MODE" ] || die "--resume, --resume-latest, --fork and --fork-latest are mutually exclusive" 2
+        MODE=${1#--}
+        if [[ "$MODE" == *-latest ]]; then
+            MODE=${MODE%-latest}
+            LATEST=1
+        else
+            [ -n "${2:-}" ] && [[ "$2" != --* ]] || die "$1 needs a session ID" 2
+            SESSION=$2
+            shift
+        fi ;;
     *) die "unknown argument: $1" 2 ;;
     esac
     shift
 done
-[ -n "$RESUME" ] && [ "$LATEST" = 1 ] && die "--resume and --resume-latest are exclusive" 2
 # A non-integer would fail the -ge test below and read as headroom.
 [[ "$MAX_5H" =~ ^[0-9]+$ && "$MAX_WEEK" =~ ^[0-9]+$ ]] || die "--max-5h and --max-week take whole percents" 2
 
 # -s: a symlinked -o is replaced, not its target deleted by the rm below.
 [ -z "$OUTPUT" ] || OUTPUT=$(realpath -ms -- "$OUTPUT")
+if [ -n "$SCHEMA" ]; then
+    [ -f "$SCHEMA" ] || die "no such schema file: $SCHEMA" 2
+    SCHEMA=$(realpath -ms -- "$SCHEMA") || die "cannot resolve schema path: $SCHEMA" 2
+fi
 cd "$DIR" 2>/dev/null || die "no such directory: $DIR" 2
 DIR=$PWD
 
@@ -71,20 +89,20 @@ DIR=$PWD
 # run (exit 75) holds no work to continue.
 if [ "$LATEST" = 1 ]; then
     # Parsable codex entries only: one broken file would fail a slurp of all, and
-    # read as nothing to resume.
+    # read as nothing to continue.
     runs=()
     mapfile -t codex < <(grep -l '"agent_type": *"codex"' "$ROOT"/*/meta.json 2>/dev/null)
     for f in "${codex[@]}"; do
         jq -e . "$f" >/dev/null 2>&1 && runs+=("$f")
     done
-    [ "${#runs[@]}" -gt 0 ] && RESUME=$(jq -rs --arg l "$LABEL" --arg c "$DIR" '
+    [ "${#runs[@]}" -gt 0 ] && SESSION=$(jq -rs --arg l "$LABEL" --arg c "$DIR" '
         [ .[] | select(.agent_type == "codex" and .status == "closed"
                        and (.label // "") == $l and .cwd == $c
                        and (.codex_session_id // "") != ""
                        and (.exit // 0) != 75) ]
         | sort_by(.started // "") | last | .codex_session_id // empty' \
         "${runs[@]}" 2>/dev/null)
-    [ -n "$RESUME" ] || die "no closed '$LABEL' run to resume in $DIR" 3
+    [ -n "$SESSION" ] || die "no closed '$LABEL' run to $MODE in $DIR" 3
 fi
 
 command -v codex >/dev/null || die "codex not found" 127
@@ -121,10 +139,11 @@ fi
 # under an open entry as DEAD, which for a Codex run is exactly a killed wrapper.
 jq -n --arg id "$ID" --arg label "$LABEL" --arg sess "${CLAUDE_CODE_SESSION_ID:-}" \
     --arg cwd "$DIR" --arg st "$transcript" --arg out "$OUTPUT" --arg pid "$$" \
-    --arg started "$(date -Iseconds)" \
+    --arg started "$(date -Iseconds)" --arg mode "$MODE" --arg source "$SESSION" \
     '{agent_id: $id, agent_type: "codex", label: $label, session_id: $sess, cwd: $cwd,
       session_transcript: $st, fork_transcript: "", codex_session_id: "",
-      output: $out, pid: $pid, started: $started, status: "open"}' >"$META" \
+      output: $out, pid: $pid, started: $started, status: "open"}
+      + (if $mode == "fork" then {forked_from: $source} else {} end)' >"$META" \
     || die "cannot write $META"
 
 cpid=""
@@ -144,27 +163,28 @@ echo "$ID"
 cat >"$SCRATCH/prompt.md"
 
 args=(-m "$MODEL" --json -o "$OUTPUT")
+[ -n "$SCHEMA" ] && args+=(--output-schema "$SCHEMA")
 [ -n "$EFFORT" ] && args+=(-c "model_reasoning_effort=\"$EFFORT\"")
 if [ "$SANDBOX" = bypass ]; then
     args+=(--dangerously-bypass-approvals-and-sandbox)
 elif [ -n "$SANDBOX" ]; then
-    # Resume takes no -s; the config key reaches both.
-    if [ -n "$RESUME" ]; then args+=(-c "sandbox_mode=\"$SANDBOX\""); else args+=(-s "$SANDBOX"); fi
+    if [ -n "$MODE" ]; then args+=(-c "sandbox_mode=\"$SANDBOX\""); else args+=(-s "$SANDBOX"); fi
 fi
-if [ -n "$RESUME" ]; then
-    # Resume takes no -C either: it runs where the process is, which is $DIR.
-    cmd=(codex exec resume "${args[@]}" "$RESUME" -)
+if [ -n "$MODE" ]; then
+    # Resume and fork take the cwd from the process and sandbox mode from config.
+    cmd=(codex exec "$MODE" "${args[@]}" "$SESSION" -)
 else
     cmd=(codex exec "${args[@]}" -C "$DIR" -)
 fi
 
 sid="" rollout=""
-[ -n "$RESUME" ] && { sid=$RESUME; meta_set --arg s "$sid" '.codex_session_id = $s'; }
+[ "$MODE" = resume ] && { sid=$SESSION; meta_set --arg s "$sid" '.codex_session_id = $s'; }
 # The first event names the session; the rollout file named after it appears
 # once Codex writes its first turn.
 discover() {
     if [ -z "$sid" ]; then
-        sid=$(grep -m1 -o '"thread_id": *"[^"]*"' "$SCRATCH/events.jsonl" 2>/dev/null | cut -d'"' -f4)
+        sid=$(jq -nr 'first(inputs | select(.type == "thread.started") | .thread_id // empty)' \
+            "$SCRATCH/events.jsonl" 2>/dev/null)
         [ -n "$sid" ] && meta_set --arg s "$sid" '.codex_session_id = $s'
     fi
     if [ -n "$sid" ] && [ -z "$rollout" ]; then
@@ -221,5 +241,9 @@ fi
 if [ ! -s "$OUTPUT" ]; then
     rc=1
     die "codex returned no final message"
+fi
+if [ -n "$SCHEMA" ] && ! jq -es 'length == 1' "$OUTPUT" >/dev/null 2>&1; then
+    rc=1
+    die "codex returned a final message that is not JSON: $OUTPUT"
 fi
 exit 0

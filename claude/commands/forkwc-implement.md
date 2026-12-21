@@ -14,12 +14,20 @@ A cold implementer gets a **handoff**: what this conversation settled that the t
   cat <<'HANDOFF'
 <the handoff>
 HANDOFF
-} | codex-run.sh -l implement -e xhigh -s bypass
+} | codex-run.sh -l implement -e xhigh -s bypass --schema ~/.claude/prompts/codex-implement.schema.json
 ```
 
-The bypass matches a Claude session in a lab, which runs without an OS sandbox too. Its first output line is the run id: note it, and use `fork-recover.sh <id>` to check on the run while it goes — there is no time cap. You are re-invoked when it exits. Exit 0: its final message, in `~/.claude/forks/<id>/scratch/final.md`, is the fork's return — decisions, a question, or local CI red. Exit 75: Codex is at or near its usage limit and nothing ran; say so in one line and go to **Claude**. Exit 76: Codex hit its usage limit midway, leaving its work in the tree; say so in one line and go to **Claude**, which continues that work. Any other non-zero: stop and report the failure to the user with its stderr, and say that a run which died midway may have left edits in the tree. No fallback there: a Claude fork would build on those edits unseen.
+The bypass matches a Claude session in a lab, which runs without an OS sandbox too. Its first output line is the run id: note it, and use `fork-recover.sh <id>` to check on the run while it goes — there is no time cap. You are re-invoked when it exits. Exit 0: its final message, in `~/.claude/forks/<id>/scratch/final.md`, is the fork's return, a JSON object under that schema: read it per **Codex return** below. Exit 75: Codex is at or near its usage limit and nothing ran; say so in one line and go to **Claude**. Exit 76: Codex hit its usage limit midway, leaving its work in the tree; say so in one line and go to **Claude**, which continues that work. Any other non-zero: stop and report the failure to the user with its stderr, and say that a run which died midway may have left edits in the tree. No fallback there: a Claude fork would build on those edits unseen.
 
-A fix round, or a dispatch after the user answered a question the run returned, resumes that Codex session instead of starting cold — it already holds what it read. Pipe in only the new input, again in the background: `codex-run.sh --resume-latest -l implement -e xhigh -s bypass`. Exit 3 means no session to resume: run cold as above, the new input added to the handoff. Exit 75 or 76 goes to **Claude**, as above.
+A fix round, or a dispatch after the user answered a question the run returned, forks the newest closed implement session instead of starting cold — the fork holds what that session read, and the session itself stays intact. Pipe in only the new input, again in the background: `codex-run.sh --fork-latest -l implement -e xhigh -s bypass --schema ~/.claude/prompts/codex-implement.schema.json`. Exit 3 means no session to fork: run cold as above, the new input added to the handoff. Exit 75 or 76 goes to **Claude**, as above.
+
+**Codex return.** On exit 0, run `codex-claims.sh <id>`, then act on the final message's `status`:
+
+- `done`: relay `judgment_calls`, `notes` and any `gaps`.
+- `blocked`: the run returned a question — relay `questions`; the user's answer is the next round's input.
+- `failed`: relay `gaps`, which name a red local CI hook if that is why. Dispatch no retry and no **Claude** fallback.
+
+Whatever the status, relay its `filed` lines and every claims-check line that isn't `confirmed`. If `codex-claims.sh` exits non-zero, relay `claims check failed: <its stderr>` instead. Neither changes the status.
 
 **Claude.** Run `session-tokens.sh`: it prints this conversation's size in tokens.
 
