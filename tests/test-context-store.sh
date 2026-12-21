@@ -140,6 +140,24 @@ ok "Tier scope refuses a directory at the record path" \
     "$status|$(contains 'TIERS.md must be a file')|$(published log -1 --format=%s)|$(store_git status --short)" \
     '1|yes|Seed|?? TIERS.md/'
 
+fixture scouting
+echo staged > "$store/alpha/GLOSSARY.md"
+store_git add alpha
+echo override > "$store/TIERS.md"
+echo ledger > "$store/SCOUTING.md"
+invoke context-commit.sh --scouting 'Scouting: record run'
+ok "Scouting ledger commit publishes only its root record" \
+    "$status|$(published log -1 --format=%s)|$(published show --format= --name-only HEAD)|$(store_git status --short)" \
+    $'0|Scouting: record run|SCOUTING.md|M  alpha/GLOSSARY.md\n?? TIERS.md'
+
+fixture scouting-directory
+mkdir "$store/SCOUTING.md"
+echo unrelated > "$store/SCOUTING.md/draft.md"
+invoke context-commit.sh --scouting 'Scouting: record run'
+ok "Scouting scope refuses a directory at the record path" \
+    "$status|$(contains 'SCOUTING.md must be a file')|$(published log -1 --format=%s)|$(store_git status --short)" \
+    '1|yes|Seed|?? SCOUTING.md/'
+
 fixture retry
 printf '#!/bin/sh\necho rejected >&2\nexit 1\n' > "$remote/hooks/pre-receive"
 chmod +x "$remote/hooks/pre-receive"

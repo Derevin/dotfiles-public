@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() { echo 'Usage: context-commit.sh [--project NAME | --tiers] "<message>"'; }
+usage() { echo 'Usage: context-commit.sh [--project NAME | --tiers | --scouting] "<message>"'; }
 
 if [[ "${1:-}" == "--help" ]]; then
-    echo "Commit one project's context edits or the root TIERS.md, and publish pending commits."
+    echo "Commit one project's context edits or a root record (TIERS.md, SCOUTING.md), and publish pending commits."
     usage
     exit 0
 fi
 
-if [[ ${1:-} == --tiers ]]; then
+if [[ ${1:-} == --tiers || ${1:-} == --scouting ]]; then
     [[ $# == 2 ]] || { usage >&2; exit 1; }
-    path=TIERS.md
+    [[ $1 == --tiers ]] && path=TIERS.md || path=SCOUTING.md
     shift
 else
     if [[ ${1:-} == --project ]]; then
@@ -40,8 +40,8 @@ if [[ $path == */ && ! -d $path && -z $tracked ]]; then
     echo "context-commit: project '${path%/}' has no directory in the context store." >&2
     exit 1
 fi
-if [[ $path == TIERS.md && ( -d $path || ( -n $tracked && $tracked != "$path" ) ) ]]; then
-    echo "context-commit: TIERS.md must be a file in the context store." >&2
+if [[ $path != */ && ( -d $path || ( -n $tracked && $tracked != "$path" ) ) ]]; then
+    echo "context-commit: $path must be a file in the context store." >&2
     exit 1
 fi
 
