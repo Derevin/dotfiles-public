@@ -12,6 +12,7 @@ MIT License (copyright remains his):
 - `claude/skills/grill-me-with-docs/` — adapted from his `grilling` and `domain-modeling`, the halves of his `grill-with-docs`
 - `claude/skills/write-a-skill/` — adapted from his `writing-for-agents`
 - `claude/skills/retro/` — adapted from his `retro`
+- `claude/skills/diagnosing-bugs/` — adapted from his `diagnosing-bugs`
 - `claude/commands/review-branch.md` — Fowler smell baseline adapted from his `code-review`
 
 ```
@@ -37,6 +38,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Trail of Bits
+
+The `property-based-testing` skill is adapted from [Trail of Bits](https://github.com/trailofbits/skills)
+under [CC-BY-SA-4.0](https://creativecommons.org/licenses/by-sa/4.0/), not redistributed here for license reasons.
 
 ## Open GSD
 

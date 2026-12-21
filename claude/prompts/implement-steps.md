@@ -1,4 +1,4 @@
-1. **Implement.** Execute the agreed plan. A fault outside it goes by **Discovered work** below.
+1. **Implement.** Execute the agreed plan. A fault outside it goes by **Discovered work** below. For a bug of unknown cause, follow `diagnosing-bugs` (`~/.claude/skills/diagnosing-bugs/SKILL.md`). When writing tests for code with an inverse, invariant or oracle, follow `property-based-testing` (`~/.claude/skills/property-based-testing/SKILL.md`) if installed.
 
 2. **Red-green.** Before returning, prove the tests test the change: temporarily revert the implementation while keeping the tests — stash the non-test changes (implementation already committed: park uncommitted work in a WIP commit, `git checkout <merge-base> -- <impl paths>`). Run the new/changed tests: every one must fail (failing to compile counts). Restore, rerun: all green. A test that passes without the implementation isn't testing it — fix the test before moving on. Tests sharing a file with implementation don't split by path; revert at hunk level. Skip only when the task touches no testable code — a code change with no new/changed tests is a gap to return, not a pass.
 

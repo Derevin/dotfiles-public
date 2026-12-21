@@ -37,6 +37,7 @@ COMMON = [
     ("claude/skills/grill-me-with-docs", ".claude/skills/grill-me-with-docs"),
     ("claude/skills/write-a-skill", ".claude/skills/write-a-skill"),
     ("claude/skills/retro", ".claude/skills/retro"),
+    ("claude/skills/diagnosing-bugs", ".claude/skills/diagnosing-bugs"),
     ("claude/skills/pr-body", ".claude/skills/pr-body"),
     ("claude/skills/qa-context", ".claude/skills/qa-context"),
     ("claude/skills/scout", ".claude/skills/scout"),
