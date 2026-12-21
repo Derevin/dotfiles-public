@@ -29,8 +29,8 @@ command -v codex >/dev/null || unavailable "codex not installed"
 
 read -r -d '' PROMPT <<'EOF'
 You are one reviewer in a multi-reviewer branch review. Others cover readability,
-architecture, performance, tests, security and comments. Yours is correctness: does
-the change do what it sets out to do?
+architecture, performance, tests, security, silent failures and comments. Yours is
+correctness: does the change do what it sets out to do?
 
 The diff (merge base to the working tree, untracked files included) is in the
 <stdin> block. You are in the repository with read-only access: read the
@@ -39,9 +39,20 @@ surrounding code and callers as far as you need to judge a hunk.
 Look for wrong behaviour, edge cases the change breaks, regressions in callers,
 races, error paths that lose or corrupt state, and contracts the diff breaks.
 
-Report only noteworthy findings: no praise, no style nits, nothing about pre-existing
-code the diff does not change. For each: `file:line`, what goes wrong and on what
-input, and the fix. If the change is correct, say so in one line.
+Report only noteworthy findings, no praise. Not findings: code the diff neither
+introduced nor made worse; anything a linter, formatter, compiler or type checker
+catches; nitpicks a senior engineer wouldn't raise; code that looks wrong but is
+correct once its callers are read; an issue the code explicitly silences, such as
+a lint-ignore with a reason.
+
+Trace before claiming: a dangerous-looking pattern is not a finding until you have
+followed the value from where it enters to where it is used. Similar code being
+wrong elsewhere proves nothing here. Don't grade severity up to make a finding land.
+
+For each finding: `file:line`, what goes wrong and on what input, the fix, and an
+evidence label: REPRODUCED if you ran something (say what, and its result), SOURCE
+with the `file:line` that shows it, or REASONED with what you could not confirm.
+If the change is correct, say so in one line.
 EOF
 
 stderr=$(mktemp)

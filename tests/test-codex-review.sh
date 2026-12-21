@@ -72,6 +72,13 @@ ok "ok report" "$(cat "$REPORT")" "src/a.c:3 off-by-one"
 ok "diff on stdin" "$(grep -c '^+fake hunk$' "$CR_LOG.stdin")" 1
 ok "prompt on stdin" "$(grep -c '^You are one reviewer' "$CR_LOG.stdin")" 1
 ok "diff inside stdin block" "$(sed -n '/^<stdin>$/,/^<\/stdin>$/p' "$CR_LOG.stdin" | grep -c '^+fake hunk$')" 1
+# Codex gets the shared reviewer rules too.
+prompt_has() { sed '/^<stdin>$/q' "$CR_LOG.stdin" | grep -q -- "$1" && echo yes || echo no; }
+ok "prompt rules out linter catches" "$(prompt_has linter)" yes
+ok "prompt rules out silenced issues" "$(prompt_has silences)" yes
+for label in REPRODUCED SOURCE REASONED; do
+    ok "prompt offers $label label" "$(prompt_has "$label")" yes
+done
 ok "exec subcommand" "$(head -1 "$CR_LOG.argv")" exec
 ok "read-only sandbox" "$(grep -A1 -x -- -s "$CR_LOG.argv" | tail -1)" read-only
 ok "model" "$(grep -A1 -x -- -m "$CR_LOG.argv" | tail -1)" gpt-6.2-sol

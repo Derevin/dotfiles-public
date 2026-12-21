@@ -19,7 +19,13 @@ Run the deep review in isolation. You start cold, which is what makes this a bac
 
 2. **Review.** With a task filename, invoke `/review-branch <task file path>` using the `active/` path from step 1. Otherwise invoke `/review-branch` bare. Run every perspective even if an earlier review called the diff clean.
 
-3. **Gate.** Sort every finding on cost of being wrong, not on how weighty the idea sounds. A cheap, locally revertible change is cheaper to make than to return a question about — the user inspects the working tree either way.
+3. **Gate.** Each finding arrives with the verifier's verdict. Settle it by that first:
+
+   - `refuted` → **Drop**.
+   - `unsettled` → never **Apply**. **Ask** if it alleges wrong behaviour, with what would settle it as the case against; otherwise **Drop**.
+   - `confirmed` or `unverified` → the sort below. A root-cause group is sorted once.
+
+   Sort those on cost of being wrong, not on how weighty the idea sounds. A cheap, locally revertible change is cheaper to make than to return a question about — the user inspects the working tree either way.
 
    - **Apply** if any holds: it's a defect (wrong behaviour, missing guard, dead code); it violates a documented rule (CLAUDE.md, GLOSSARY.md, an ADR); or it's cheap, local, revertible in one hunk *and* the pattern it proposes already exists elsewhere in the repo.
    - **Drop** if any holds: no defect, no documented rule, and no in-repo precedent — taste with nothing behind it; it targets pre-existing code the diff merely touched rather than introduced; or it adds an abstraction, parameter, or hook with no second call site in the diff.
@@ -29,10 +35,10 @@ Run the deep review in isolation. You start cold, which is what makes this a bac
 
    Keep conformance verdicts outside Apply/Drop/Ask. Never fix a rejected criterion here, even one a finding would qualify for Apply: it leaves through your return, back to the implementer, who holds the plan.
 
-4. **Apply that bucket.** Edit directly, in place. Don't commit — leave the changes in the working tree for the user to inspect.
+4. **Apply that bucket.** Edit directly, in place. Don't commit — leave the changes in the working tree for the user to inspect. Don't rerun the review or the verifier afterwards: findings are verified once, against the tree the reviewers read.
 
-5. **Record.** Write `triage.md` beside the reviewers' reports in your scratchpad's `reports/`: a header naming the branch, the commit (`git rev-parse HEAD`) and the task file, then one line per finding — verdict (Apply/Drop/Ask), perspective, `file:line`, the finding in a sentence. With a task file, also record the overall conformance verdict and one line per criterion, or the reason there are no criterion lines. The registry keeps the file after the fork closes; it stays out of your return.
+5. **Record.** Write `triage.md` beside the reviewers' reports in your scratchpad's `reports/`: a header naming the branch, the commit (`git rev-parse HEAD`) and the task file, then one line per finding — verdict (Apply/Drop/Ask), the verifier's verdict and evidence label, perspective, `file:line`, the finding in a sentence: `Drop — refuted (SOURCE) — code — file:line — …`. An unverified finding reads `unverified` in place of verdict and label, and the header says so when the verifier left no report. A root-cause group is one line: its primary `file:line`, member perspectives joined with `+`, the other locations at the end of the sentence. With a task file, also record the overall conformance verdict and one line per criterion, or the reason there are no criterion lines. The registry keeps the file after the fork closes; it stays out of your return.
 
 6. **Return.** If the conformance verdict is rejected or indeterminate, open with `Conformance: rejected` or `Conformance: indeterminate`. List each rejected criterion as `<n> — <criterion> — <where the trace breaks> — <what would close it>`, then each indeterminate one as `<n> — <criterion> — <why reading can't decide it>`. For a task file with no acceptance criteria, use the single line `Conformance: indeterminate — no acceptance criteria`. If collection gave up on the conformance reviewer or it closed without a report, use only `Conformance: indeterminate — reviewer returned no report` for that block. Continue straight to the Ask list after an accepted verdict or a review with no task file.
 
-   Before listing any **Ask**, decide whose call it is. Anything you can settle by reading further is yours. Most of the bucket fails this, and a review that returns no questions is a good review. Return the remaining **Ask** bucket as a numbered list, each item `file:line — one-line description — proposed fix — strongest case against`. If the against-case is plainly stronger, the item was a **Drop** — resolve it there rather than returning it. Then one line for how many findings you applied and how many you dropped. Nothing else: no walk through the diff, no recap of the review.
+   Before listing any **Ask**, decide whose call it is. Anything you can settle by reading further is yours. Most of the bucket fails this, and a review that returns no questions is a good review. Return the remaining **Ask** bucket as a numbered list, each item `file:line — one-line description — proposed fix — strongest case against`. If the against-case is plainly stronger, the item was a **Drop** — resolve it there rather than returning it. Then one line for how many findings you applied and how many you dropped, and how many of the dropped were refuted. Nothing else: no walk through the diff, no recap of the review.
