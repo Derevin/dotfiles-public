@@ -10,9 +10,9 @@ Your final message is a JSON object under the supplied schema. Use these fields 
 
 - `status` is `done` when the round is implemented and local CI is green, absent, or skipped by the round's instructions. Use `blocked` for a question only the user can answer, and `failed` for an incomplete implementation or red local CI.
 - `questions` holds the questions from **You cannot ask** when blocked. Otherwise use an empty array.
-- `judgment_calls` holds `{decision, why}` entries for open choices you settled, corrections to the plan, and approaches you tried and rejected.
+- `rulings` holds one `{decision, why, cost_if_wrong}` entry per ruling from step 5. An empty array means `Rulings: none`.
 - `gaps` lists unmet criteria, missing proof, or incomplete work. Name any red local CI hook. A `done` round can still have gaps in proof.
 - `tests_run` holds `{command, exit_code}` entries for test and CI commands run in this turn. Copy each command as typed and give the exit code of its last run.
 - `files_changed` lists repo-relative paths created, edited, or deleted in this turn.
-- `notes` holds what a reviewer should know before reading the code. Use an empty string when there is nothing to add.
+- `notes` holds approaches you tried and rejected and what a reviewer should know before reading the code. Use an empty string when there is nothing to add.
 - `filed` holds the `Filed:` and `Not filed:` lines from **Discovered work**, verbatim. Otherwise use an empty array.

@@ -73,6 +73,16 @@ When domain relationships are being discussed, stress-test them with specific sc
 
 When the user states how something works, check whether the code agrees. If you find a contradiction, surface it: "Your code cancels entire Orders, but you just said partial cancellation is possible — which is right?"
 
+### Pin untested behaviour first
+
+When the plan changes, or could break, behaviour that no existing test exercises, its first step pins that behaviour as it is today, before anything changes: a snapshot or approval test, or a sweep of inputs with their outputs recorded. Judge "untested" per behaviour, not per file, and size the pin to what the change could alter, not the whole module. The pin step gets its own acceptance criterion and ships in the same PR as the change. Recon reports whether tests exercise the touched behaviour and which harness the area has; look it up yourself when it didn't.
+
+- **The area has a test harness:** add the pin step without asking.
+- **It has none:** ask, always-ask tier, offering three options: build a harness, pin by hand (captured run output kept as the reference), or proceed unpinned. Never skip the pin silently, and never grow the scope to a harness unasked.
+- **Nothing can run it under test** (prose, prompts, static config): outside the rule, no pin step and no question.
+
+How the pin tests are written stays with the implementer.
+
 ### Update GLOSSARY.md inline (optional)
 
 If a term gets clearly resolved mid-session and you're confident it belongs in the glossary, capture it right then via the format in [GLOSSARY-FORMAT.md](./GLOSSARY-FORMAT.md). Don't force it — the mandatory checkpoint below catches anything missed.

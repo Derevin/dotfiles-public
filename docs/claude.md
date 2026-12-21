@@ -45,6 +45,13 @@ entry; the transcript is `evidence.md` in the fork's scratchpad, pruned with
 it by the registry once closed past its retention period. Each project's entry points and off-limits runs live in `EXERCISE.md`
 in its context store dir.
 
+## Rulings
+
+An implementer returns each choice it settled alone, below the bar for asking, as
+`Ruling: <decision> — <why> — <cost if wrong>` (Codex: the schema's `rulings`
+field). `/implement-task` keeps them across every implement round and shows them
+under **Rulings** at the handoff, costliest if wrong first, for the user to triage.
+
 ## Compound step
 
 The `/fork-compound` command turns each lesson of a run — a finding the deep

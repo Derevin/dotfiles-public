@@ -27,7 +27,7 @@ Before sorting each round, run `context-sync.sh` and read `~/repos/context/TIERS
 
 With no override, these examples are starting points. The asked bar overrides them, except that observable behaviour alone doesn't make error handling asked.
 
-- Leave automated test design and fixtures to the implementer.
+- Leave automated test design and fixtures to the implementer, except the pin step of **Pin untested behaviour first** in `grill-me-with-docs`: the plan carries it, and its no-harness question is always ask.
 - Default manual tests and other hands-on steps. Plan for the implementer to do them where it can; leave me only what it can't, and say what I'd have to do.
 - Default error and failure handling, internal code structure, and internal names.
 - Side work (follow-up tasks, Asana posts, drive-by doc fixes): when you'd recommend it, default to "no task" and name the work; otherwise don't mention it.

@@ -11,7 +11,7 @@ Grill the claimed task using the shared decision tiers, then snapshot, cold-read
 
 1. **Find.** The task file is `~/repos/tasks/<project>/planning/<filename>`, `<project>` from `taskania project`. The context store is `~/repos/context/<p>/`, `<p>` from `find-project.sh`; run `context-sync.sh` before reading it. The spec is the task body plus the framing, where you were given one; where they disagree, the framing wins.
 
-2. **Recon — or bail.** Find which files the change touches, how that area behaves today, and prior art for this kind of change. When the code contradicts the spec's premise — it already exists, or can't work as described — bail: edit nothing and return `Bail:` with the contradiction in a few lines.
+2. **Recon — or bail.** Find which files the change touches, how that area behaves today, whether existing tests exercise that behaviour and which test harness the area has, and prior art for this kind of change. When the code contradicts the spec's premise — it already exists, or can't work as described — bail: edit nothing and return `Bail:` with the contradiction in a few lines.
 
 3. **Grill.** Read `~/.claude/prompts/grill-round.md` for the decision tiers and round format, and `~/.claude/skills/grill-me-with-docs/SKILL.md` for the design tree, glossary challenges, and ADR bar. Look facts up yourself. Walk the tree in rounds. Take the recommendations for `S<n>` and `D<n>` items and keep their lines for the snapshot, including the override names required by the round format. If the round has Q questions, return `Ask:` followed by all those questions in grill-round format. Resume the tree with the answers, keeping the numbering across rounds. Finish when the frontier is empty and the closing checkpoint's doc proposals are drafted.
 

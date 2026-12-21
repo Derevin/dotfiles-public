@@ -1,5 +1,5 @@
 ---
-description: Implement the agreed plan in a fork — inheriting the conversation while it's small, cold from the task file and a handoff once it's big; the reading, build output, and edit churn die there, only the decisions the diff can't show come back
+description: Implement the agreed plan in a fork — inheriting the conversation while it's small, cold from the task file and a handoff once it's big; the reading, build output, and edit churn die there, only its rulings and what else the diff can't show come back
 ---
 
 A `--claude` anywhere in the arguments is a flag; what remains is what this command takes without it (nothing, or a fix round's input). Without it, Codex implements (**Codex** below). With it, or when Codex is at or near its usage limit — before its run or partway through — a Claude fork does (**Claude** below).
@@ -23,11 +23,11 @@ A fix round, or a dispatch after the user answered a question the run returned, 
 
 **Codex return.** On exit 0, run `codex-claims.sh <id>`, then act on the final message's `status`:
 
-- `done`: relay `judgment_calls`, `notes` and any `gaps`.
+- `done`: relay `notes` and any `gaps`.
 - `blocked`: the run returned a question — relay `questions`; the user's answer is the next round's input.
 - `failed`: relay `gaps`, which name a red local CI hook if that is why. Dispatch no retry and no **Claude** fallback.
 
-Whatever the status, relay its `filed` lines and every claims-check line that isn't `confirmed`. If `codex-claims.sh` exits non-zero, relay `claims check failed: <its stderr>` instead. Neither changes the status.
+Whatever the status, relay each `rulings` entry as a `Ruling: <decision> — <why> — <cost_if_wrong>` line, or `Rulings: none` when there are none, and its `filed` lines. Relay every claims-check line that isn't `confirmed`; if `codex-claims.sh` exits non-zero, relay `claims check failed: <its stderr>` instead. Neither changes the status.
 
 **Claude.** Run `session-tokens.sh`: it prints this conversation's size in tokens.
 
@@ -36,4 +36,4 @@ Whatever the status, relay its `filed` lines and every claims-check line that is
 
 After exit 76, append to the fork's prompt or the handoff: *Codex run `<id>` hit its usage limit midway; its edits are in the tree. Read `git status`, the diff, and `fork-recover.sh <id>` for where it stopped, and continue from there — don't start over.*
 
-Dispatching is the work you were given, not a way of passing it on. Don't implement yourself. When the fork returns, relay its decisions and its `Filed:` and `Not filed:` lines.
+Dispatching is the work you were given, not a way of passing it on. Don't implement yourself. When the fork returns, relay its `Ruling:` lines or `Rulings: none` — `Rulings: not reported` when it has neither — the approaches it tried and rejected, what it says a reviewer should know, and its `Filed:` and `Not filed:` lines.
