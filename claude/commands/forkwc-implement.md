@@ -28,4 +28,4 @@ A fix round, or a dispatch after the user answered a question the run returned, 
 
 After exit 76, append to the fork's prompt or the handoff: *Codex run `<id>` hit its usage limit midway; its edits are in the tree. Read `git status`, the diff, and `fork-recover.sh <id>` for where it stopped, and continue from there — don't start over.*
 
-Dispatching is the work you were given, not a way of passing it on. Don't implement yourself. When the fork returns, relay its decisions.
+Dispatching is the work you were given, not a way of passing it on. Don't implement yourself. When the fork returns, relay its decisions and its `Filed:` and `Not filed:` lines.

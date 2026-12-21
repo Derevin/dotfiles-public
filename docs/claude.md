@@ -44,3 +44,12 @@ which appends the command, its verbatim output and exit code as a numbered
 entry; the transcript is `evidence.md` in the fork's scratchpad, pruned with
 it by the registry once closed past its retention period. Each project's entry points and off-limits runs live in `EXERCISE.md`
 in its context store dir.
+
+## Discovered tasks
+
+A fault met outside the plan while implementing, reviewing or exercising a task is
+filed, not fixed: `taskania create --from <id>` writes a `Discovered-from:` line naming
+the task whose work turned it up. The rule is **Discovered work** in
+`claude/prompts/implement-steps.md`. The implement and review forks file their own;
+`/implement-task` files the exercise's `pre-existing` bugs, since the exercise fork
+writes nothing outward, and its handoff lists every filing under **Filed tasks**.
