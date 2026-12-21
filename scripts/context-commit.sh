@@ -4,7 +4,7 @@ set -euo pipefail
 usage() { echo 'Usage: context-commit.sh [--project NAME | --tiers | --scouting] "<message>"'; }
 
 if [[ "${1:-}" == "--help" ]]; then
-    echo "Commit one project's context edits or a root record (TIERS.md, SCOUTING.md), and publish pending commits."
+    echo "Commit every pending edit in the project's directory (fine if that includes another session's edits or an earlier commit already took yours) or a root record (TIERS.md, SCOUTING.md), and publish pending commits."
     usage
     exit 0
 fi
@@ -46,14 +46,17 @@ if [[ $path != */ && ( -d $path || ( -n $tracked && $tracked != "$path" ) ) ]]; 
 fi
 
 changes=$(git --literal-pathspecs status --porcelain --untracked-files=all -- "$path")
+staged=
 if [[ -n "$changes" ]]; then
     if [[ -e $path || -L $path || -n $tracked ]]; then
         git --literal-pathspecs add -A -- "$path"
     fi
     staged=$(git --literal-pathspecs diff --cached --name-only -- "$path")
-    if [[ -n "$staged" ]]; then
-        git --literal-pathspecs commit --only -m "$1" -- "$path"
-    fi
+fi
+if [[ -n "$staged" ]]; then
+    git --literal-pathspecs commit --only -m "$1" -- "$path"
+elif [[ $path == */ ]]; then
+    printf 'context-commit: nothing pending in %s — fine if an earlier commit already took your edits.\n' "$path"
 fi
 
 if ! context_sync; then

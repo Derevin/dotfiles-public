@@ -65,8 +65,20 @@ invoke() {
 
 contains() { [[ "$output" == *"$1"* ]] && echo yes || echo no; }
 published() { repo_git "$remote" "$@"; }
+notice_prefix='context-commit: nothing pending in '
+notice="${notice_prefix}alpha/ — fine if an earlier commit already took your edits."
 
 fixture commit
+help_home="$tmp/help-home"
+invoke env HOME="$help_home" GIT_TRACE=1 context-commit.sh --help
+sweep=$(contains "every pending edit in the project's directory")
+unrelated=$(contains "fine if that includes another session's edits")
+earlier=$(contains 'an earlier commit already took yours')
+help_lines=$(wc -l <<< "$output")
+ok "Commit help explains the sweep in one line without a store or Git operations" \
+    "$status|$(contains 'Usage: context-commit.sh')|$sweep|$unrelated|$earlier|$help_lines|$(contains 'trace:')|$([[ -e $help_home ]] && echo yes || echo no)" \
+    '0|yes|yes|yes|yes|2|no|no'
+
 peer_change beta/remote.md remote
 echo local > "$store/alpha/GLOSSARY.md"
 echo draft > "$store/beta/GLOSSARY.md"
@@ -85,6 +97,7 @@ invoke context-commit.sh --project beta 'beta: term — local'
 ok "Override excludes another project's staged changes" \
     "$status|$(published show --format= --name-only HEAD)|$(store_git diff --cached --name-only)" \
     $'0|beta/GLOSSARY.md\nbeta/new.md|alpha/GLOSSARY.md'
+project_commit_notice=$(contains "$notice_prefix")
 
 fixture tiers
 echo staged > "$store/alpha/GLOSSARY.md"
@@ -95,6 +108,9 @@ invoke context-commit.sh --tiers 'Tiers: record override'
 ok "Tier override creation publishes only the root record" \
     "$status|$(published log -1 --format=%s)|$(published show --format= --name-only HEAD)|$(store_git status --short)" \
     $'0|Tiers: record override|TIERS.md|M  alpha/GLOSSARY.md\n?? README.md'
+tiers_commit_notice=$(contains "$notice_prefix")
+invoke context-commit.sh --tiers Retry
+tiers_retry="$status|$(contains "$notice_prefix")"
 
 fixture tiers-drop
 peer_change TIERS.md override
@@ -149,6 +165,9 @@ invoke context-commit.sh --scouting 'Scouting: record run'
 ok "Scouting ledger commit publishes only its root record" \
     "$status|$(published log -1 --format=%s)|$(published show --format= --name-only HEAD)|$(store_git status --short)" \
     $'0|Scouting: record run|SCOUTING.md|M  alpha/GLOSSARY.md\n?? TIERS.md'
+scouting_commit_notice=$(contains "$notice_prefix")
+invoke context-commit.sh --scouting Retry
+scouting_retry="$status|$(contains "$notice_prefix")"
 
 fixture scouting-directory
 mkdir "$store/SCOUTING.md"
@@ -166,9 +185,29 @@ invoke context-commit.sh Local
 before="$status|$(contains 'push failed')|$(contains 'rejected')|$(contains 'Rerun context-commit.sh')|$(published log -1 --format=%s)"
 pending=$(store_git rev-parse HEAD)
 rm "$remote/hooks/pre-receive"
-invoke context-commit.sh Retry
-ok "A rejected commit stays local and an empty rerun publishes it" \
-    "$before|$status|$(published rev-parse HEAD)" "1|yes|yes|yes|Seed|0|$pending"
+invoke env GIT_TRACE=1 context-commit.sh Retry
+notice_before_fetch=no
+if [[ $output == *"$notice"$'\n'*'trace: built-in: git fetch'* ]]; then
+    notice_before_fetch=yes
+fi
+ok "An empty rerun reports no pending edits before fetching and publishes the rejected commit" \
+    "$before|$status|$notice_before_fetch|$(published rev-parse HEAD)" "1|yes|yes|yes|Seed|0|yes|$pending"
+
+invoke bash -c 'context-commit.sh Retry 2>"$HOME/commit.stderr"'
+ok "Only project no-ops report no pending edits, once on stdout" \
+    "$status|$output|$(cat "$fixture_home/commit.stderr")|$project_commit_notice|$tiers_commit_notice|$tiers_retry|$scouting_commit_notice|$scouting_retry" \
+    "0|$notice||no|no|0|no|no|0|no"
+
+fixture unstaged
+store_git -c protocol.file.allow=always submodule add -q "$remote" alpha/nested
+store_git commit -qm Submodule
+store_git push -q
+echo draft > "$store/alpha/nested/draft"
+dirty=no
+[[ -n $(store_git status --porcelain --untracked-files=all -- alpha/) ]] && dirty=yes
+invoke context-commit.sh Noop
+ok "A dirty project with nothing to stage reports no pending edits" \
+    "$dirty|$status|$output|$(published log -1 --format=%s)" "yes|0|$notice|Submodule"
 
 fixture conflict
 peer_change alpha/GLOSSARY.md remote

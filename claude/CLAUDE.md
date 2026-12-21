@@ -55,4 +55,4 @@ Listing tasks and every state change (claim/complete/cancel/move) go through `ta
 
 Per-project domain knowledge — glossary (`GLOSSARY.md`) and decision records (`adr/`) — lives in `~/repos/context/<project>/`, external to the code repo (keeps it out of possibly-public repos). Read before planning non-trivial work; `context-sync.sh` first to avoid stale reads. Resolve `<project>` with `find-project.sh` — not always the dir basename.
 
-After editing, commit and push via `context-commit.sh "<project>: term|adr — …"`. Never run Git by hand in the store.
+After editing, publish every pending edit in the project directory via `context-commit.sh "<project>: term|adr — …"`. It's fine if your commit carries another session's edits or an earlier commit carried yours. Never run Git by hand in the store.
