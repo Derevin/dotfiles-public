@@ -66,6 +66,8 @@ COMMON = [
     ("scripts/context-commit.sh", ".local/bin/context-commit.sh"),
     ("scripts/context-sync.sh", ".local/bin/context-sync.sh"),
     ("scripts/context-stop.sh", ".local/bin/context-stop.sh"),
+    ("scripts/gate-guard.sh", ".local/bin/gate-guard.sh"),
+    ("scripts/gate-scan.sh", ".local/bin/gate-scan.sh"),
     ("scripts/task-cleanup-branch.sh", ".local/bin/task-cleanup-branch.sh"),
     ("scripts/sync.sh", ".local/bin/sync.sh"),
     ("scripts/claude-update.sh", ".local/bin/claude-update.sh"),

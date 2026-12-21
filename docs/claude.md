@@ -68,3 +68,25 @@ the task whose work turned it up. The rule is **Discovered work** in
 `claude/prompts/implement-steps.md`. The implement, review and compound forks file their own;
 `/implement-task` files the exercise's `pre-existing` bugs, since the exercise fork
 writes nothing outward, and its handoff lists every filing under **Filed tasks**.
+
+## Gate guard
+
+Green Local CI should mean the gate ran unweakened. Two scripts, neither a
+security boundary:
+
+- `scripts/gate-guard.sh`, a `PreToolUse` hook on `Bash` and `Edit|Write`.
+  Bash: **denies** a command that skips git or prek hooks — `--no-verify` on any
+  git subcommand, `git commit -n`, a `core.hooksPath` override (`git -c`,
+  `--config-env`, `git config`), a `SKIP=`/`PREK_SKIP=` assignment. It
+  tokenises the command, so a flag inside quotes or a heredoc body (a commit
+  message, a grep pattern) passes. Edit/Write: **asks** you before an existing
+  gate file changes; creating one passes. Anything it can't read is allowed.
+- `scripts/gate-scan.sh` scans the branch diff for gate weakening (silenced
+  lints, ignored or deleted tests, `todo!`, gate-file and `[lints]` edits).
+  It reads the diff, not tool calls, so it covers what the hook can't see:
+  edits made through Bash and Codex's edits, which bypass Claude hooks.
+  `/fork-review` returns its lines under `Gate:`; `/implement-task` reruns it on
+  the final tree for the handoff.
+
+The gate-file list lives in `gate-guard.sh` (`GATE_FILES`); the scan reads it
+through `gate-guard.sh --gate-files`.
