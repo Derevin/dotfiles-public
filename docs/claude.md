@@ -45,11 +45,26 @@ entry; the transcript is `evidence.md` in the fork's scratchpad, pruned with
 it by the registry once closed past its retention period. Each project's entry points and off-limits runs live in `EXERCISE.md`
 in its context store dir.
 
+## Compound step
+
+The `/fork-compound` command turns each lesson of a run — a finding the deep
+review applied, a correction the user made in Revise — into the cheapest form
+that stops a future agent repeating it. A lesson the current tree already
+guards, or that only this task could hit, writes nothing. The rest go down a
+ladder, first form that holds: a test or lint rule, kept only if it passes on
+the tree and fails on the defect in a throwaway copy; one line in the nearest
+existing project `CLAUDE.md`; a glossary term or ADR in the context store. A
+lesson whose fix lives in the agent harness itself is filed as a dotfiles task
+instead. `/implement-task` runs it between the deep review and Local CI, and
+Revise after a fix round; the handoff lists what it wrote under **Compounded**
+for veto. The deep review names its `triage.md` in its return so the step reads
+only this run's findings: the registry keeps every past review's triage.
+
 ## Discovered tasks
 
 A fault met outside the plan while implementing, reviewing or exercising a task is
 filed, not fixed: `taskania create --from <id>` writes a `Discovered-from:` line naming
 the task whose work turned it up. The rule is **Discovered work** in
-`claude/prompts/implement-steps.md`. The implement and review forks file their own;
+`claude/prompts/implement-steps.md`. The implement, review and compound forks file their own;
 `/implement-task` files the exercise's `pre-existing` bugs, since the exercise fork
 writes nothing outward, and its handoff lists every filing under **Filed tasks**.
