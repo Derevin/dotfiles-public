@@ -60,6 +60,23 @@ Revise after a fix round; the handoff lists what it wrote under **Compounded**
 for veto. The deep review names its `triage.md` in its return so the step reads
 only this run's findings: the registry keeps every past review's triage.
 
+## Sweeps
+
+After writing its done marker, `sync.sh` starts the sweep runner detached.
+It runs at most one due sweep per day across the projects in
+`~/.config/dotfiles/sweeps.conf` (one project per line, `#` comments). Each
+project has a `qa-context` and a `quality` sweep, each due seven days after
+its last run. An absent or empty config disables scheduled runs. Quality sweeps require a clean default branch. Scheduled runs
+pause above 80% of the all-models weekly usage limit.
+
+`~/repos/context/<project>/SWEEPS.md` records finished runs and drives
+quality module rotation. Findings go to the project's task queue. Run
+output is in `~/.local/state/sweeps/<project>-<kind>-<date>.log`; the
+runner's own failures and skips are in `runner.log` there.
+
+Use `just sweep <project> <kind>` or `sweep.sh <project> <kind>` to force
+`qa-context` or `quality`. Forced runs bypass scheduling and usage gates.
+
 ## Discovered tasks
 
 A fault met outside the plan while implementing, reviewing or exercising a task is

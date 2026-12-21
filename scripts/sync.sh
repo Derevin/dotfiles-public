@@ -524,4 +524,6 @@ fi
 # the status. Runs that abort earlier (no python, re-exec loop) leave it untouched
 # on purpose: the waiter times out.
 echo "$SYNC_ISSUES" > "$SYNC_DONE_MARKER"
+# The sweep outlives the multiplexed SSH master the EXIT trap closes.
+GIT_SSH_COMMAND=$SYNC_SSH_BASE setsid sweep.sh </dev/null >/dev/null 2>&1 &
 exit $SYNC_ISSUES

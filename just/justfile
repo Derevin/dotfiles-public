@@ -3,6 +3,12 @@
 sync:
     sync.sh
 
+# Force a sweep of the project's main checkout.
+[linux]
+sweep project kind:
+    @# host_only
+    sweep.sh {{quote(project)}} {{quote(kind)}}
+
 # Replay tmux windows on a fresh server, then sync. Without a record, just sync.
 go:
     @# background_takeover

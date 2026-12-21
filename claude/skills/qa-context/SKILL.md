@@ -1,20 +1,20 @@
 ---
 name: qa-context
-description: Lint the project's context store — autofix the glossary and ADRs against their format rules, report ADRs the code contradicts
+description: Lint the project's context store, autofix format issues, and check its claims against the code
 disable-model-invocation: true
 context: fork
 background: false
 agent: general-purpose
-argument-hint: [project]
+argument-hint: "[project] [--file]"
 ---
 
-Lint one project's context store. Entries land unreviewed, so this pass is their review: the format rules are the lint rules, a fix a rule settles is an autofix, and only an ADR the code contradicts goes back to the user. You run in a fork — settle everything yourself; the user sees only your return.
+Lint one project's context store. Apply the format rules and report claims the code contradicts. With `--file`, also file the contradictions and record the sweep. The caller sees your fork's return.
 
 The rules live in `~/.claude/skills/grill-me-with-docs/GLOSSARY-FORMAT.md` and `ADR-FORMAT.md` beside it. Read both first. The pass fixes and removes; rules that ask for new content (example dialogue, relationships) are for authoring and stay out of it.
 
 Each editing step ends in one `context-commit.sh --project <project> "<project>: qa — <kind>"` holding only that step's edits: the user vetoes by reverting a commit, so a commit holds one kind of change. A step with no edits commits nothing.
 
-1. **Resolve.** The argument names `<project>`; without one, `find-project.sh` in the current repo does. Its code is the current repo when `find-project.sh` there agrees, else the checkout `LAB_<PROJECT>_CHECKOUT` (uppercased) names in `~/.config/dotfiles/lab.conf`; run every code search from inside it. No checkout on this machine: skip steps 2 and 6, and say so in the return. Run `context-sync.sh`. No `~/repos/context/<project>/`: stop and name the projects the store holds. A `GLOSSARY-MAP.md` lists several glossaries and `adr/` dirs — lint each.
+1. **Resolve.** Accept an optional project and `--file` in either order. Without a project, use `find-project.sh`. Use the current repo if `find-project.sh` there names that project. Otherwise source `~/.config/dotfiles/lab.conf` if present and use `LAB_<PROJECT>_CHECKOUT` or fall back to `~/repos/<project>`. Uppercase the key and replace each non-alphanumeric with `_`. Run code searches from inside that checkout. Run `context-sync.sh` and look for `~/repos/context/<project>/`. If refresh fails or the directory is absent, stop. For a missing context directory, name the projects the store holds. If the code checkout is absent, skip steps 2 and 6 and say so in the return. In `--file` mode, a missing checkout also stops the run; on any of these, file nothing, leave the ledger untouched and end with `Sweep failed: <why>`. If `GLOSSARY-MAP.md` lists several glossaries and `adr/` dirs, lint each.
 
 2. **Stale terms.** A term is stale when the code has no trace of it — any casing or separator form, identifiers and UI strings alike — yet `git log -S` shows it once had one. A term the code never named is a concept, not stale. Remove each stale entry and every mention of it elsewhere in the store. Commit `stale terms`.
 
@@ -24,6 +24,10 @@ Each editing step ends in one `context-commit.sh --project <project> "<project>:
 
 5. **Superseded ADRs.** An ADR a later one reverses gets a `superseded by` status per `ADR-FORMAT.md`; a line a later ADR overturns is amended to agree. Commit `superseded ADRs`.
 
-6. **Code contradictions.** Check every remaining ADR against the code: does it still do what the ADR decides? Edit nothing here — with no later ADR explaining the drift, you can't tell whether the code drifted or the decision changed. An ADR an unmerged branch implements (`git log --all -S`), or an open task in `~/repos/tasks/<project>/` still plans, is in flight, not contradicted. Done when every ADR is checked.
+6. **Code contradictions.** Check every remaining ADR, glossary definition, glossary `## Relationships` line and `EXERCISE.md` entry point against the code. Report only claims that conflict with what the code does. A claim implemented on an unmerged branch (`git log --all -S`) or planned by an open task under `${TASKS_ROOT:-$HOME/repos/tasks}/<project>` is in flight. Exempt it from contradictions. Edit nothing in this step.
 
-**Return** one line per commit — its kind and how many entries or ADRs it touched — then each contradiction as `ADR-NNNN — what it decides — what the code does — file:line`, then each in-flight ADR as `ADR-NNNN — <branch or task>`. A clean store returns `Clean.`
+7. **File and record** when `--file` is set. Enumerate the project's task files under `${TASKS_ROOT:-$HOME/repos/tasks}` across `todo/`, `planning/`, `planned/`, `active/`, `stale/`, `done/` and `canceled/`. Read titles and bodies. Skip a contradiction a task already covers, regardless of status or shifted line numbers. For each remaining contradiction, use `taskania create --project <project> --body-file - "<title>"` to file one priority-N task. Include the contradicted claim, what the code does, and `file:line`. Record the IDs returned by Taskania.
+
+   As the last step, append `- YYYY-MM-DD qa-context — commits: <kind (count), …> — filed: <IDs or none>` to the project's `SWEEPS.md`. Use the local date and `commits: none` if there were no autofixes. Publish with `context-commit.sh --project <project> "<project>: sweep — qa-context"`. If publication fails, a line committed locally counts. Check the committed file before removing an uncommitted line you appended. If filing or committing fails, end with `Sweep failed: <why>` and leave no uncommitted sweep line.
+
+**Return** one line per autofix commit with its kind and count. Give each contradiction its own line of the form `ADR-NNNN — what it decides — what the code does — file:line`, using `GLOSSARY:<term>` or `EXERCISE:<entry point>` for the other claims. Report each in-flight claim as `<claim> — <branch or task>`. Include any IDs filed in `--file` mode. A clean store returns `Clean.`

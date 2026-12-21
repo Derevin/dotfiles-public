@@ -13,7 +13,7 @@ MIT License (copyright remains his):
 - `claude/skills/write-a-skill/` — adapted from his `writing-for-agents`
 - `claude/skills/retro/` — adapted from his `retro`
 - `claude/skills/diagnosing-bugs/` — adapted from his `diagnosing-bugs`
-- `claude/commands/review-branch.md` — Fowler smell baseline adapted from his `code-review`
+- `claude/prompts/smell-baseline.md` — Fowler smell baseline adapted from his `code-review`
 
 ```
 MIT License
