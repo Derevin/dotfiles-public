@@ -8,8 +8,8 @@
 #
 # Covers the files changed since the branch left its base (main/master, local
 # or origin), in the working tree, untracked included: agents run it before
-# committing. Green prints one line; red prints prek's whole output, streamed
-# as it runs when stdout is a terminal.
+# committing. Green prints one line. Red prints failed hook excerpts and
+# keeps the log. On a terminal, prek output streams as it runs.
 #
 # A hook in the `caller-scoped` group runs only for the callers its other
 # groups name (`groups: [caller-scoped, post-review]`); prek reports it
@@ -68,6 +68,8 @@ skipped=$(uv run --locked prek list --hook-stage manual --output-format json \
     --group caller-scoped --no-group "$caller" 2>/dev/null)
 [ -n "$skipped" ] || skipped='[]'
 
+# Red keeps its log for the footer; prune those a week old.
+find "${TMPDIR:-/tmp}" -maxdepth 1 -type f -name 'local-ci-*.out' ! -newermt '7 days ago' -delete 2>/dev/null
 out=$(mktemp --suffix=.out "${TMPDIR:-/tmp}/local-ci-$project.XXXXXX")
 # --locked: a uv.lock out of step with pyproject is red, never rewritten mid-run.
 args=(run --locked prek run --hook-stage manual --verbose --color=never)
@@ -113,11 +115,16 @@ jq -cn \
     '{ts: $ts, branch: $branch, commit: $commit, dirty: $dirty, caller: $caller,
       result: $result, steps: ($steps + [$skipped[] | {step: .id, result: "skip"}])}' >> "$LOG"
 
-[ "$rc" -eq 0 ] || [ -t 1 ] || cat "$out"
-rm -f "$out"
 if [ "$rc" -eq 0 ]; then
+    rm -f "$out"
     echo ">> local-ci: green"
     exit 0
 fi
-echo ">> local-ci: RED" >&2
+if [ ! -t 1 ]; then
+    filter="$SCRIPT_DIR/quiet-run.sh"
+    if [ ! -x "$filter" ] || ! "$filter" --excerpt --prek "$out"; then
+        cat "$out"
+    fi
+fi
+echo ">> local-ci: RED log: $out" >&2
 exit 1

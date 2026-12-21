@@ -29,7 +29,9 @@ mkdir -p "$TMP/bin"
 cat > "$TMP/bin/uv" <<'EOF'
 #!/usr/bin/env bash
 if [ "$FAKE_MODE" = dead ]; then
+    seq 60 >&2
     echo "error: Failed to spawn: \`prek\`" >&2
+    echo "  Caused by: executable missing" >&2
     exit 2
 fi
 if [ "$4" = list ]; then
@@ -38,6 +40,17 @@ if [ "$4" = list ]; then
     exit 0
 fi
 printf '%s\n' "$@" > "$FAKE_ARGS"
+if [ "$FAKE_MODE" = tty ]; then
+    printf 'hook is still running\n'
+    for ((attempt = 0; attempt < 100; attempt++)); do
+        if [ -e "$FAKE_ACK" ]; then
+            echo 'hook saw acknowledgment'
+            exit 1
+        fi
+        sleep .05
+    done
+    exit 2
+fi
 if [ "$FAKE_MODE" = workspace ]; then
     cat <<'OUT'
 ✓ sub
@@ -131,6 +144,7 @@ ok "each hook that ran a step, hook output not" "$(last '[.steps[].step] | join(
 ok "step results" "$(last '[.steps[].result] | join(" ")')" "pass pass"
 ok "durations in ms" "$(last '.steps[1].ms')" 12300
 ok "green prints one line" "$(wc -l < "$TMP/stdout")" 1
+green_output=$(cat "$TMP/stdout")
 ok "green leaves no output file" "$(find "$TMPDIR" -type f | wc -l)" 0
 ok "asks for caller-scoped hooks outside the caller's group" \
     "$(sed -n '4,$p' "$FAKE_LIST_ARGS" | paste -sd' ')" \
@@ -144,24 +158,78 @@ ok "skips another caller's hooks" "$(sed -n '/^--skip$/{n;p}' "$FAKE_ARGS" | pas
 ok "logs them skipped" "$(last '[.steps[] | "\(.step) \(.result)"] | join(", ")')" \
     "fmt pass, cargo-test pass, slow skip, slower skip"
 
-FAKE_MODE=red "$CI" > "$TMP/stdout" 2>&1
+touch -d '169 hours ago' "$TMPDIR/local-ci-stale.abc123.out" "$TMPDIR/other.out"
+touch -d '6 days ago' "$TMPDIR/local-ci-recent.abc123.out"
+FAKE_MODE=red "$CI" > "$TMP/stdout" 2>"$TMP/stderr"
 ok "red exits 1" "$?" 1
+ok "prunes only stale local-ci logs" \
+    "$(find "$TMPDIR" -maxdepth 1 \( -name 'local-ci-stale.*' -o -name 'local-ci-recent.*' -o -name other.out \) | sed 's@.*/@@' | sort | paste -sd ' ')" \
+    'local-ci-recent.abc123.out other.out'
 ok "red record fails" "$(last .result)" fail
 ok "red step last" "$(last '.steps[-1] | "\(.step) \(.result)"')" "cargo-test fail"
 ok "unset caller is manual" "$(last .caller)" manual
-ok "red prints prek's output" "$(grep -c boom "$TMP/stdout")" 1
-ok "red leaves no output file" "$(find "$TMPDIR" -type f | wc -l)" 0
+red_log=$(sed -n '$s/^>> local-ci: RED log: //p' "$TMP/stderr")
+ok "green prints its status, red prints the failed hook and gives the full log on stderr" \
+    "$green_output/$(grep -cE '^cargo test.*Failed$|^- exit code: 101$|^  boom$' "$TMP/stdout")/$(grep -cE 'Passed|Skipped|>> local-ci:' "$TMP/stdout")/$(grep -cE 'Passed|Skipped|boom' "$red_log" 2>/dev/null)" \
+    '>> local-ci: green/3/0/4'
 
 FAKE_MODE=workspace "$CI" > "$TMP/stdout" 2>&1
 ok "workspace red exits 1" "$?" 1
 ok "workspace steps" "$(last '[.steps[] | "\(.step) \(.result) \(.ms)"] | join(", ")')" \
     "fmt pass 540, cargo-test fail 12300"
-ok "workspace red prints the project heads" "$(grep -c -e '^✓ sub$' -e '^× <workspace>$' "$TMP/stdout")" 2
+ok "workspace red preserves the indentation of the failed hook alone" \
+    "$(grep -cE '^  cargo test.*Failed$|^  - hook id: cargo-test$|^    boom$' "$TMP/stdout")/$(grep -cE 'Passed|Skipped' "$TMP/stdout")" '3/0'
 
 FAKE_MODE=dead "$CI" > "$TMP/stdout" 2>&1
 ok "a runner that never starts is red" "$?" 1
-ok "red prints the runner's error" "$(grep -c 'Failed to spawn' "$TMP/stdout")" 1
+ok "red without a hook report prints the last 40 lines" \
+    "$(head -n1 "$TMP/stdout")/$(grep -cE 'Failed to spawn|executable missing' "$TMP/stdout")/$(wc -l <"$TMP/stdout")" \
+    '23/2/41'
 ok "and logs no steps" "$(last '.steps | length')" 0
+
+ln -s "$CI" "$TMP/bin/local-ci"
+touch "$TMP/bin/quiet-run.sh"
+FAKE_MODE=red "$TMP/bin/local-ci" >"$TMP/stdout" 2>"$TMP/stderr"
+rc=$?
+fallback_log=$(sed -n '$s/^>> local-ci: RED log: //p' "$TMP/stderr")
+ok "installed local-ci with no executable sibling prints and keeps the full report" \
+    "$rc/$(cmp -s "$TMP/stdout" "$fallback_log" && echo full)/$(grep -cE 'Passed|Skipped|boom' "$TMP/stdout")" \
+    '1/full/4'
+
+tty_result=$(FAKE_MODE=tty FAKE_ACK="$TMP/ack" python3 - "$CI" <<'PY'
+import errno
+import os
+from pathlib import Path
+import pty
+import re
+import subprocess
+import sys
+
+master, slave = pty.openpty()
+with subprocess.Popen([sys.argv[1]], stdout=slave, stderr=slave) as ci:
+    os.close(slave)
+    output = b""
+    while True:
+        try:
+            data = os.read(master, 4096)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            break
+        if not data:
+            break
+        output += data
+        if b"hook is still running" in output:
+            Path(os.environ["FAKE_ACK"]).touch()
+    os.close(master)
+    footer = re.search(rb">> local-ci: RED log: ([^\r\n]+)", output)
+    if ci.wait() == 1 and b"hook saw acknowledgment" in output and footer:
+        log = Path(os.fsdecode(footer[1]))
+        if log.read_text() == "hook is still running\nhook saw acknowledgment\n":
+            print("streamed and kept")
+PY
+)
+ok "terminal red streams while the hook runs and keeps its log" "$tty_result" 'streamed and kept'
 
 # On the base branch with a clean tree nothing is changed, yet CI still runs.
 git_q stash -u
