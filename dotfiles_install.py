@@ -78,6 +78,7 @@ COMMON = [
     ("scripts/fork-registry.sh", ".local/bin/fork-registry.sh"),
     ("scripts/fork-recover.sh", ".local/bin/fork-recover.sh"),
     ("scripts/fork-collect.sh", ".local/bin/fork-collect.sh"),
+    ("scripts/exercise-run.sh", ".local/bin/exercise-run.sh"),
     ("scripts/session-tokens.sh", ".local/bin/session-tokens.sh"),
     ("scripts/local-ci", ".local/bin/local-ci"),
     ("scripts/install_fetcher.sh", ".local/bin/install_fetcher.sh"),

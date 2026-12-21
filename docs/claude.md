@@ -32,3 +32,15 @@ writes its report to a file and returns only that path, and the dispatcher waits
 when an entry never closes. When reading
 entries: `TaskStop` doesn't fire `SubagentStop`, so a killed fork looks exactly like a
 dead one, and `started` is rewritten on resume.
+
+## Change exercise
+
+The `/fork-exercise` command runs the branch's change the way its user would —
+the command, script or service call, not the tests — and returns what it showed,
+what broke and what it couldn't show. It is the step after Local CI in
+`/implement-task`, whose handoff carries its **Verified behaviour**. Each run
+that serves as evidence goes through `exercise-run.sh <file> -- <command>`,
+which appends the command, its verbatim output and exit code as a numbered
+entry; the transcript is `evidence.md` in the fork's scratchpad, pruned with
+it by the registry once closed past its retention period. Each project's entry points and off-limits runs live in `EXERCISE.md`
+in its context store dir.
