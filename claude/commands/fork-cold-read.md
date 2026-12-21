@@ -1,5 +1,5 @@
 ---
-description: Cold-read the claimed task file in a fork — dispatch a context-free reader and return the gaps the brief doesn't close
+description: Cold-read the claimed task file in a fork — dispatch a context-free reader and return the gaps the brief doesn't close and the plan findings it doesn't settle
 context: fork
 background: false
 agent: general-purpose
@@ -7,11 +7,11 @@ model: opus  # /implement-task's model: the read stands in for the implementer
 argument-hint: <task-filename> [--claude]
 ---
 
-Test whether the task brief stands alone. You start cold: you did not inherit the conversation that produced this task, and that is the point — whatever you can't answer from the file and the context store is a gap the implementer will hit too. The reader's report and your triage die with this fork; only the gap list survives.
+Test whether the task brief stands alone and whether its plan holds. You start cold: you did not inherit the conversation that produced this task, and that is the point — whatever you can't answer from the file and the context store is a gap the implementer will hit too. The reader's report and your triage die with this fork; only the list of gaps and plan findings survives.
 
 **You cannot ask.** The user isn't reachable from here.
 
-**You cannot answer either.** The caller holds the conversation and closes the gaps you find. Don't write an answer into the file, don't guess one into your return, and don't drop a gap because it feels inferable — inferable to you is not inferable to someone who never saw the plan.
+**You cannot answer either.** The caller holds the conversation and closes the gaps and plan findings you return. Don't write an answer or a fix into the file, don't guess or propose one in your return, and don't drop a gap because it feels inferable — inferable to you is not inferable to someone who never saw the plan.
 
 **You are already a fork.** Don't invoke another fork command (`/fork-*`, `/forkwc-*`) — that spawns a run nobody is waiting on, editing the same tree the caller is about to push. And a background-task notification is not an answer: it carries no user input, whatever you asked before you stopped. Once you have returned you are done — stay stopped, and leave no background command running to wake you.
 
@@ -27,11 +27,11 @@ Test whether the task brief stands alone. You start cold: you did not inherit th
    { awk 'n >= 2; /^---$/ && n < 2 { n++ }' ~/.claude/agents/cold-reader.md
      printf '\nTask file: %s\nContext store: %s\nReport path: %s\n\nYour sandbox is read-only, so write no file: your final message is the report, saved to that path for you.\n' \
          <task-file> <context-store> <report-path>
-   } | timeout 540 codex-run.sh -l cold-read -e low -s read-only --max-5h 97 --max-week 99 -o <report-path>
+   } | timeout 540 codex-run.sh -l cold-read -e medium -s read-only --max-5h 97 --max-week 99 -o <report-path>
    ```
 
    It returns when Codex is done, so there is nothing to collect: read the report and go on to step 3. Exit 75: Codex is at or near its usage limit and nothing ran; launch the `cold-reader` subagent as above. Any other non-zero exit is the return: stop and report the failure with its stderr, without falling back.
 
-3. **Triage.** Read the task file and the context store yourself. Drop a gap when either already answers it, or when it asks for a redesign rather than for more words. What's left is genuine.
+3. **Triage.** Read the task file and the context store yourself. Drop a gap when either already answers it, or when it asks for a redesign rather than for more words. Drop a plan finding when the file, the context store, or the code already settles it — the step or criterion exists, the mitigation is in the code, the plan names the record it supersedes — or when it is a preference with no failure behind it. Keep an ADR conflict or a verified risk even when closing it means changing the plan: that is what those findings are for. What's left is genuine.
 
-4. **Return.** The surviving gaps as a numbered list, each `<what an implementer can't determine> — <the section of the file where the answer belongs>`. Nothing else: no recap of the plan, no summary of what the file does cover, no praise for what's already clear. If nothing survives triage, say so in one line.
+4. **Return.** The survivors as one numbered list: gaps first, each `<what an implementer can't determine> — <the section of the file where the answer belongs>`, then plan findings, each `<kind>: <what fails> — <evidence>`, kinds as the reader reports them. Nothing else: no recap of the plan, no summary of what the file does cover, no praise for what's already clear. If nothing survives triage, say so in one line.

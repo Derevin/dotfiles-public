@@ -22,7 +22,13 @@ Groom the next task: pick it, grill it to an agreed plan, snapshot that plan, an
 
 8. **Snapshot.** Invoke `/forkwc-update-task`. It inherits the grill, records the agreed plan and acceptance criteria as a self-sufficient brief, then returns one line. The git reads, the file re-reads, and the commit die in the fork.
 
-9. **Cold-read.** Invoke `/fork-cold-read`, passing the task filename as its argument: forked, it puts a context-free reader on the brief and returns the gaps that survive triage. The reader's report and the triage stay in the fork. Answer each returned gap into the task file yourself — the fork returns questions rather than filling them because you hold the grill and it doesn't. Leave those edits uncommitted; `taskania planned` sweeps them into the park commit. A gap you can't answer means the plan wasn't final after all: take it to the user, then run the cold read again. Codex does the read by default; with `--claude` in this command's arguments, pass the flag on, `/fork-cold-read <filename> --claude`, for a Claude reader. If it returns a Codex failure instead of gaps, stop and report it to the user; don't park.
+9. **Cold-read.** Invoke `/fork-cold-read`, passing the task filename as its argument: forked, it puts a context-free reader on the brief and returns the gaps and plan findings that survive triage. The reader's report and the triage stay in the fork. Answer each returned gap into the task file yourself — the fork returns questions rather than filling them because you hold the grill and it doesn't. Leave those edits uncommitted; `taskania planned` sweeps them into the park commit. A gap you can't answer means the plan wasn't final after all: take it to the user, then run the cold read again. Close each plan finding by its kind:
+
+   - `coverage` or `vague`: when the grill settled the answer, fix the task file yourself — add the missing criterion or step, or swap the vague word for the agreed measure. Otherwise it is a gap you can't answer.
+   - `ADR conflict`: change the plan until it fits the record. Never edit the record to fit the plan, and don't park with the conflict open. When the change undoes something the user agreed, or they may want the record superseded, take it to them.
+   - `risk`: a decision gap. Put it to the user as a grill round, decision tiers applying, fold the answer into the plan, then run the cold read again.
+
+   Codex does the read by default; with `--claude` in this command's arguments, pass the flag on, `/fork-cold-read <filename> --claude`, for a Claude reader. If it returns a Codex failure instead of gaps and plan findings, stop and report it to the user; don't park.
 
    If an answer changes the plan, refresh `## Acceptance` under the snapshot rules in `~/.claude/commands/update-task.md`.
 
