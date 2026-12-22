@@ -2,16 +2,17 @@
 set -uo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-    echo "Check that the Codex and Claude implementer paths relay the same fields."
+    echo "Check implementer relay parity and that the harness never references docs/claude.md."
     echo "Usage: test-relay-parity.sh"
     exit 0
 fi
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/test-lib.sh"
+PUBLIC_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 
-command_file="$SCRIPT_DIR/../claude/commands/forkwc-implement.md"
-schema="$SCRIPT_DIR/../claude/prompts/codex-implement.schema.json"
+command_file="$PUBLIC_DIR/claude/commands/forkwc-implement.md"
+schema="$PUBLIC_DIR/claude/prompts/codex-implement.schema.json"
 properties=$(jq -er '.properties | keys[]' "$schema") || exit 1
 
 codex_return=$(awk '
@@ -67,5 +68,18 @@ while IFS= read -r field; do
     ok "schema property $field is classified" \
         "$(printf '%s\n' "${classified[@]}" | grep -Fxc -- "$field")" 1
 done <<< "$properties"
+
+intro=$(awk '/^## / { exit } /^# Claude Code config$/ { in_intro = 1; next } in_intro' "$PUBLIC_DIR/docs/claude.md" |
+    awk -v RS='' '{ $1 = $1; print }') || exit 1
+contains "Claude docs intro" "$intro" 'No command, agent, skill or prompt loads this file'
+contains "Claude docs intro" "$intro" 'a rule a run must follow goes in a file the run loads or is told to read.'
+contains "Claude docs intro" "$intro" 'Copies here only explain.'
+
+harness_dirs=("$PUBLIC_DIR/claude")
+if [[ -f $PUBLIC_DIR/../dotfiles_install.py ]]; then
+    harness_dirs+=("$PUBLIC_DIR/../claude")
+fi
+references=$(grep -rFl 'docs/claude.md' "${harness_dirs[@]}") || [[ $? -eq 1 ]] || exit 1
+ok "harness has no references to the Claude docs" "$references" ""
 
 report

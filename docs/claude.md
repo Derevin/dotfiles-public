@@ -1,7 +1,9 @@
 # Claude Code config
 
 Gotchas for editing `claude/` (settings, hooks, commands) and the fork
-registry those hooks feed.
+registry those hooks feed. No command, agent, skill or prompt loads this file:
+a rule a run must follow goes in a file the run loads or is told to read.
+Copies here only explain.
 
 ## Bash permission rules
 
