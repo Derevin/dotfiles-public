@@ -66,6 +66,21 @@ contrib() {
 
 publish() { "$PUSH" >/dev/null 2>&1; }
 
+capture_publish() {
+    rc=0
+    out=$("$@" "$PUSH" 2>&1) || rc=$?
+}
+
+publish_result() {
+    printf 'exit %s\n' "$rc"
+    sed -n -E '/^  (pushed|.*failed.*|remote unreachable|.*push manually)$/p; s/^error: failed to push .*/git push error/p' <<< "$out"
+}
+
+reject_pushes() {
+    printf '#!/bin/sh\nexit 1\n' > "$MIRROR/hooks/pre-receive"
+    chmod +x "$MIRROR/hooks/pre-receive"
+}
+
 # pull — one sync of the subtrees, the ref refreshed as sync's prefetch does.
 # Prints apply_subtrees' line for lib.
 pull() {
@@ -73,6 +88,7 @@ pull() {
     apply_subtrees "$PWD" | grep '/lib: '
 }
 
+mirror_tip() { GIT_DIR="$MIRROR" git rev-parse -q --verify refs/heads/main; }
 mirror_tree() { git --git-dir="$MIRROR" rev-parse 'main^{tree}'; }
 dup_subjects() { git --git-dir="$MIRROR" log --no-merges --format=%s main | sort | uniq -d | tr '\n' ' '; }
 clean() { [ -z "$(git status --porcelain)" ] && ! git rev-parse -q --verify MERGE_HEAD >/dev/null && echo y; }
@@ -85,6 +101,8 @@ ok "fresh: in sync" "$(pull)" "super/lib: ✓"
 setup roundtrip
 edit a.txt one
 publish
+ok "roundtrip: fast-forward publish exits zero" "$?" 0
+ok "roundtrip: mirror holds the split tip" "$(mirror_tip)" "$(git subtree split --prefix=lib HEAD 2>/dev/null)"
 ok "roundtrip: published" "$(git rev-parse HEAD:lib)" "$(mirror_tree)"
 ok "roundtrip: in sync after publish" "$(pull)" "super/lib: ✓"
 edit a.txt two
@@ -143,8 +161,12 @@ publish
 root=$(git commit-tree "HEAD:lib" -m "Restart")
 git push -q --force "$MIRROR" "$root:refs/heads/main"
 edit c.txt one
+worktrees=$(git worktree list --porcelain)
 publish
+ok "copies: cherry-pick publish exits zero" "$?" 0
+ok "copies: mirror tip descends from the copy" "$(GIT_DIR="$MIRROR" git rev-parse 'main^')" "$root"
 ok "copies: published onto the copy" "$(git rev-parse HEAD:lib)" "$(mirror_tree)"
+ok "copies: cherry-pick worktree removed" "$(git worktree list --porcelain)" "$worktrees"
 contrib README.md contributed
 edit d.txt one
 ok "copies: ingested" "$(pull)" "super/lib: ingested"
@@ -152,5 +174,202 @@ ok "copies: mirror commit arrived" "$(tail -1 lib/README.md)" contributed
 publish
 ok "copies: published after ingest" "$(git rev-parse HEAD:lib)" "$(mirror_tree)"
 ok "copies: no commit published twice" "$(dup_subjects)" ""
+
+setup new-branch
+GIT_DIR="$MIRROR" git update-ref -d refs/heads/main
+publish
+ok "new branch: publish exits zero" "$?" 0
+ok "new branch: main holds the subtree tree" "$(mirror_tree)" "$(git rev-parse HEAD:lib)"
+
+for path in cherry-pick fast-forward new-branch; do
+    setup "reject-$path"
+    case "$path" in
+        cherry-pick)
+            root=$(git commit-tree HEAD:lib -m "Restart")
+            git push -q --force "$MIRROR" "$root:refs/heads/main"
+            ;;
+        new-branch) GIT_DIR="$MIRROR" git update-ref -d refs/heads/main ;;
+    esac
+    edit a.txt one
+    before=$(mirror_tip)
+    worktrees=$(git worktree list --porcelain)
+    reject_pushes
+
+    capture_publish
+    ok "reject $path: failure, unchanged mirror and no leftover worktree" "$(publish_result)
+tip $(mirror_tip)
+$(git worktree list --porcelain)" "exit 1
+git push error
+  push failed
+tip $before
+$worktrees"
+done
+
+cat > "$TMP/move-main" <<'HOOK'
+#!/bin/sh
+set -eu
+test ! -f moved-tip || exit 0
+unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+tip=$(git commit-tree "$competing_tree" -p main -m 'Concurrent publish')
+git update-ref refs/heads/main "$tip"
+printf '%s\n' "$tip" > moved-tip
+HOOK
+
+for movement in shared-tree new-tree; do
+    setup "moved-$movement"
+    edit a.txt one
+    before=$(mirror_tip)
+    if [[ "$movement" == shared-tree ]]; then
+        competing_tree=$(mirror_tree)
+    else
+        competing_tree=$(GIT_DIR="$MIRROR" git mktree </dev/null)
+    fi
+    cp "$TMP/move-main" "$MIRROR/hooks/pre-receive"
+    chmod +x "$MIRROR/hooks/pre-receive"
+    capture_publish env competing_tree="$competing_tree"
+    rejection="$(publish_result)
+tip $(mirror_tip)
+parent $(GIT_DIR="$MIRROR" git rev-parse 'main^')"
+    moved_tip=$(cat "$MIRROR/moved-tip")
+    capture_publish
+    if [[ "$movement" == shared-tree ]]; then
+        expected_retry="exit 0
+  pushed
+tree $(git rev-parse HEAD:lib)
+parent $moved_tip"
+    else
+        expected_retry="exit 1
+  no tree-equivalent commit on local split; push manually
+tree $competing_tree
+parent $before"
+    fi
+    ok "moved $movement: diagnose rejection and check rerun" "$rejection
+$(publish_result)
+tree $(mirror_tree)
+parent $(GIT_DIR="$MIRROR" git rev-parse 'main^')" "exit 1
+git push error
+  push failed: remote moved, rerun
+tip $moved_tip
+parent $before
+$expected_retry"
+done
+
+setup unreachable
+GIT_DIR="$MIRROR" git update-ref -d refs/heads/main
+cp -R lib other
+git add other && git commit -qm 'Add another subtree'
+printf 'other %s main\nlib %s main\n' "$PWD/missing.git" "$MIRROR" > .subtrees
+capture_publish
+ok "unreachable: later prefix still publishes" "$(publish_result)
+tree $(mirror_tree)" "exit 1
+  remote unreachable
+  pushed
+tree $(git rev-parse HEAD:lib)"
+
+cat > "$TMP/publish-faults" <<'BASH_ENV'
+git() {
+    case "$1" in
+        cherry-pick|push) printf '%s\n' "$1" >> "$calls" ;;
+    esac
+    case "$fault:$1:${2:-}" in
+        fetch:fetch:--quiet|cherry-pick:cherry-pick:--quiet) return 1 ;;
+        worktree:worktree:add)
+            command git "$@"
+            return 1
+            ;;
+        recheck:ls-remote:*) [[ ! -f "$calls" ]] || return 1 ;;
+        fetch-head:fetch:--quiet)
+            command git "$@" && command git fetch --quiet "$other_remote" main
+            return $?
+            ;;
+        fetch-tip:fetch:--quiet)
+            GIT_DIR="$mirror" command git update-ref refs/heads/main "$next_tip" || return 1
+            ;;
+    esac
+    command git "$@"
+}
+
+cd() {
+    if [[ "$fault" == cd && "$1" == */subtree-push.* ]]; then return 1; fi
+    builtin cd "$@"
+}
+BASH_ENV
+
+for fault in fetch worktree cd cherry-pick recheck; do
+    setup "fault-$fault"
+    root=$(git commit-tree HEAD:lib -m "Restart")
+    git push -q --force "$MIRROR" "$root:refs/heads/main"
+    edit a.txt one
+    worktrees=$(git worktree list --porcelain)
+    calls=$TMP/calls-$fault
+    expected_calls=""
+    case "$fault" in
+        fetch) failure='  fetch failed' ;;
+        worktree) failure='  worktree add failed' ;;
+        cd) failure='  worktree cd failed' ;;
+        cherry-pick)
+            failure='  cherry-pick failed; push manually'
+            expected_calls=cherry-pick
+            ;;
+        recheck)
+            reject_pushes
+            failure=$'git push error\n  push failed'
+            expected_calls=$'cherry-pick\npush'
+            ;;
+    esac
+    capture_publish env BASH_ENV="$TMP/publish-faults" fault="$fault" calls="$calls"
+    ok "$fault failure: stop at the failed step and clean up" "$(publish_result)
+calls $(cat "$calls" 2>/dev/null)
+tip $(mirror_tip)
+$(git worktree list --porcelain)" "exit 1
+$failure
+calls $expected_calls
+tip $root
+$worktrees"
+done
+
+# A second, unrelated mirror: fetching it mid-publish rewrites FETCH_HEAD.
+setup other-remote
+other_remote=$MIRROR
+contrib README.md unrelated
+setup fetch-head
+root=$(git commit-tree HEAD:lib -m "Restart")
+git push -q --force "$MIRROR" "$root:refs/heads/main"
+edit a.txt one
+capture_publish env BASH_ENV="$TMP/publish-faults" fault=fetch-head calls="$TMP/calls-fetch-head" other_remote="$other_remote"
+ok "fetch-head: intervening fetch leaves publish based on the mirror tip" "$(publish_result)
+fetch head $(git rev-parse FETCH_HEAD)
+tree $(mirror_tree)
+parent $(GIT_DIR="$MIRROR" git rev-parse -q --verify 'main^')" "exit 0
+  pushed
+fetch head $(GIT_DIR="$other_remote" git rev-parse main)
+tree $(git rev-parse HEAD:lib)
+parent $root"
+
+setup fetch-tip
+next_tip=$(GIT_DIR="$MIRROR" git commit-tree 'main^{tree}' -p main -m 'Concurrent publish')
+edit a.txt one
+reject_pushes
+capture_publish env BASH_ENV="$TMP/publish-faults" fault=fetch-tip calls="$TMP/calls-fetch-tip" mirror="$MIRROR" next_tip="$next_tip"
+ok "fetch-tip: movement before fetch is included in the publish base" "$(publish_result)
+tip $(mirror_tip)" "exit 1
+git push error
+  push failed
+tip $next_tip"
+
+# --- Sync's refs/sync/<prefix> is shared across linked worktrees, so a publish
+#     must neither write it nor leave its own temp ref behind. ----------------
+setup refs
+edit a.txt one
+pull >/dev/null
+root=$(git commit-tree HEAD:lib -m "Restart")
+git push -q --force "$MIRROR" "$root:refs/heads/main"
+edit b.txt one
+refs=$(git for-each-ref --format='%(refname) %(objectname)')
+publish
+ok "refs: publish leaves every local ref as it was" "$?:$(git for-each-ref --format='%(refname) %(objectname)')" "0:$refs"
+
+out=$("$PUSH" --help 2>&1)
+ok "help: exits zero and documents push failure status" "$?:$(grep -o 'Exits non-zero if a push fails' <<< "$out")" "0:Exits non-zero if a push fails"
 
 report
