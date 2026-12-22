@@ -22,6 +22,7 @@ trap 'rm -rf "$TMP"' EXIT
 # A home of our own so a real ~/.cargo on the test box can't stand in for the
 # fake real cargo below — the point is that PATH resolves it, not $HOME.
 export HOME="$TMP/home"; mkdir -p "$HOME"
+unset IN_CONTAINER CARGO_SCOPED CARGO_SCOPE_MEMORY_HIGH CARGO_SCOPE_CPU_WEIGHT
 
 export REALLOG="$TMP/real.log" SDLOG="$TMP/sd.log"
 : > "$REALLOG"; : > "$SDLOG"
@@ -70,16 +71,16 @@ ok "light command is not scoped" "$(cat "$SDLOG")" ""
 run +nightly --version
 ok "a +toolchain light command stays unscoped" "$(cat "$SDLOG")" ""
 
-# --- gates that skip scoping even for a heavy subcommand -----------------------
-( export CARGO_SCOPED=1; run build )
-ok "CARGO_SCOPED prevents a nested re-scope" "$(cat "$SDLOG")" ""
-ok "CARGO_SCOPED still runs real cargo" "$(grep -c 'args=build' "$REALLOG")" 1
-
-( export IN_CONTAINER=1; run build )
-ok "IN_CONTAINER skips scoping" "$(cat "$SDLOG")" ""
-
-# --- the scope itself (needs a socket to mint) --------------------------------
+# --- heavy subcommands: the gates, then the scope -----------------------------
+# Without a socket nothing is scoped, so the gate checks would prove nothing.
 if [ "$have_socket" = 1 ]; then
+    ( export CARGO_SCOPED=1; run build )
+    ok "CARGO_SCOPED prevents a nested re-scope" "$(cat "$SDLOG")" ""
+    ok "CARGO_SCOPED still runs real cargo" "$(grep -c 'args=build' "$REALLOG")" 1
+
+    ( export IN_CONTAINER=1; run build )
+    ok "IN_CONTAINER skips scoping" "$(cat "$SDLOG")" ""
+
     run build --release
     ok "a heavy command runs real cargo" "$(grep -c 'args=build --release' "$REALLOG")" 1
     ok "a heavy command is scoped" "$(grep -c 'scoped=1' "$REALLOG")" 1
@@ -102,7 +103,7 @@ if [ "$have_socket" = 1 ]; then
     ( export CARGO_SCOPE_MEMORY_HIGH=; run build )
     ok "an empty MemoryHigh drops the memory bound" "$(grep -c 'MemoryHigh' "$SDLOG")" 0
 else
-    echo "no python3 AF_UNIX socket — skipping scope-args assertions"
+    echo "no python3 AF_UNIX socket — skipping scoping assertions"
 fi
 
 report

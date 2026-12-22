@@ -48,9 +48,10 @@ calls() { if [ -f "$TMP/curl.args" ]; then wc -l < "$TMP/curl.args"; else echo 0
 settle() {
     local i
     for i in $(seq 50); do
-        [ "$(calls)" -ge "$1" ] && ! compgen -G "$CACHE.*" >/dev/null && return
+        [ "$(calls)" -ge "$1" ] && ! compgen -G "$CACHE.*" >/dev/null && return 0
         sleep 0.1
     done
+    return 1
 }
 
 fails "$FU"
@@ -69,29 +70,38 @@ ok "fetches nothing without credentials" "$(calls)" 0
 
 mkdir -p "$HOME/.claude"
 echo '{"claudeAiOauth":{"accessToken":"tok-123"}}' > "$HOME/.claude/.credentials.json"
+# The refresh claims the cache mtime before it starts curl in the background.
+fresh_mtime=$(date -d '30 seconds ago' +%s)
+touch -d "@$fresh_mtime" "$CACHE"
 "$FU" >/dev/null
-ok "leaves a fresh cache alone" "$(calls)" 0
+ok "leaves a fresh cache alone" "$(stat -c %Y "$CACHE")" "$fresh_mtime"
+ok "does not call curl for a fresh cache" "$(calls)" 0
 
 limits 80 "$later" > "$TMP/curl.reply"
 touch -d '10 minutes ago' "$CACHE"
 ok "answers from a stale cache without waiting" "$("$FU")" 70
 settle 1
+ok "stale cache refresh settles" "$?" 0
+refreshed_mtime=$(stat -c %y "$CACHE")
 ok "refreshes a stale cache" "$("$FU")" 80
 ok "sends the token on stdin" "$(cat "$TMP/curl.stdin")" "Authorization: Bearer tok-123"
 ok "keeps the token off the command line" "$(grep -c tok-123 "$TMP/curl.args")" 0
 "$FU" >/dev/null
-ok "refreshes once per window" "$(calls)" 1
+ok "refreshes once per window" "$(stat -c %y "$CACHE")" "$refreshed_mtime"
+ok "calls curl once per window" "$(calls)" 1
 
 rm "$TMP/curl.reply"
 touch -d '10 minutes ago' "$CACHE"
 "$FU" >/dev/null
 settle 2
+ok "failed refresh settles" "$?" 0
 ok "keeps the cache when a refresh fails" "$("$FU")" 80
 
 echo '{"error":"nope"}' > "$TMP/curl.reply"
 touch -d '10 minutes ago' "$CACHE"
 "$FU" >/dev/null
 settle 3
+ok "refresh without limits settles" "$?" 0
 ok "keeps the cache over a reply without limits" "$("$FU")" 80
 
 touch -d '10 minutes ago' "$CACHE"
@@ -99,5 +109,6 @@ start=$(date +%s%N)
 out=$(CURL_SLEEP=3 "$FU")
 ok "returns before a slow refresh" "$(( ($(date +%s%N) - start) / 1000000 < 1500 ))" 1
 settle 4
+ok "slow refresh settles" "$?" 0
 
 report

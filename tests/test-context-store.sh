@@ -97,7 +97,7 @@ invoke context-commit.sh --project beta 'beta: term — local'
 ok "Override excludes another project's staged changes" \
     "$status|$(published show --format= --name-only HEAD)|$(store_git diff --cached --name-only)" \
     $'0|beta/GLOSSARY.md\nbeta/new.md|alpha/GLOSSARY.md'
-project_commit_notice=$(contains "$notice_prefix")
+ok "Project override commit skips the no-pending-edits notice" "$(contains "$notice_prefix")" no
 
 fixture tiers
 echo staged > "$store/alpha/GLOSSARY.md"
@@ -108,9 +108,9 @@ invoke context-commit.sh --tiers 'Tiers: record override'
 ok "Tier override creation publishes only the root record" \
     "$status|$(published log -1 --format=%s)|$(published show --format= --name-only HEAD)|$(store_git status --short)" \
     $'0|Tiers: record override|TIERS.md|M  alpha/GLOSSARY.md\n?? README.md'
-tiers_commit_notice=$(contains "$notice_prefix")
+ok "Tier override commit skips the no-pending-edits notice" "$(contains "$notice_prefix")" no
 invoke context-commit.sh --tiers Retry
-tiers_retry="$status|$(contains "$notice_prefix")"
+ok "Tier retry succeeds without a no-pending-edits notice" "$status|$(contains "$notice_prefix")" '0|no'
 
 fixture tiers-drop
 peer_change TIERS.md override
@@ -165,9 +165,9 @@ invoke context-commit.sh --scouting 'Scouting: record run'
 ok "Scouting ledger commit publishes only its root record" \
     "$status|$(published log -1 --format=%s)|$(published show --format= --name-only HEAD)|$(store_git status --short)" \
     $'0|Scouting: record run|SCOUTING.md|M  alpha/GLOSSARY.md\n?? TIERS.md'
-scouting_commit_notice=$(contains "$notice_prefix")
+ok "Scouting ledger commit skips the no-pending-edits notice" "$(contains "$notice_prefix")" no
 invoke context-commit.sh --scouting Retry
-scouting_retry="$status|$(contains "$notice_prefix")"
+ok "Scouting retry succeeds without a no-pending-edits notice" "$status|$(contains "$notice_prefix")" '0|no'
 
 fixture scouting-directory
 mkdir "$store/SCOUTING.md"
@@ -194,9 +194,8 @@ ok "An empty rerun reports no pending edits before fetching and publishes the re
     "$before|$status|$notice_before_fetch|$(published rev-parse HEAD)" "1|yes|yes|yes|Seed|0|yes|$pending"
 
 invoke bash -c 'context-commit.sh Retry 2>"$HOME/commit.stderr"'
-ok "Only project no-ops report no pending edits, once on stdout" \
-    "$status|$output|$(cat "$fixture_home/commit.stderr")|$project_commit_notice|$tiers_commit_notice|$tiers_retry|$scouting_commit_notice|$scouting_retry" \
-    "0|$notice||no|no|0|no|no|0|no"
+ok "Project no-op reports no pending edits once on stdout" \
+    "$status|$output|$(cat "$fixture_home/commit.stderr")" "0|$notice|"
 
 fixture unstaged
 store_git -c protocol.file.allow=always submodule add -q "$remote" alpha/nested
@@ -386,9 +385,14 @@ stop current
 ok "Stop drops records once the store checkout is gone" \
     "$status|$output|$(find "$fixture_home/state" -name 'current.edit.*' | wc -l)" '0||0'
 
-ok "Claude wires both context hooks and keeps the fork registry" \
-    "$(jq -r '.hooks | [(.PostToolUse[] | .matcher, .hooks[].command), (.Stop[]?.hooks[].command)] | join("|")' \
-        "$SCRIPT_DIR/../claude/settings.json")" \
-    '|~/.local/bin/fork-registry.sh|^(Edit|Write)$|~/.local/bin/context-stop.sh|~/.local/bin/context-stop.sh'
+settings="$SCRIPT_DIR/../claude/settings.json"
+ok "Claude wires fork-registry to every PostToolUse event" \
+    "$(jq 'any(.hooks.PostToolUse[]?; .matcher == "" and
+        any(.hooks[]?; .command == "~/.local/bin/fork-registry.sh"))' "$settings")" true
+ok "Claude wires context-stop to PostToolUse for Edit and Write" \
+    "$(jq 'any(.hooks.PostToolUse[]?; .matcher == "^(Edit|Write)$" and
+        any(.hooks[]?; .command == "~/.local/bin/context-stop.sh"))' "$settings")" true
+ok "Claude wires context-stop to Stop" \
+    "$(jq 'any(.hooks.Stop[]?.hooks[]?; .command == "~/.local/bin/context-stop.sh")' "$settings")" true
 
 report

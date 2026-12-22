@@ -212,15 +212,19 @@ CHOOSER_LOG="$TMP/choosers" FZF_PREVIEW_SCRIPT="$SCRIPT_DIR/../tmux/just.sh" \
 ok "fzf preview reuses the listing fill for the highlighted recipe" \
     "$(grep -c '^_other-backend$' "$TMP/choosers")|$(grep -c 'enter passes: backend=host' "$TMP/preview")" "0|1"
 
-out=$(run)
+backend_prompts() { grep -c '^--prompt backend> ' "$1"; }
+
+out=$(FZF_LOG="$TMP/lab-enter-fzf" run)
 ok "a param with no default is asked" "$(grep -c '^id: ' <<< "$out")" 1
 # A chooser leads with the answer it would pick, so taking its first line is
 # what keeps the previewed value and the passed one the same value.
 ok "a defaulted param takes the chooser's first line" "$(grep -o 'RUN.*' <<< "$out")" \
     "RUN [-g] [lab] [238] [host]"
+ok "Enter skips the optional backend prompt" "$(backend_prompts "$TMP/lab-enter-fzf")" 0
 
-out=$(run ctrl-o)
-ok "ctrl-o still asks" "$(grep -o 'RUN.*' <<< "$out")" "RUN [-g] [lab] [238] [host]"
+out=$(FZF_LOG="$TMP/lab-optional-fzf" run ctrl-o)
+ok "ctrl-o passes the chosen backend" "$(grep -o 'RUN.*' <<< "$out")" "RUN [-g] [lab] [238] [host]"
+ok "ctrl-o opens the optional backend prompt once" "$(backend_prompts "$TMP/lab-optional-fzf")" 1
 
 out=$(run '' solo)
 ok "a default with no chooser is passed as written" "$(grep -o 'RUN.*' <<< "$out")" \
@@ -246,14 +250,16 @@ ok "the preview waits for a fill still pending when the list opened" \
     "$(cat "$TMP/slow-preview/paint")|$(grep -o 'enter passes: backend=host' "$TMP/slow-preview/text")" \
     "pending|enter passes: backend=host"
 
-out=$(SLOW_DIR="$TMP/slow-enter" run '' other)
+out=$(SLOW_DIR="$TMP/slow-enter" FZF_LOG="$TMP/slow-enter-fzf" run '' other)
 ok "Enter before the chooser finishes passes its first line" \
     "$(cat "$TMP/slow-enter/paint")|$(grep -o 'RUN.*' <<< "$out")" "pending|RUN [-g] [other] [host]"
+ok "Enter during a pending fill skips the optional backend prompt" "$(backend_prompts "$TMP/slow-enter-fzf")" 0
 
-out=$(SLOW_DIR="$TMP/slow-optional" run ctrl-o other)
+out=$(SLOW_DIR="$TMP/slow-optional" FZF_LOG="$TMP/slow-optional-fzf" run ctrl-o other)
 ok "ctrl-o waits for the selected fill before opening its chooser" \
     "$(cat "$TMP/slow-optional/paint")|$([ -e "$TMP/slow-optional/reran-early" ] && echo early)|$(grep -o 'RUN.*' <<< "$out")" \
     "pending||RUN [-g] [other] [host]"
+ok "ctrl-o during a pending fill opens the optional backend prompt once" "$(backend_prompts "$TMP/slow-optional-fzf")" 1
 
 out=$(UNRELATED_DIR="$TMP/unrelated" run '' other)
 ok "Enter does not wait for an unrelated chooser" \
@@ -277,10 +283,9 @@ ok "the preview names what enter passes" "$(grep -o 'enter passes:.*' <<< "$out"
     "enter passes: backend=host   (ctrl-o to choose)"
 ok "the preview still shows the recipe" "$(grep -c "^lab id backend=''" <<< "$out")" 1
 
-# A chooser marked `@# picker` runs its own UI; just.sh takes its stdout whole and
-# never pipes it into fzf, which would make the user pick twice. Regression: a
-# picker chooser with no params must still be recognised — its dump row sits right
-# beside an empty params field, and a whitespace-IFS read once swallowed it.
+# A chooser marked `@# picker` runs its own UI; piping its stdout into fzf
+# would make the user pick twice. One with no params must still be recognised: its
+# dump row has an empty defaults field, and a tab-IFS read merges adjacent tabs.
 : > "$TMP/fzflog"
 out=$(PATH="$TMP/bin:$PATH" FZF_KEY="" FZF_PICK="drop" FZF_LIST="$TMP/listing" FZF_LOG="$TMP/fzflog" \
     bash "$SCRIPT_DIR/../tmux/just.sh" <<< "")

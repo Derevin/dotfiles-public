@@ -27,12 +27,21 @@ iso() { date -u -d "@$1" +%FT%T.123456+00:00; }
 hhmm() { date -d "@$1" +%H:%M; }
 dowhh() { local d; d=$(date -d "@$1" +%a); echo "${d:0:2}$(date -d "@$1" +%H)"; }
 
-# Claude's windows as the usage API reports them; the reset times stay "later".
+claude_cache() {  # <5h%> <5h reset> <wk%> <wk reset> [fable%]
+    local session_reset=$2 weekly_reset=$4 fable=""
+    [[ $session_reset == null ]] || session_reset="\"$session_reset\""
+    [[ $weekly_reset == null ]] || weekly_reset="\"$weekly_reset\""
+    if [[ -n ${5:-} ]]; then
+        fable=$(printf ',{"kind":"weekly_scoped","percent":%s,"resets_at":%s,"scope":{"model":{"display_name":"Fable"}}}' \
+            "$5" "$weekly_reset")
+    fi
+    printf '{"limits":[{"kind":"session","percent":%s,"resets_at":%s,"scope":null},{"kind":"weekly_all","percent":%s,"resets_at":%s,"scope":null}%s]}' \
+        "$1" "$session_reset" "$3" "$weekly_reset" "$fable" > "$CACHE"
+}
 claude() {  # <5h%> <wk%> [fable%]
-    local fable=""
-    [ -n "${3:-}" ] && fable=$(printf ',{"kind":"weekly_scoped","percent":%s,"resets_at":"%s","scope":{"model":{"display_name":"Fable"}}}' "$3" "$(iso "$later")")
-    printf '{"limits":[{"kind":"session","percent":%s,"resets_at":"%s","scope":null},{"kind":"weekly_all","percent":%s,"resets_at":"%s","scope":null}%s]}' \
-        "$1" "$(iso "$later")" "$2" "$(iso "$later")" "$fable" > "$CACHE"
+    local reset
+    reset=$(iso "$later")
+    claude_cache "$1" "$reset" "$2" "$reset" "${3:-}"
 }
 usage() { rm -f "$OUT"; "$AU"; }
 
@@ -57,12 +66,11 @@ ok "prints nothing without Claude usage" "$(usage)" ""
 claude 20.4 40
 ok "shows Claude alone without codex logs, with resets" "$(usage)" "$r5 󰛄20% · $r7 󰛄40%"
 
-printf '{"limits":[{"kind":"session","percent":20,"resets_at":"%s","scope":null},{"kind":"weekly_all","percent":40,"resets_at":null,"scope":null}]}' \
-    "$(iso "$earlier")" > "$CACHE"
+claude_cache 20 "$(iso "$earlier")" 40 null
 ok "zeroes a window past its reset, dropping the reset" "$(usage)" "󰛄0% · 󰛄40%"
 
 # The API puts a reset a fraction of a second before the hour it means.
-printf '{"limits":[{"kind":"session","percent":20,"resets_at":"2099-01-01T16:29:59.62+00:00","scope":null},{"kind":"weekly_all","percent":40,"resets_at":"2099-01-01T09:59:59.62+00:00","scope":null}]}' > "$CACHE"
+claude_cache 20 2099-01-01T16:29:59.62+00:00 40 2099-01-01T09:59:59.62+00:00
 ok "rounds a reset to the minute" "$(usage)" "16:30 󰛄20% · Th10 󰛄40%"
 
 claude 20 40 51.4
@@ -94,8 +102,7 @@ ok "offsets past 90 minutes as h:mm" "$(usage)" "$r5+1:35 󰛄20% 󰋙12% · $r7
 snapshot 12 "$earlier" 31 "$later" > "$new/rollout-b.jsonl"
 ok "drops the offset past codex's 5h reset" "$(usage)" "$r5 󰛄20% 󰋙0% · $r7 󰛄40% 󰋙31%"
 snapshot 12 $((later + 10 * 60)) 31 "$later" > "$new/rollout-b.jsonl"
-printf '{"limits":[{"kind":"session","percent":20,"resets_at":"%s","scope":null},{"kind":"weekly_all","percent":40,"resets_at":"%s","scope":null}]}' \
-    "$(iso "$earlier")" "$(iso "$later")" > "$CACHE"
+claude_cache 20 "$(iso "$earlier")" 40 "$(iso "$later")"
 ok "drops the offset past Claude's 5h reset" "$(usage)" "󰛄0% 󰋙12% · $r7 󰛄40% 󰋙31%"
 
 # The weekly offset is in hours, as the weekly reset shows, to the nearest, and
@@ -114,14 +121,12 @@ ok "keeps a day or more in hours" "$(usage)" "$r5 󰛄20% 󰋙12% · $r7+26 󰛄
 snapshot 12 "$earlier" 31 $((later + 3 * 3600)) > "$new/rollout-b.jsonl"
 ok "offsets weekly past codex's 5h reset" "$(usage)" "$r5 󰛄20% 󰋙0% · $r7+3 󰛄40% 󰋙31%"
 week=$((later + 5 * 3600))
-printf '{"limits":[{"kind":"session","percent":20,"resets_at":"%s","scope":null},{"kind":"weekly_all","percent":40,"resets_at":"%s","scope":null}]}' \
-    "$(iso "$later")" "$(iso "$week")" > "$CACHE"
+claude_cache 20 "$(iso "$later")" 40 "$(iso "$week")"
 snapshot 12 "$later" 31 "$later" > "$new/rollout-b.jsonl"
 ok "wraps an earlier codex weekly reset a week ahead" "$(usage)" "$r5 󰛄20% 󰋙12% · $(dowhh "$week")+163 󰛄40% 󰋙31%"
 # Claude's week just reset, Codex's resets in hours: 165 hours before Claude's.
 week=$((later + 168 * 3600))
-printf '{"limits":[{"kind":"session","percent":20,"resets_at":"%s","scope":null},{"kind":"weekly_all","percent":40,"resets_at":"%s","scope":null}]}' \
-    "$(iso "$later")" "$(iso "$week")" > "$CACHE"
+claude_cache 20 "$(iso "$later")" 40 "$(iso "$week")"
 snapshot 12 "$later" 31 $((later + 3 * 3600)) > "$new/rollout-b.jsonl"
 ok "wraps a codex weekly reset a week early" "$(usage)" "$r5 󰛄20% 󰋙12% · $(dowhh "$week")+3 󰛄40% 󰋙31%"
 snapshot 12 "$later" 31 $((later + 20 * 60)) > "$new/rollout-b.jsonl"

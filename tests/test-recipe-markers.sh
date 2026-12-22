@@ -2,8 +2,7 @@
 # The M-j chooser (just.sh) reads a recipe's dispatch mode from `@#` body markers
 # via `just --show`: `# background` sends it to a dispatch pane that closes on
 # success and holds on failure; without it the recipe lands in an interactive
-# pane that never closes. A destructive one-shot like drop-lab wants the former —
-# it left its pane behind for want of the marker.
+# pane that never closes. Destructive one-shots such as drop-lab use a dispatch pane.
 #
 # Skips where `just` is absent.
 #

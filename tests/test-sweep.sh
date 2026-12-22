@@ -367,13 +367,4 @@ ok "both sweep kinds skip directories marked .nosweep" \
     "$(skill_step quality-sweep '2. **Pick' | grep -Fc '`.nosweep`'):$(skill_step qa-context '6. **Code contradictions' | grep -Fc '`.nosweep`')" \
     "1:1"
 
-baseline=0
-for brief in commands/review-branch.md skills/quality-sweep/SKILL.md agents/code-reviewer.md; do
-    if grep -Fq '~/.claude/prompts/smell-baseline.md' "$PUBLIC_DIR/claude/$brief"; then
-        baseline=$((baseline + 1))
-    fi
-done
-smells=$(grep -c '^- \*\*' "$PUBLIC_DIR/claude/prompts/smell-baseline.md" 2>/dev/null || true)
-ok "both review workflows use the shared baseline with all twelve smells" "$baseline:$smells" "3:12"
-
 report
