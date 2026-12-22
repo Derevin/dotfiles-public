@@ -110,10 +110,14 @@ elif ! cmp -s "$file_src" <(printf 'stub settings\n'); then
 fi
 ok "file link preserves source" "$file_state" "unchanged"
 
-# A one-column line is malformed: the parser must exit non-zero, not guess.
 printf 'only_one_column\n' > "$TMP/bad.links"
-fails env HOME="$TMP" PYTHONPATH="$PUBLIC_DIR" python3 -B -c \
-  "import pathlib, dotfiles_install as d; d.parse_link_table(pathlib.Path('$TMP/bad.links'))"
+if bad_links_error=$(HOME="$TMP" PYTHONPATH="$PUBLIC_DIR" python3 -B -c \
+    'import pathlib, sys, dotfiles_install as d; d.parse_link_table(pathlib.Path(sys.argv[1]))' \
+    "$TMP/bad.links" 2>&1 >/dev/null); then
+    bad_links_error="command exited successfully"
+fi
+ok "malformed table rejected" "$bad_links_error" \
+    "$TMP/bad.links:1: want 'src dst', got 'only_one_column'"
 
 # A repo marked with links= but not on disk contributes no layer (and no error).
 absent=$(HOME="$TMP" PYTHONPATH="$PUBLIC_DIR" python3 -B -c \
