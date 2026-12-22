@@ -23,8 +23,13 @@ command -v just >/dev/null || { echo "just not installed — skipping"; exit 0; 
 
 # The anchor is just.sh's own: `^[[:space:]]*@?#[[:space:]]*<marker>\b`.
 marker() {
-    if just --justfile "$JUSTFILE" --show "$1" 2>/dev/null \
-        | grep -qE "^[[:space:]]*@?#[[:space:]]*$2\b"; then echo y; else echo n; fi
+    local show
+    if show=$(just --justfile "$JUSTFILE" --show "$1" 2>/dev/null) &&
+        grep -qE "^[[:space:]]*@?#[[:space:]]*$2\b" <<< "$show"; then
+        echo y
+    else
+        echo n
+    fi
 }
 
 # attach carries it already: the control that proves a present marker is seen, so
@@ -42,5 +47,20 @@ ok "go runs on the host" "$(marker go host_only)" y
 
 # A one-shot file write: a dispatch split would only flash over the Claude pane.
 ok "lab-status runs in the popup" "$(marker lab-status inline)" y
+
+ok "an unknown recipe has no marker" "$(marker nonexistent-marker-probe background)" n
+
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+cat > "$TMP/just" <<'STUB' || exit 1
+#!/usr/bin/env bash
+printf '    @# background\n' || exit 1
+# Exceed the pipe buffer so a reader that quits early breaks the writer.
+for ((i = 0; i < 2048; i++)); do
+    printf '    # %01024d\n' 0 || exit 1
+done
+STUB
+chmod +x "$TMP/just" || exit 1
+ok "marker survives trailing recipe output" "$(PATH="$TMP:$PATH" marker drop-lab background)" y
 
 report
