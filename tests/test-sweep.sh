@@ -355,10 +355,17 @@ fi
 
 doc=$(awk '/^## Sweeps$/ { in_sweeps = 1; next } /^## / { in_sweeps = 0 } in_sweeps' "$PUBLIC_DIR/docs/claude.md")
 terms=0
-for term in sync.sh sweeps.conf SWEEPS.md '~/.local/state/sweeps/' 'just sweep <project> <kind>'; do
+for term in sync.sh sweeps.conf SWEEPS.md '~/.local/state/sweeps/' 'just sweep <project> <kind>' .nosweep; do
     [[ $doc != *"$term"* ]] || terms=$((terms + 1))
 done
-ok "Sweeps docs name trigger, config, ledger, logs and force recipe" "$terms" 5
+ok "Sweeps docs name trigger, config, ledger, logs, force recipe and opt-out marker" "$terms" 6
+
+skill_step() {
+    awk -v head="$2" '/^[0-9]+\. / { on = index($0, head) == 1 } on' "$PUBLIC_DIR/claude/skills/$1/SKILL.md"
+}
+ok "both sweep kinds skip directories marked .nosweep" \
+    "$(skill_step quality-sweep '2. **Pick' | grep -Fc '`.nosweep`'):$(skill_step qa-context '6. **Code contradictions' | grep -Fc '`.nosweep`')" \
+    "1:1"
 
 baseline=0
 for brief in commands/review-branch.md skills/quality-sweep/SKILL.md agents/code-reviewer.md; do

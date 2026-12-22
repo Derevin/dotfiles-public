@@ -24,7 +24,7 @@ Each editing step ends with one `context-commit.sh --project <project> "<project
 
 5. **Superseded ADRs.** An ADR a later one reverses gets a `superseded by` status per `ADR-FORMAT.md`; a line a later ADR overturns is amended to agree. Commit `superseded ADRs`.
 
-6. **Code contradictions.** Check every remaining ADR, glossary definition, glossary `## Relationships` line and `EXERCISE.md` entry point against the code. Report only claims that conflict with what the code does. A claim implemented on an unmerged branch (`git log --all -S`) or planned by an open task under `${TASKS_ROOT:-$HOME/repos/tasks}/<project>` is in flight. Exempt it from contradictions. Edit nothing in this step.
+6. **Code contradictions.** Check every remaining ADR, glossary definition, glossary `## Relationships` line and `EXERCISE.md` entry point against the code. Report only claims that conflict with what the code does. Skip claims about code under a directory that holds a tracked `.nosweep`. A claim implemented on an unmerged branch (`git log --all -S`) or planned by an open task under `${TASKS_ROOT:-$HOME/repos/tasks}/<project>` is in flight. Exempt it from contradictions. Edit nothing in this step.
 
 7. **File and record** when `--file` is set. Enumerate the project's task files under `${TASKS_ROOT:-$HOME/repos/tasks}` across `todo/`, `planning/`, `planned/`, `active/`, `stale/`, `done/` and `canceled/`. Read titles and bodies. Skip a contradiction a task already covers, regardless of status or shifted line numbers. For each remaining contradiction, use `taskania create --project <project> --body-file - "<title>"` to file one priority-N task. Include the contradicted claim, what the code does, and `file:line`. Record the IDs returned by Taskania.
 

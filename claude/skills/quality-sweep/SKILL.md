@@ -16,7 +16,8 @@ end with `Sweep failed: <why>`.
    Run code searches from there.
 
 2. **Pick up to two modules.** Use `git ls-files` to discover tracked source,
-   excluding vendored and generated files. Group by directory. Start with the
+   excluding vendored and generated files, and everything under a directory
+   that holds a tracked `.nosweep`. Group by directory. Start with the
    top-level directories and the source files at the root. When a group exceeds
    about 1500 lines and has subdirectories, split into those subdirectories and
    the files directly in the parent. Repeat as needed. Split flat script

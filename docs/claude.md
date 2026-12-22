@@ -100,6 +100,9 @@ quality module rotation. Findings go to the project's task queue. Run
 output is in `~/.local/state/sweeps/<project>-<kind>-<date>.log`; the
 runner's own failures and skips are in `runner.log` there.
 
+A tracked `.nosweep` file opts its directory and everything below it out of
+both kinds. Put the reason in the file.
+
 Use `just sweep <project> <kind>` or `sweep.sh <project> <kind>` to force
 `qa-context` or `quality`. Forced runs bypass scheduling and usage gates.
 
