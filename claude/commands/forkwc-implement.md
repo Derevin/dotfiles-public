@@ -27,7 +27,7 @@ A fix round, or a dispatch after the user answered a question the run returned, 
 - `blocked`: the run returned a question — relay `questions`; the user's answer is the next round's input.
 - `failed`: relay `gaps`, which name a red local CI hook if that is why. Dispatch no retry and no **Claude** fallback.
 
-Whatever the status, relay each `rulings` entry as a `Ruling: <decision> — <why> — <cost_if_wrong>` line, or `Rulings: none` when there are none, and its `filed` lines. Relay every claims-check line that isn't `confirmed`; if `codex-claims.sh` exits non-zero, relay `claims check failed: <its stderr>` instead. Neither changes the status.
+Whatever the status, relay each `rulings` entry as a `Ruling: <decision> — <why> — <cost_if_wrong>` line, or `Rulings: none` when there are none. Relay its `filed` lines, or `Filed: none` when the array is empty. Relay every claims-check line that isn't `confirmed`; if `codex-claims.sh` exits non-zero, relay `claims check failed: <its stderr>` instead. Neither changes the status.
 
 **Claude.** Run `session-tokens.sh`: it prints this conversation's size in tokens.
 
@@ -36,4 +36,4 @@ Whatever the status, relay each `rulings` entry as a `Ruling: <decision> — <wh
 
 After exit 76, append to the fork's prompt or the handoff: *Codex run `<id>` hit its usage limit midway; its edits are in the tree. Read `git status`, the diff, and `fork-recover.sh <id>` for where it stopped, and continue from there — don't start over.*
 
-Dispatching is the work you were given, not a way of passing it on. Don't implement yourself. When the fork returns, relay any blocking question, any gaps it names, its `Ruling:` lines or `Rulings: none` — `Rulings: not reported` when it has neither — the approaches it tried and rejected, what it says a reviewer should know, and its `Filed:` and `Not filed:` lines.
+Dispatching is the work you were given, not a way of passing it on. Don't implement yourself. When the fork returns, relay any blocking question, any gaps it names, its `Ruling:` lines or `Rulings: none` — `Rulings: not reported` when it has neither — the approaches it tried and rejected, and what it says a reviewer should know. Relay its `Filed:` and `Not filed:` lines or `Filed: none`. If the return has none of those three forms, relay `Filed: not reported`.

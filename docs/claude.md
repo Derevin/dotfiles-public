@@ -45,6 +45,17 @@ entry; the transcript is `evidence.md` in the fork's scratchpad, pruned with
 it by the registry once closed past its retention period. Each project's entry points and off-limits runs live in `EXERCISE.md`
 in its context store dir.
 
+## Return contracts
+
+A required field has three states, so an omission is never read as none. The
+callee writes entries or an explicit none: `Rulings: none`, `Filed: none`, or
+`Conformance: accepted` for an accepted verdict. Only the relay marks what is missing:
+
+- `<Field>: not reported` when the return omits the field: `Rulings: not reported`,
+  `Filed: not reported`, `Conformance: indeterminate — not reported`.
+- `<Step>: no report` when the fork died, returned nothing or omitted the closing
+  line it owes: `Compound: no report`, `Exercise: no report`, `Deep review: no report`.
+
 ## Rulings
 
 An implementer returns each choice it settled alone, below the bar for asking, as

@@ -15,4 +15,4 @@ Your final message is a JSON object under the supplied schema. Use these fields 
 - `tests_run` holds `{command, exit_code}` entries for test and CI commands run in this turn. Copy each command as typed and give the exit code of its last run.
 - `files_changed` lists repo-relative paths created, edited, or deleted in this turn.
 - `notes` holds approaches you tried and rejected and what a reviewer should know before reading the code. Use an empty string when there is nothing to add.
-- `filed` holds the `Filed:` and `Not filed:` lines from **Discovered work**, verbatim. Otherwise use an empty array.
+- `filed` holds the `Filed:` and `Not filed:` lines from **Discovered work**, verbatim. An empty array means `Filed: none`.

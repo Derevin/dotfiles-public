@@ -38,6 +38,6 @@ Turn each lesson of this run into the cheapest form that stops a future agent re
    - `C<n> — <lesson, one line> — check — <test or rule, file:line> — passes on the tree, fails on the defect in a copy`
    - `C<n> — <lesson> — steering — <CLAUDE.md path:line>`
    - `C<n> — <lesson> — doc — <term, or ADR file>`
-   - `Filed:` and `Not filed:` lines for harness lessons, as **Discovered work** words them.
+   - `Filed:` and `Not filed:` lines for harness lessons, as **Discovered work** words them, or `Filed: none` when there are neither.
    - `Not written: <lesson> — <why no form held>`
    - Last: `Compound: <k> lessons considered, <m> passed the gate`.
