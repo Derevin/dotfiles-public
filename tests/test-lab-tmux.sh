@@ -265,6 +265,41 @@ ok "drop checks once before the detached, forced destroy" \
     "$(cat "$LAB_DESTROY_LOG" 2>/dev/null)" "$(printf '%s\n' "--check $F" "--force $F")"
 rm "$TMP/bin/lab-destroy.sh"
 
+# --- Alt+End drops the pane's lab once its task is finished -------------------
+# Pressed through a control-mode client, with the binding the conf ships. The
+# binding names the installed path, so the home gets one that runs the tree's.
+mkdir -p "$HOME/.local/bin" "$TMP/tasks/widget"/{active,done}
+printf '#!/usr/bin/env bash\nexec lab-drop.sh "$@"\n' > "$HOME/.local/bin/lab-drop.sh"
+chmod +x "$HOME/.local/bin/lab-drop.sh"
+tmux set-environment -g LAB_TASKS_ROOT "$TMP/tasks"
+sed -n '/^bind -n M-End /,/^}$/p' "$SCRIPT_DIR/../tmux/.tmux.conf" > "$TMP/end.conf"
+tmux source-file "$TMP/end.conf"
+press_end() {
+    tmux select-window -t "$1"
+    tmux select-pane -t "$1"
+    : > "$TMP/end.out"
+    # The client stays until the outcome reaches its status line.
+    (echo "send-keys -K M-End"; wait_for grep -q '^%message' "$TMP/end.out") |
+        tmux -C attach -t t: > "$TMP/end.out" 2>&1
+}
+printf '# Tidy\n' > "$TMP/tasks/widget/active/N301-tidy.md"
+T=hlab-301-tidy
+q -C "$TMP/Widget" worktree add --detach "$TMP/Widget-$T" origin/main
+PE=$(new_pane)
+lab-attach.sh --pane "$PE" "$T" >/dev/null 2>&1
+wait_for attached "$T"
+press_end "$PE"
+ok "Alt+End says why an active task's lab stays" \
+    "$(grep -c "$T is attached to a task in active/" "$TMP/end.out")" 1
+ok "Alt+End leaves an active task's lab" "$(yn gone "$T")$(yn tagged "$PE" "$T")" ny
+mv "$TMP/tasks/widget/active/N301-tidy.md" "$TMP/tasks/widget/done/"
+press_end "$PE"
+ok "Alt+End drops a finished task's lab" "$(yn wait_for gone "$T")" y
+ok "Alt+End reverts the pane" "$(yn wait_for released "$PE")" y
+ok "Alt+End reports the drop" "$(grep -c "dropped $T" "$TMP/end.out")" 1
+press_end "$PE"
+ok "Alt+End in a pane with no lab says so" "$(grep -c 'No lab in this pane' "$TMP/end.out")" 1
+
 # --- a relaunch resumes the recorded effort -----------------------------------
 # --continue is what every relaunch passes; a fresh attach ignores the record. A
 # relaunch that finds its session stopped and gone copies the conversation, so

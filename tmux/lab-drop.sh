@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Release every view of a lab and destroy it after checking for work it holds.
 #
-# Usage: lab-drop.sh [--force] [--check] <lab>
+# --finished drops only a lab whose task is done or canceled.
+#
+# Usage: lab-drop.sh [--force | --finished] [--check] <lab>
 set -euo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     echo "Release every pane showing a lab, then destroy its worktree and container or workspace."
-    echo "Usage: lab-drop.sh [--force] [--check] <lab>"
+    echo "Usage: lab-drop.sh [--force | --finished] [--check] <lab>"
     exit 0
 fi
 
@@ -16,15 +18,18 @@ source "$SCRIPT_DIR/lab-view-lib.sh"
 ARGS=("$@")
 FORCE=0
 CHECK=0
+FINISHED=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --force) FORCE=1; shift ;;
         --check) CHECK=1; shift ;;
+        --finished) FINISHED=1; shift ;;
         *) break ;;
     esac
 done
 NAME="${1:-}"
-[ -n "$NAME" ] || { echo "usage: lab-drop.sh [--force] [--check] <lab>" >&2; exit 2; }
+[ -n "$NAME" ] || { echo "usage: lab-drop.sh [--force | --finished] [--check] <lab>" >&2; exit 2; }
+[ "$FORCE" -eq 0 ] || [ "$FINISHED" -eq 0 ] || { echo "lab-drop: --force and --finished exclude each other" >&2; exit 2; }
 
 lab_resolve "$NAME"
 
@@ -33,10 +38,13 @@ if [ "$CHECK" -eq 1 ]; then
 fi
 if [ "$FORCE" -eq 0 ]; then
     rc=0
-    reason=$(LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" lab-destroy.sh --check "$NAME") || rc=$?
+    GUARDS=(--check)
+    HINT=" — use --force to drop anyway"
+    if [ "$FINISHED" -eq 1 ]; then GUARDS+=(--finished); HINT=""; fi
+    reason=$(LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" lab-destroy.sh "${GUARDS[@]}" "$NAME") || rc=$?
     # Only a guard refusal (exit 1 with a reason) is one --force can override.
     if [ "$rc" -eq 1 ] && [ -n "$reason" ]; then
-        echo "lab-drop: $NAME $reason — use --force to drop anyway" >&2
+        echo "lab-drop: $NAME $reason$HINT" >&2
         exit 1
     fi
     [ "$rc" -eq 0 ] || exit "$rc"

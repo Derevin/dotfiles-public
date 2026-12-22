@@ -3,17 +3,18 @@
 #
 # Refuses while the lab still holds work: a dirty worktree, a HEAD no remote ref
 # can reach, or an attached task not groomed, done or canceled. --force
-# overrides all three.
+# overrides all three. --finished tightens the last one: only a lab whose task is
+# done or canceled goes, so an anonymous or groomed one is refused too.
 #
 # --check runs the guards and stops without destroying anything: exit 0 droppable,
 # exit 1 not, the reason on stdout. The picker resolves every lab through it.
 #
-# Usage: lab-destroy.sh [--force] [--check] <lab>
+# Usage: lab-destroy.sh [--force | --finished] [--check] <lab>
 set -euo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     echo "Destroy a lab: its worktree and its container or workspace."
-    echo "Usage: lab-destroy.sh [--force] [--check] <lab>"
+    echo "Usage: lab-destroy.sh [--force | --finished] [--check] <lab>"
     exit 0
 fi
 
@@ -22,15 +23,18 @@ source "$SCRIPT_DIR/lab-lib.sh"
 
 FORCE=0
 CHECK=0
+FINISHED=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --force) FORCE=1; shift ;;
         --check) CHECK=1; shift ;;
+        --finished) FINISHED=1; shift ;;
         *) break ;;
     esac
 done
 NAME="${1:-}"
-[ -n "$NAME" ] || { echo "usage: lab-destroy.sh [--force] [--check] <lab>" >&2; exit 2; }
+[ -n "$NAME" ] || { echo "usage: lab-destroy.sh [--force | --finished] [--check] <lab>" >&2; exit 2; }
+[ "$FORCE" -eq 0 ] || [ "$FINISHED" -eq 0 ] || { echo "lab-destroy: --force and --finished exclude each other" >&2; exit 2; }
 
 lab_resolve "$NAME"
 
@@ -38,7 +42,9 @@ lab_resolve "$NAME"
 # a real drop addresses the user, naming the lab and the escape hatch.
 refuse() {
     [ "$CHECK" -eq 1 ] && { printf '%s\n' "$1"; exit 1; }
-    echo "lab-destroy: $NAME $1 — use --force to drop anyway" >&2
+    local hint=" — use --force to drop anyway"
+    [ "$FINISHED" -eq 0 ] || hint=""
+    echo "lab-destroy: $NAME $1$hint" >&2
     exit 1
 }
 
@@ -73,21 +79,25 @@ if [ "$FORCE" -eq 0 ]; then
     # An attached task still queued or in flight. Groomed (planned), finished
     # (done) or abandoned (canceled): the states that leave nothing to do.
     id=$(lab_task_id "$NAME") || true
-    if [ -n "$id" ]; then
+    if [ -z "$id" ]; then
+        [ "$FINISHED" -eq 0 ] || refuse "has no task"
+    else
         task_path=$(lab_task_find "$LAB_PROJECT" "$id" todo planning planned active stale done canceled 2>/dev/null) || rc=$?
         # A task that cannot be found is a lab whose task was deleted — nothing
-        # left to hold it. A task id that resolves to two files is the opposite:
-        # one of them may well be in flight, and refusing to guess is the whole
-        # point of the ambiguity error.
+        # left to hold it, though nothing says it was finished either. A task id
+        # that resolves to two files is the opposite: one of them may well be in
+        # flight, and refusing to guess is the whole point of the ambiguity error.
         case "${rc:-0}" in
             0)
                 dir=$(basename "$(dirname "$task_path")")
                 case "$dir" in
-                    planned|done|canceled) ;;
+                    done|canceled) ;;
+                    planned) [ "$FINISHED" -eq 0 ] || refuse "is attached to a task in planned/" ;;
                     *) refuse "is attached to a task in $dir/" ;;
                 esac
                 ;;
             2) refuse "has an ambiguous task id $id" ;;
+            *) [ "$FINISHED" -eq 0 ] || refuse "is attached to task $id, which cannot be found" ;;
         esac
     fi
 fi

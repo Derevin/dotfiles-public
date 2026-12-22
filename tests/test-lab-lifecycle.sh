@@ -261,7 +261,32 @@ ok "check reports an unreachable HEAD" "$(lab-drop.sh --check "$N2" 2>/dev/null)
 lab-drop.sh --force "$N2" >/dev/null
 ok "force drops past the guards" "$([ -d "$TMP/Widget-$N2" ] && echo y)" ""
 
+# --finished wants the task done or canceled, so what a plain drop lets through
+# (no task, a groomed one, a deleted one) is refused.
+N3=$(lab-new.sh host 2>/dev/null)
+ok "a plain check passes an anonymous lab" "$(lab-drop.sh --check "$N3" >/dev/null 2>&1 && echo ok)" ok
+ok "finished refuses an anonymous lab" "$(lab-drop.sh --finished "$N3" 2>&1 >/dev/null)" \
+    "lab-drop: $N3 has no task"
+lab-drop.sh "$N3" >/dev/null
+ok "finished refuses an active task" "$(lab-drop.sh --finished "$NEW" 2>&1 >/dev/null)" \
+    "lab-drop: $NEW is attached to a task in active/"
+mv "$TASK" "$TMP/tasks/widget/planned/"
+ok "a plain check passes a groomed task" "$(lab-drop.sh --check "$NEW" >/dev/null 2>&1 && echo ok)" ok
+ok "finished refuses a groomed task" "$(lab-drop.sh --finished "$NEW" 2>&1 >/dev/null)" \
+    "lab-drop: $NEW is attached to a task in planned/"
+mv "$TMP/tasks/widget/planned/${TASK##*/}" "$TMP/elsewhere.md"
+ok "finished refuses a deleted task" "$(lab-drop.sh --finished "$NEW" 2>&1 >/dev/null)" \
+    "lab-drop: $NEW is attached to task 238, which cannot be found"
+mv "$TMP/elsewhere.md" "$TASK"
+fails lab-drop.sh --finished --force "$NEW"
+ok "finished refusals drop nothing" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
+
 mv "$TASK" "$TMP/tasks/widget/done/"
+echo dirt > "$TMP/Widget-$NEW/dirt"
+ok "finished keeps the work guards" "$(lab-drop.sh --finished "$NEW" 2>&1 >/dev/null)" \
+    "lab-drop: $NEW has uncommitted changes"
+rm "$TMP/Widget-$NEW/dirt"
+ok "finished check passes a done task" "$(lab-drop.sh --finished --check "$NEW" >/dev/null 2>&1 && echo ok)" ok
 start_session "$NEW"
 # The picker only ever offers a lab whose check has passed, and the check leaves
 # it standing for the real drop that follows.
@@ -294,8 +319,8 @@ ok "for-task claims a new lab without a caller pane" \
 ok "for-task reuses the lab without a caller pane" \
     "$(lab-for-task.sh 241 2>/dev/null)|$(lab-list.sh)" "$NEWC|hlab-241-abandoned"
 mv "$TMP/tasks/widget/active/"?241-*.md "$TMP/tasks/widget/canceled/"
-ok "destroy drops a canceled task without a caller pane" \
-    "$(lab-destroy.sh "$NEWC" 2>/dev/null)|$(lab-list.sh)" "dropped hlab-241-abandoned|"
+ok "finished drops a canceled task without a caller pane" \
+    "$(lab-destroy.sh --finished "$NEWC" 2>/dev/null)|$(lab-list.sh)" "dropped hlab-241-abandoned|"
 
 # --- starting a task with no view --------------------------------------------
 # --detach starts the session a view would attach to, and leaves it unshown for a

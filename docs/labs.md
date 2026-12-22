@@ -39,6 +39,9 @@ outliving any pane that shows it.
   another). Without a provisioner host is the only backend, so it is the default;
   a project with one that declares none is asked every time — nothing is guessed.
 - Legacy fixtures can be attached to and dropped but never claimed — no task.
+- Alt+End drops the lab in the current pane through `lab-drop.sh --finished`,
+  which also refuses a lab whose task isn't done or canceled: anonymous, groomed
+  and deleted-task labs stay. The status line shows the result or the refusal.
 - A drop destroys the backend but keeps the conversation
   (`~/.claude/projects/<encoded>`, keyed on the worktree path).
   `lab-reconstruct.sh` rebuilds a dropped lab around that surviving conversation —
