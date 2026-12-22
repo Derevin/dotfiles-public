@@ -55,6 +55,12 @@ callee writes entries or an explicit none: `Rulings: none`, `Filed: none`, or
   `Filed: not reported`, `Conformance: indeterminate — not reported`.
 - `<Step>: no report` when the fork died, returned nothing or omitted the closing
   line it owes: `Compound: no report`, `Exercise: no report`, `Deep review: no report`.
+  The marker means the return is incomplete. Beside it, keep only the side-effect
+  lines that arrived (`Filed:` and `Not filed:` from any step, the deep review's
+  count line, and the compound fork's `C` and `Not written:` lines). Only the last
+  line can arrive truncated. Keep a truncated side-effect line only if it still
+  names what it reports, such as the task filename, the fault, or the number of
+  findings applied.
 
 Every later drop or omit rule must except the marker so it reaches the user.
 
