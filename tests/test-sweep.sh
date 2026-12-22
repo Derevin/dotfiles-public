@@ -275,11 +275,14 @@ sync_result() {
     printf '%s:%s\n' "$rc" "$output"
 }
 
-# Verify the completed sync's output and status with no runner on PATH, then
-# with the runner installed and no configured projects.
-mv "$TMP/bin/sweep.sh" "$TMP/disabled-sweep"
-sync_without_runner=$(sync_result)
-mv "$TMP/disabled-sweep" "$TMP/bin/sweep.sh"
+# Verify the completed sync's output and status with a runner that fails as a
+# missing one would, then with the real one and no configured projects. The
+# failing one shadows an installed sweep.sh, from a PATH entry of its own: sync
+# starts it detached, so it may be looked up only after sync returns.
+mkdir "$TMP/no-runner"
+printf '#!/usr/bin/env bash\nexit 127\n' > "$TMP/no-runner/sweep.sh"
+chmod +x "$TMP/no-runner/sweep.sh"
+sync_without_runner=$(PATH="$TMP/no-runner:$PATH" sync_result)
 for config in absent empty; do
     rm -f "$CONF" "$TMP/context-synced"
     [[ $config != empty ]] || printf ' # nothing configured\n' > "$CONF"
