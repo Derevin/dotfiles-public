@@ -56,6 +56,8 @@ callee writes entries or an explicit none: `Rulings: none`, `Filed: none`, or
 - `<Step>: no report` when the fork died, returned nothing or omitted the closing
   line it owes: `Compound: no report`, `Exercise: no report`, `Deep review: no report`.
 
+Every later drop or omit rule must except the marker so it reaches the user.
+
 ## Rulings
 
 An implementer returns each choice it settled alone, below the bar for asking, as
