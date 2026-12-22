@@ -55,7 +55,6 @@ COMMON = [
     ("tmux/save-editor.sh", ".local/bin/save-editor.sh"),
     ("tmux/lab-cleanup.sh", ".local/bin/lab-cleanup.sh"),
     ("tmux/select-pane.sh", ".local/bin/select-pane.sh"),
-    ("tmux/zoom.sh", ".local/bin/zoom.sh"),
     ("tmux/zoom-dir.sh", ".local/bin/zoom-dir.sh"),
     ("tmux/window-center.sh", ".local/bin/window-center.sh"),
     ("tmux/ai-usage.sh", ".local/bin/ai-usage.sh"),
@@ -190,6 +189,7 @@ REMOVED = [
     ".local/bin/task-commit.sh",
     ".local/bin/task-restamp.sh",
     ".local/bin/lab-restore.sh",
+    ".local/bin/zoom.sh",
 ]
 
 # Sibling repos under ~/repos are declared in each layer's repos.conf (shared
