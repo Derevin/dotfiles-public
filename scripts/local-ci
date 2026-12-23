@@ -28,8 +28,21 @@
 #
 # Every run appends one JSON line to $XDG_STATE_HOME/local-ci/<project>.jsonl
 # (default ~/.local/state): caller, branch, commit, time spent queueing
-# (`wait_ms`), per-hook result and duration. Machine-local evidence for
-# introspection, never for a handoff.
+# (`wait_ms`), per-hook result and duration (`steps`), plus what it checked:
+#   tree   the git tree a commit of everything unignored would get. Left out
+#          when files changed while the hooks ran, and when SKIP or PREK_SKIP is
+#          set, since a hook skipped that way leaves no trace here.
+#   files  a digest of the file list handed to prek.
+#   skips  the full ids of the caller-scoped hooks it skipped.
+# Machine-local: for introspection and the reuse below, never evidence for a
+# handoff.
+#
+# A merge reuses a green run at most 7 days old, any caller's, that checked the
+# same tree and the same files and skipped no hook the merge would run. The
+# latest run of the tree decides, so a red one blocks reuse; that is also how to
+# force a merge to run the hooks. A reused run queues for nothing and prints
+# `>> local-ci: green (reused <caller> run, <age> ago)`. Its log line has no
+# steps, and in `reused` the `ts` of the run it stands on.
 set -uo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
@@ -146,6 +159,15 @@ take_slot() {
     fi
 }
 
+# format_age <seconds>
+format_age() {
+    if [ "$1" -lt 60 ]; then echo "$1s"
+    elif [ "$1" -lt 3600 ]; then echo "$(($1 / 60))m"
+    elif [ "$1" -lt 86400 ]; then echo "$(($1 / 3600))h"
+    else echo "$(($1 / 86400))d"
+    fi
+}
+
 # Fails when the run goes uncapped.
 take_locks() {
     command -v flock >/dev/null || { echo ">> local-ci: no flock, running uncapped" >&2; return 1; }
@@ -157,10 +179,30 @@ take_locks() {
     return 1
 }
 
-run() {
+# The tree a commit of everything unignored would get, from an index of its own
+# so the real one stays as it is. The blobs and trees do land in the repo's
+# object store, for gc to collect. Prints nothing when it can't tell, or when
+# the environment skips hooks.
+tree_hash() (
+    [ -z "${SKIP+set}${PREK_SKIP+set}" ] || exit 1
+    dir=$(mktemp -d) || exit 1
+    trap 'rm -rf "$dir"' EXIT
+    index=$(git rev-parse --git-path index) || exit 1
+    # -p: git compares the content of files no older than the index's mtime. On
+    # a newer copy it would miss an edit made in the second the index was written.
+    [ ! -e "$index" ] || cp -p "$index" "$dir/index" || exit 1
+    export GIT_INDEX_FILE="$dir/index"
+    git add -A && git write-tree
+) 2>/dev/null
+
+# What a run checks, as it is now: sets tree, files, files_digest, branch,
+# commit and dirty.
+read_checked() {
+    tree=$(tree_hash)
+
     # Where the branch left its base: the latest fork point among the candidates,
     # so a stale local main doesn't drag upstream's changes into the file list.
-    base=""
+    local base="" ref mb
     for ref in refs/heads/main refs/heads/master refs/remotes/origin/HEAD \
         refs/remotes/origin/main refs/remotes/origin/master; do
         git rev-parse -q --verify "$ref^{commit}" >/dev/null || continue
@@ -175,23 +217,80 @@ run() {
         git diff --name-only --diff-filter=d "$base"
         git ls-files --others --exclude-standard
     } | sort -u)
+    files_digest=$(printf '%s\n' "${files[@]}" | git hash-object --stdin)
 
-    # What was checked, read before the fixer hooks can touch the tree.
     branch=$(current_branch)
     commit=$(git rev-parse HEAD)
     dirty=$([ -n "$(git status --porcelain)" ] && echo true || echo false)
+}
 
-    # prek warns on a group no hook carries, i.e. in most repos. exec, because
-    # a forked subshell inherits bash's own copies of the locks' descriptors.
-    skipped=$(exec uv run --locked prek list --hook-stage manual --output-format json \
-        --group caller-scoped --no-group "$caller" 2>/dev/null)
-    [ -n "$skipped" ] || skipped='[]'
+# The caller-scoped hooks this caller skips, as prek's JSON in `skipped`; fails
+# when prek doesn't say. It warns on a group no hook carries, i.e. in most
+# repos. exec, because a forked subshell inherits bash's own copies of the
+# locks' descriptors. --refresh, here and in the run: prek caches where the
+# configs are, and misses a newly added nested one until the cache expires.
+read_skipped() {
+    skipped=$(exec uv run --locked prek list --refresh --hook-stage manual --output-format json \
+        --group caller-scoped --no-group "$caller" 2>/dev/null) &&
+        jq -e 'type == "array"' <<< "$skipped" >/dev/null 2>&1
+}
+
+# log_run <result> <steps> [ts of the run it reuses]
+log_run() {
+    mkdir -p "$(dirname "$LOG")"
+    jq -cn \
+        --arg ts "$(date -Iseconds)" \
+        --arg branch "$branch" \
+        --arg commit "$commit" \
+        --argjson dirty "$dirty" \
+        --arg caller "$caller" \
+        --arg result "$1" \
+        --arg tree "$tree" \
+        --arg files "$files_digest" \
+        --arg reused "${3:-}" \
+        --argjson skipped "$skipped" \
+        --argjson wait_ms "$wait_ms" \
+        --argjson steps "$2" \
+        '{ts: $ts, branch: $branch, commit: $commit, dirty: $dirty, caller: $caller, result: $result}
+         + if $tree == "" then {} else {tree: $tree} end
+         + {files: $files}
+         + if $reused == "" then {} else {reused: $reused} end
+         + {skips: [$skipped[].full_id], wait_ms: $wait_ms, steps: $steps}' >> "$LOG"
+}
+
+# Ends a merge on an earlier green run of what it would check; fails when there
+# is none, or when anything on the way to it does.
+reuse_green_run() {
+    local earlier ts who age
+    read_checked
+    [ -n "$tree" ] || return
+    read_skipped || return
+    # Only lines naming the tree are parsed: a torn one elsewhere is no obstacle.
+    earlier=$(grep -F -- "$tree" "$LOG" 2>/dev/null | jq -ers \
+        --arg tree "$tree" --arg files "$files_digest" --argjson skipped "$skipped" '
+        map(select(.tree == $tree and (has("reused") | not))) | last
+        | select(.result == "pass" and .files == $files
+            and (.skips | type) == "array" and .skips - [$skipped[].full_id] == [])
+        | [.ts, .caller] | @tsv' 2>/dev/null) || return
+    IFS=$'\t' read -r ts who <<< "$earlier"
+    age=$((EPOCHSECONDS - $(date -d "$ts" +%s 2>/dev/null || echo 0)))
+    # Under zero, the clock was set back and the age is anyone's guess.
+    [ "$age" -ge 0 ] && [ "$age" -le $((7 * 86400)) ] || return
+    log_run pass '[]' "$ts"
+    echo ">> local-ci: green (reused $who run, $(format_age "$age") ago)"
+    exit 0
+}
+
+run() {
+    # Before the fixer hooks can touch the tree.
+    read_checked
+    read_skipped || skipped='[]'
 
     # Red keeps its log for the footer; prune those a week old.
     find "${TMPDIR:-/tmp}" -maxdepth 1 -type f -name 'local-ci-*.out' ! -newermt '7 days ago' -delete 2>/dev/null
     out=$(mktemp --suffix=.out "${TMPDIR:-/tmp}/local-ci-$project.XXXXXX")
     # --locked: a uv.lock out of step with pyproject is red, never rewritten mid-run.
-    args=(run --locked prek run --hook-stage manual --verbose --color=never)
+    args=(run --locked prek run --refresh --hook-stage manual --verbose --color=never)
     mapfile -t skip_ids < <(jq -r '.[].full_id' <<< "$skipped")
     for id in "${skip_ids[@]}"; do args+=(--skip "$id"); done
     [ "${#files[@]}" -eq 0 ] || args+=(--files "${files[@]}")
@@ -203,6 +302,7 @@ run() {
         uv "${args[@]}" > "$out" 2>&1
         rc=$?
     fi
+    [ "$(tree_hash)" = "$tree" ] || tree=""
 
     # One step per hook that ran: a status line, then its `- hook id:` and
     # `- duration:`. prek prints no id for a skipped hook, so a skip leaves no
@@ -220,20 +320,8 @@ run() {
     ' "$out" | jq -Rsc '[split("\n")[] | select(. != "") | split("\t")
         | {step: .[0], result: .[1]} + (if .[2] == "" then {} else {ms: (.[2] | tonumber)} end)]')
 
-    result=$([ "$rc" -eq 0 ] && echo pass || echo fail)
-    mkdir -p "$(dirname "$LOG")"
-    jq -cn \
-        --arg ts "$(date -Iseconds)" \
-        --arg branch "$branch" \
-        --arg commit "$commit" \
-        --argjson dirty "$dirty" \
-        --arg caller "$caller" \
-        --arg result "$result" \
-        --argjson wait_ms "$wait_ms" \
-        --argjson steps "$steps" \
-        --argjson skipped "$skipped" \
-        '{ts: $ts, branch: $branch, commit: $commit, dirty: $dirty, caller: $caller,
-          result: $result, wait_ms: $wait_ms, steps: ($steps + [$skipped[] | {step: .id, result: "skip"}])}' >> "$LOG"
+    steps=$(jq -c --argjson skipped "$skipped" '. + [$skipped[] | {step: .id, result: "skip"}]' <<< "$steps")
+    log_run "$([ "$rc" -eq 0 ] && echo pass || echo fail)" "$steps"
 
     if [ "$rc" -eq 0 ]; then
         rm -f "$out"
@@ -252,6 +340,7 @@ run() {
 
 waited=false
 wait_ms=0
+[ "$caller" != merge ] || reuse_green_run
 capped=true
 queued_at=${EPOCHREALTIME/[^0-9]/}
 take_locks || capped=false
