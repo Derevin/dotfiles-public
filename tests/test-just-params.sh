@@ -320,9 +320,9 @@ ok "--pick without a recipe is a usage error" "$?" 2
 # split for a one-shot would only flash open and shut over the caller. A caller
 # on the test's own server, which a dispatch would type into instead.
 tmux -f /dev/null new-session -d -s caller
-sed -nE '/^bind -n M-([gfbej]|Home) /p' "$SCRIPT_DIR/../tmux/.tmux.conf" > "$TMP/popup.conf"
+sed -nE '/^bind -n M-([gfbej]|Home|Insert) /p' "$SCRIPT_DIR/../tmux/.tmux.conf" > "$TMP/popup.conf"
 tmux source-file "$TMP/popup.conf"
-for pair in M-g:DIFFVIEW_CALLER M-f:DIFFVIEW_CALLER M-b:DIFFVIEW_CALLER M-e:MICRO_CALLER M-j:JUST_CALLER M-Home:JUST_CALLER; do
+for pair in M-g:DIFFVIEW_CALLER M-f:DIFFVIEW_CALLER M-b:DIFFVIEW_CALLER M-e:MICRO_CALLER M-j:JUST_CALLER M-Home:JUST_CALLER M-Insert:JUST_CALLER; do
     key=${pair%:*} name=${pair#*:}
     binding=$(tmux list-keys -T root "$key")
     read -r _ _ _ _ command flags variable format _ <<< "$binding"
@@ -336,6 +336,8 @@ for pair in M-g:DIFFVIEW_CALLER M-f:DIFFVIEW_CALLER M-b:DIFFVIEW_CALLER M-e:MICR
 done
 ok "M-Home opens the popup on the attach recipe" \
     "$(tmux list-keys -T root M-Home | grep -c 'just\.sh --pick global attach')" 1
+ok "M-Insert opens the popup on the yolo-task-bg recipe" \
+    "$(tmux list-keys -T root M-Insert | grep -c 'just\.sh --pick global yolo-task-bg')" 1
 tmux set-environment -g JUST_CALLER "$(tmux display-message -p -t caller '#{pane_id}')"
 out=$(run '' note)
 ok "an inline recipe runs in the popup despite a caller" "$(grep -o 'RUN.*' <<< "$out")" "RUN [-g] [note]"
