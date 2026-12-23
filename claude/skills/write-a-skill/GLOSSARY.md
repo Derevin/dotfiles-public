@@ -116,6 +116,12 @@ _Failure mode._ A skill that is simply too long — too many lines in SKILL.md �
 
 _Avoid_: bloat, length, size, verbosity
 
+### Orphaned Input
+
+_Failure mode._ Something a **step**, subagent brief or template slot uses that no earlier step produces. Produced in part counts: narrow what a step returns and whoever needed the whole is orphaned. The usual cause is an edit upstream. The leftover consumer reads fine on its own and usually sits outside the edited lines, so rereading the diff doesn't show it, and the agent running the skill doesn't stop at the gap — it carries on with whatever it has. The defence is to trace: after changing what a step reads or returns, search the skill, its briefs and its templates for every use of it, and name the step that supplies each. Distinct from **sediment**: a stale line can be deleted, while an orphaned input is still needed and has to be supplied again or sourced another way.
+
+_Avoid_: dangling input, stale consumer, missing input
+
 ## Steering
 
 The levers that shape the agent's runtime behaviour toward **Predictability**.

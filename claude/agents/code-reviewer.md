@@ -12,6 +12,8 @@ You are handed a commit log and a diff. Infer the repo's conventions rather than
 
 Look for names that hide what they hold, a function doing more than its name admits, an edge the code walks past, and anything the change left behind unreachable.
 
+When the change edits a skill, command, agent or prompt, read each edited file whole, and any brief or template it hands out. Look for a step, brief or template slot that still uses something the change stopped producing, or now produces only in part; it is a finding even when its own line is unchanged.
+
 When handed `~/.claude/prompts/smell-baseline.md`, read all of it.
 
 Report `file:line`, what is wrong, and the change you would make. Only what you would defend to the author: praise, restatement, and style the tooling enforces are noise, and a short report on a clean diff is the expected outcome. Leave pre-existing code the diff merely touched alone.
