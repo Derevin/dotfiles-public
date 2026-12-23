@@ -164,6 +164,14 @@ _Failure mode._ Ending the current step before it is genuinely done, because the
 
 _Avoid_: premature closure, the rush, rushing, shortcutting
 
+### Silent Failure
+
+_Failure mode._ An embedded command or shipped helper script exits 0 on failure with no output or partial output that looks complete. A bare total with no rows can read as "nothing found". A happy-path trial misses these cases. Without a rule for absent or partial output, the agent can record a blank or invented value that later runs use. If the same output means "nothing found" and "could not look", the **step** has an uncheckable **completion criterion** for the result.
+
+Exit non-zero when input is missing, its format changes or a required match is absent. Print valid empty results as a count or marker so empty output signals failure. In the step, name which output or exit status signals failure. Before shipping, try missing input, a changed format and a name that matches nothing.
+
+_Avoid_: silent command, swallowed error, empty result
+
 ### Negation
 
 _Failure mode._ Steering by prohibition — telling the agent what _not_ to do — which drags the forbidden behaviour into context and makes it _more_ available, not less. _Don't think of an elephant_, and the elephant is all there is; _never write verbose comments_, and verbosity is the pattern the agent has just read. The negation is a weak modifier the strongly-activated concept overruns, so the ban half-reads as an instruction to do the thing. Its **leading word** is the _elephant_: whatever a prohibition names into the frame. Cure: prompt the **positive** — describe the target behaviour ("write one-line comments") so the banned one is never spoken. A prohibition earns its place only as a hard guardrail on a behaviour you cannot phrase positively; even then, pair it with the positive target so attention lands on what to do.
