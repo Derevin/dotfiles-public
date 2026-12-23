@@ -14,17 +14,20 @@ source "$SCRIPT_DIR/test-lib.sh"
 CI="$SCRIPT_DIR/../scripts/local-ci"
 
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$TMP"' EXIT
 
 export XDG_STATE_HOME="$TMP/state"
 export TMPDIR="$TMP/out" && mkdir -p "$TMPDIR"
-unset LOCAL_CI_CALLER
+unset LOCAL_CI_CALLER LOCAL_CI_SLOTS
 
 # The fake uv records its argv and prints prek's verbose report for FAKE_MODE:
 # green (two hooks pass, one skips), red (the second hook fails), dead (prek
 # never starts) or workspace (red, nested configs: prek heads each project and
 # indents everything under it). prek names no id for a skipped hook and indents
 # hook output. `prek list` records its argv apart and answers FAKE_LIST.
+# park and daemon write local-ci's pid and their own to FAKE_STARTED, wait for
+# FAKE_ACK, then go green; daemon leaves a background process behind. park-list
+# parks in `prek list` instead.
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/uv" <<'EOF'
 #!/usr/bin/env bash
@@ -34,7 +37,16 @@ if [ "$FAKE_MODE" = dead ]; then
     echo "  Caused by: executable missing" >&2
     exit 2
 fi
+park() {
+    local attempt
+    echo "$PPID $$" > "$FAKE_STARTED"
+    for ((attempt = 0; attempt < 400; attempt++)); do
+        [ ! -e "$FAKE_ACK" ] || return
+        sleep .05
+    done
+}
 if [ "$4" = list ]; then
+    [ "$FAKE_MODE" != park-list ] || park
     printf '%s\n' "$@" > "$FAKE_LIST_ARGS"
     echo "${FAKE_LIST:-[]}"
     exit 0
@@ -50,6 +62,12 @@ if [ "$FAKE_MODE" = tty ]; then
         sleep .05
     done
     exit 2
+fi
+[ "$FAKE_MODE" != park ] || park
+if [ "$FAKE_MODE" = daemon ]; then
+    park
+    sleep 30 >/dev/null 2>&1 &
+    echo $! > "$FAKE_STARTED.daemon"
 fi
 if [ "$FAKE_MODE" = workspace ]; then
     cat <<'OUT'
@@ -126,6 +144,7 @@ LOG="$XDG_STATE_HOME/local-ci/proj.jsonl"
 last() { tail -n 1 "$LOG" | jq -r "$1"; }
 
 ok "help exits 0" "$("$CI" --help >/dev/null; echo $?)" 0
+ok "help names LOCAL_CI_SLOTS" "$("$CI" --help | grep -c '^Usage: .*LOCAL_CI_SLOTS=')" 1
 
 FAKE_MODE=green LOCAL_CI_CALLER=agent "$CI" > "$TMP/stdout" 2>&1
 ok "green exits 0" "$?" 0
@@ -143,6 +162,7 @@ ok "a dirty tree is recorded" "$(last .dirty)" true
 ok "each hook that ran a step, hook output not" "$(last '[.steps[].step] | join(" ")')" "fmt cargo-test"
 ok "step results" "$(last '[.steps[].result] | join(" ")')" "pass pass"
 ok "durations in ms" "$(last '.steps[1].ms')" 12300
+ok "no wait recorded" "$(last .wait_ms)" 0
 ok "green prints one line" "$(wc -l < "$TMP/stdout")" 1
 green_output=$(cat "$TMP/stdout")
 ok "green leaves no output file" "$(find "$TMPDIR" -type f | wc -l)" 0
@@ -231,6 +251,307 @@ PY
 )
 ok "terminal red streams while the hook runs and keeps its log" "$tty_result" 'streamed and kept'
 
+# --- slots ---
+
+SLOTS="$XDG_STATE_HOME/local-ci/slots"
+declare -A PIDS
+
+# until_ok <cmd...> — retry until it succeeds, 10 s at most.
+until_ok() {
+    local attempt
+    for ((attempt = 0; attempt < 200; attempt++)); do
+        if "$@" 2>/dev/null; then return 0; fi
+        sleep .05
+    done
+    return 1
+}
+
+# state <lock> — held or free. It takes a free lock for an instant, so don't
+# ask while a run is trying for the same one.
+state() { if flock -n "$SLOTS/$1" true 2>/dev/null; then echo free; else echo held; fi; }
+is() { [ "$(state "$1")" = "$2" ]; }
+
+# hold <lock> <record> [flock option] — lock it until `drop <lock>`.
+hold() {
+    mkdir -p "$SLOTS"
+    printf '%s' "$2" > "$SLOTS/$1"
+    (
+        exec 9>>"$SLOTS/$1"
+        flock ${3:+"$3"} 9
+        exec sleep 60
+    ) &
+    PIDS[$1]=$!
+    until_ok is "$1" held
+}
+drop() {
+    kill "${PIDS[$1]}"
+    wait "${PIDS[$1]}" 2>/dev/null
+}
+# record <project> <branch> <caller> <age in seconds>
+record() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(($(date +%s) - $4))"; }
+
+# start <run> [VAR=value ...] [-- wrapper...] — local-ci in the background with
+# one slot, its output, argv and markers under $TMP/<run>.*
+start() {
+    local run=$1 vars=()
+    shift
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
+    [ $# -eq 0 ] || shift
+    rm -f "$TMP/$run".*
+    env FAKE_MODE=green FAKE_ARGS="$TMP/$run.args" FAKE_LIST_ARGS="$TMP/$run.list" \
+        FAKE_STARTED="$TMP/$run.started" FAKE_ACK="$TMP/$run.ack" LOCAL_CI_SLOTS=1 \
+        "${vars[@]}" "$@" "$CI" > "$TMP/$run.stdout" 2> "$TMP/$run.stderr" &
+    PIDS[$run]=$!
+}
+started() { until_ok test -s "$TMP/$1.started"; }
+said() { until_ok grep -q "$2" "$TMP/$1.stderr"; }
+gone() { ! kill -0 "$1"; }
+
+# finish <run> — leaves its exit status in RC; a run that hangs is killed.
+finish() {
+    until_ok gone "${PIDS[$1]}" || kill "${PIDS[$1]}"
+    wait "${PIDS[$1]}" 2>/dev/null
+    RC=$?
+}
+# messages <run> — its stderr, with N for every count of seconds.
+messages() { sed -E 's/[0-9]+s\b/Ns/g' "$TMP/$1.stderr"; }
+now_ms() { date +%s%3N; }
+
+start holder FAKE_MODE=park LOCAL_CI_CALLER=agent
+started holder
+ok "a run holds a slot and records who it is" \
+    "$(state 1) $(cut -f1-3 "$SLOTS/1" 2>/dev/null)" "held $(printf 'proj\ttask\tagent')"
+touch "$TMP/holder.ack"
+finish holder
+ok "and lets go when it ends" "$RC $([ -e "$SLOTS/1" ] && state 1)" "0 free"
+
+began=$(now_ms)
+hold 1 "$(record other fix agent 250)"
+start queued LOCAL_CI_CALLER=agent
+said queued 'waiting for a slot'
+waiting=$(now_ms)
+sleep 1
+ok "a run with no free slot starts no hook" "$([ -e "$TMP/queued.args" ] || echo queued)" queued
+echo late > late.txt
+git_q commit --allow-empty -m "While waiting"
+released=$(now_ms)
+drop 1
+finish queued
+ended=$(now_ms)
+ok "says once what it waits for, once that it got it, and only green on stdout" \
+    "$RC $(messages queued)/$(cat "$TMP/queued.stdout")" \
+    "0 >> local-ci: waiting for a slot (1/1 busy): other fix agent 4m
+>> local-ci: got a slot after Ns/>> local-ci: green"
+ok "checks the files as they are after the wait" \
+    "$([ -s "$TMP/queued.stderr" ] && grep -c -x late.txt "$TMP/queued.args")" 1
+ok "logs the commit as it is after the wait" \
+    "$([ -s "$TMP/queued.stderr" ] && last .commit)" "$(git rev-parse HEAD)"
+wait_ms=$(last .wait_ms)
+ok "logs the wait in ms" \
+    "$([[ $wait_ms =~ ^[0-9]+$ ]] && ((wait_ms >= released - waiting && wait_ms <= ended - began)) && echo yes)" yes
+ok "and leaves the hooks' own durations alone" \
+    "$(last '[.wait_ms > 0, .steps[].ms] | join(" ")')" "true 540 12300"
+rm late.txt
+
+hold 1 "$(record other fix agent 250)"
+hold 2 "$(record proj main merge 12)"
+hold 3 "$(record other feat manual 7300)"
+start queued -- env -u LOCAL_CI_SLOTS
+said queued 'waiting for a slot'
+drop 2
+finish queued
+ok "three slots by default, every holder named, ages in seconds only under a minute" \
+    "$RC $(head -n 1 "$TMP/queued.stderr" | sed -E 's/ 1[2-9]s/ 12s/')" \
+    "0 >> local-ci: waiting for a slot (3/3 busy): other fix agent 4m, proj main merge 12s, other feat manual 121m"
+drop 1
+drop 3
+
+# A shared lock fails the run's attempt but not its probe, as does a holder
+# that leaves in between.
+hold 1 "$(record other gone agent 250)" -s
+hold 2 "$(record other fix agent 250)"
+start queued LOCAL_CI_SLOTS=2
+said queued 'waiting for a slot'
+drop 1
+finish queued
+drop 2
+ok "a holder that left is not counted" "$RC $(head -n 1 "$TMP/queued.stderr")" \
+    "0 >> local-ci: waiting for a slot (1/2 busy): other fix agent 4m"
+
+hold 1 ""
+hold 2 "half a rec"
+start queued LOCAL_CI_SLOTS=2
+said queued 'waiting for a slot'
+drop 1
+finish queued
+drop 2
+ok "a holder with no readable record is unknown" "$RC $(messages queued)" \
+    "0 >> local-ci: waiting for a slot (2/2 busy): unknown, unknown
+>> local-ci: got a slot after Ns"
+
+# local-ci on a terminal, drained until its last writer is gone.
+cat > "$TMP/on-tty.py" <<'EOF'
+import os
+import pty
+import subprocess
+import sys
+
+master, slave = pty.openpty()
+with subprocess.Popen(sys.argv[1:], stdout=slave) as ci:
+    os.close(slave)
+    try:
+        while os.read(master, 4096):
+            pass
+    except OSError:
+        pass
+sys.exit(ci.returncode)
+EOF
+
+# Post-review runs, so the waiting one needs both the lane and the slot back.
+for end in killed killed-in-setup killed-on-a-terminal exited; do
+    case $end in
+        killed) start holder FAKE_MODE=park LOCAL_CI_CALLER=post-review ;;
+        killed-in-setup) start holder FAKE_MODE=park-list LOCAL_CI_CALLER=post-review ;;
+        killed-on-a-terminal)
+            start holder FAKE_MODE=park LOCAL_CI_CALLER=post-review -- python3 "$TMP/on-tty.py" ;;
+        exited) start holder FAKE_MODE=daemon LOCAL_CI_CALLER=post-review ;;
+    esac
+    started holder
+    read -r ci_pid survivor < "$TMP/holder.started"
+    [ "$end" = killed-on-a-terminal ] || ci_pid=${PIDS[holder]}
+    start queued LOCAL_CI_CALLER=post-review
+    said queued waiting
+    if [ "$end" = exited ]; then
+        touch "$TMP/holder.ack"
+        until_ok test -s "$TMP/holder.started.daemon"
+        survivor=$(cat "$TMP/holder.started.daemon")
+    else
+        kill "$ci_pid"
+    fi
+    finish queued
+    ok "a holder that $end frees its locks under a live child" \
+        "$RC $(grep -c waiting "$TMP/queued.stderr") $(kill -0 "$survivor" && echo alive)" "0 1 alive"
+    touch "$TMP/holder.ack"
+    [ "$end" != exited ] || kill "$survivor"
+    finish holder
+done
+
+start merge FAKE_MODE=park LOCAL_CI_CALLER=merge
+started merge
+ok "a merge takes a free slot before its lane" \
+    "$(cut -f3 "$SLOTS/1") $([ -e "$SLOTS/merge" ] && echo lane)" "merge "
+touch "$TMP/merge.ack"
+finish merge
+
+hold 1 "$(record other fix agent 250)"
+start merge1 FAKE_MODE=park LOCAL_CI_CALLER=merge
+started merge1
+ok "a merge doesn't wait for a slot" "$(state merge) $(cat "$TMP/merge1.stderr")" "held "
+start merge2 FAKE_MODE=park LOCAL_CI_CALLER=merge
+said merge2 'waiting for'
+touch "$TMP/merge1.ack"
+finish merge1
+started merge2
+ok "a second merge waits for the first" "$RC $(messages merge2)" \
+    "0 >> local-ci: waiting for the merge lane: proj task merge Ns
+>> local-ci: got a slot after Ns"
+start merge3 LOCAL_CI_CALLER=merge
+said merge3 'waiting for'
+drop 1
+finish merge3
+ok "or for a slot, if one frees first" "$RC $(state merge) $(cut -f3 "$SLOTS/1")" "0 held merge"
+touch "$TMP/merge2.ack"
+finish merge2
+
+git_q init -b main "$TMP/other"
+echo repos: [] > "$TMP/other/.pre-commit-config.yaml"
+git_q -C "$TMP/other" add -A
+git_q -C "$TMP/other" -c user.email=t@t -c user.name=t commit -m base
+start first FAKE_MODE=park LOCAL_CI_CALLER=post-review LOCAL_CI_SLOTS=2
+started first
+start second LOCAL_CI_CALLER=post-review LOCAL_CI_SLOTS=2
+said second 'waiting for'
+cd "$TMP/other" || exit 1
+start third LOCAL_CI_CALLER=post-review LOCAL_CI_SLOTS=2
+finish third
+cd "$REPO" || exit 1
+ok "another project's post-review run gets the slot a waiting one leaves free" \
+    "$RC $([ -e "$TMP/second.args" ] || echo queued) $(cut -f1 "$SLOTS/2")$(cat "$TMP/third.stderr")" \
+    "0 queued other"
+touch "$TMP/first.ack"
+finish first
+finish second
+ok "a project's second post-review run waits for its first" "$RC $(messages second)" \
+    "0 >> local-ci: waiting for proj's post-review run: task Ns
+>> local-ci: got a slot after Ns"
+
+hold post-review-proj "$(record proj task-b post-review 2500)"
+hold 1 "$(record other fix agent 250)"
+start both LOCAL_CI_CALLER=post-review
+said both 'post-review run'
+drop post-review-proj
+said both 'waiting for a slot'
+drop 1
+finish both
+ok "a post-review run can wait for its lane, then for a slot" "$RC $(messages both)" \
+    "0 >> local-ci: waiting for proj's post-review run: task-b 41m
+>> local-ci: waiting for a slot (1/1 busy): other fix agent 4m
+>> local-ci: got a slot after Ns"
+
+for count in 0 -1 x 1.5; do
+    start bad LOCAL_CI_SLOTS="$count"
+    finish bad
+    ok "LOCAL_CI_SLOTS=$count is refused" \
+        "$RC $([ -e "$TMP/bad.args" ] && echo ran)$(grep -c LOCAL_CI_SLOTS "$TMP/bad.stderr")" "2 1"
+done
+
+mkdir "$TMP/no-flock"
+IFS=: read -ra path_dirs <<< "$PATH"
+for dir in "${path_dirs[@]}"; do ln -s "$dir"/* "$TMP/no-flock/" 2>/dev/null; done
+rm "$TMP/no-flock/flock"
+hold 1 "$(record other fix agent 250)"
+start uncapped PATH="$TMP/no-flock"
+finish uncapped
+drop 1
+ok "without flock a run goes ahead uncapped and says so" \
+    "$RC $(cat "$TMP/uncapped.stdout" "$TMP/uncapped.stderr")" \
+    "0 >> local-ci: green
+>> local-ci: no flock, running uncapped"
+
+mkdir -p "$TMP/broken/local-ci"
+touch "$TMP/broken/local-ci/slots"
+start uncapped XDG_STATE_HOME="$TMP/broken"
+finish uncapped
+ok "so does one that can't make its lock files" "$RC $(cat "$TMP/uncapped.stderr")" \
+    "0 >> local-ci: can't lock in $TMP/broken/local-ci/slots, running uncapped"
+
+mkdir -p "$TMP/unopenable/local-ci/slots/1"
+start uncapped XDG_STATE_HOME="$TMP/unopenable"
+finish uncapped
+ok "or can't open one that exists" "$RC $(cat "$TMP/uncapped.stderr")" \
+    "0 >> local-ci: can't lock in $TMP/unopenable/local-ci/slots, running uncapped"
+
+hold post-review-proj "$(record proj task-b post-review 2500)"
+rm -f "$SLOTS/1"
+mkdir "$SLOTS/1"
+start uncapped LOCAL_CI_CALLER=post-review
+said uncapped 'post-review run'
+drop post-review-proj
+finish uncapped
+rmdir "$SLOTS/1"
+ok "nor claims a slot it never got after a wait" "$RC $(cat "$TMP/uncapped.stderr")" \
+    "0 >> local-ci: waiting for proj's post-review run: task-b 41m
+>> local-ci: can't lock in $SLOTS, running uncapped"
+ok "but logs the wait" "$(last '.wait_ms > 0')" true
+
+mkdir "$TMP/bad-flock"
+printf '#!/bin/sh\nexit 71\n' > "$TMP/bad-flock/flock"
+chmod +x "$TMP/bad-flock/flock"
+start uncapped PATH="$TMP/bad-flock:$PATH"
+finish uncapped
+ok "or whose flock fails" "$RC $(cat "$TMP/uncapped.stderr")" \
+    "0 >> local-ci: can't lock in $SLOTS, running uncapped"
+
 # On the base branch with a clean tree nothing is changed, yet CI still runs.
 git_q stash -u
 git_q switch main
@@ -246,5 +567,24 @@ before=$(wc -l < "$LOG")
 (cd "$NOCFG" && FAKE_MODE=green "$CI" >/dev/null 2>&1)
 ok "no config exits 3" "$?" 3
 ok "no config logs nothing" "$(wc -l < "$LOG")" "$before"
+
+# run_fresh <dir> — a run there: its output, its exit code, and the locks it
+# leaves behind in a fresh state dir.
+run_fresh() {
+    rm -rf "$TMP/fresh"
+    (cd "$1" && FAKE_MODE=green XDG_STATE_HOME="$TMP/fresh" "$CI" 2>&1)
+    echo "exit $?"
+    ls "$TMP/fresh/local-ci/slots" 2>/dev/null
+}
+ok "a run with a local CI takes a slot" "$(run_fresh "$REPO")" ">> local-ci: green
+exit 0
+1"
+ok "no config: says only that, takes no slot" "$(run_fresh "$NOCFG")" \
+    "local-ci: no .pre-commit-config.yaml, no local CI
+exit 3"
+mkdir "$TMP/no-repo"
+ok "outside a repo: says only that, takes no slot" "$(run_fresh "$TMP/no-repo")" \
+    "local-ci: not in a git repo, no local CI
+exit 3"
 
 report
