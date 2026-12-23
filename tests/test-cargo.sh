@@ -96,6 +96,11 @@ if [ "$have_socket" = 1 ]; then
     run mutants --in-place
     ok "cargo-mutants and its builds run in the scope" "$(grep -c 'scoped=1' "$REALLOG")" 1
 
+    for sub in llvm-lines expand; do
+        run "$sub" --lib
+        ok "cargo $sub compiles in the scope" "$(grep -c 'scoped=1' "$REALLOG")" 1
+    done
+
     ( export CARGO_SCOPE_MEMORY_HIGH=3G CARGO_SCOPE_CPU_WEIGHT=50; run build )
     ok "MemoryHigh honors its env override" "$(grep -c 'MemoryHigh=3G' "$SDLOG")" 1
     ok "CPUWeight honors its env override" "$(grep -c 'CPUWeight=50' "$SDLOG")" 1

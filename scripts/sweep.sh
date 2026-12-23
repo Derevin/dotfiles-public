@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-declare -A interval_days=([qa-context]=7 [quality]=7 [test-bloat]=14)
+declare -A interval_days=([qa-context]=7 [quality]=7 [test-bloat]=14 [build-cost]=28)
+# A kind listed here runs only where a project tracks its marker at the repo root.
+declare -A opt_in_marker=([test-bloat]=.testsweep [build-cost]=.buildsweep)
 usage() {
     local -a kinds
     local IFS='|'
@@ -74,16 +76,16 @@ checkout_path() {
 }
 
 opted_in() (
-    [[ $2 == test-bloat ]] || return 0
+    local marker=${opt_in_marker[$2]:-} tracked
+    [[ -n $marker ]] || return 0
     exec {lock}>&-
     cd -- "$1" || return 1
-    local tracked
     # When Git fails here, the clean-branch check fails too and reports the checkout.
-    tracked=$(git ls-files -- .testsweep) || return 0
+    tracked=$(git ls-files -- "$marker") || return 0
     [[ -n $tracked ]]
 )
 
-needs_clean_default_branch() { [[ $1 == quality || $1 == test-bloat ]]; }
+needs_clean_default_branch() { [[ $1 == quality || $1 == test-bloat || $1 == build-cost ]]; }
 
 on_clean_default_branch() (
     exec {lock}>&-
@@ -208,6 +210,7 @@ run_sweep() (
         qa-context) prompt="/qa-context $project --file" ;;
         quality) prompt="/quality-sweep $project" ;;
         test-bloat) prompt="/test-bloat-sweep $project" ;;
+        build-cost) prompt="/build-cost-sweep $project" ;;
     esac
     IFS= read -r session_id < /proc/sys/kernel/random/uuid
     start=$SECONDS
@@ -246,7 +249,7 @@ if [[ $# == 2 ]]; then
         exit 1
     fi
     if ! opted_in "$checkout" "$2"; then
-        printf 'sweep: %s requires a tracked .testsweep at %s\n' "$2" "$checkout" >&2
+        printf 'sweep: %s requires a tracked %s at %s\n' "$2" "${opt_in_marker[$2]}" "$checkout" >&2
         exit 1
     fi
     if needs_clean_default_branch "$2" && ! on_clean_default_branch "$checkout"; then

@@ -42,6 +42,7 @@ COMMON = [
     ("claude/skills/qa-context", ".claude/skills/qa-context"),
     ("claude/skills/quality-sweep", ".claude/skills/quality-sweep"),
     ("claude/skills/test-bloat-sweep", ".claude/skills/test-bloat-sweep"),
+    ("claude/skills/build-cost-sweep", ".claude/skills/build-cost-sweep"),
     ("claude/skills/scout", ".claude/skills/scout"),
     ("claude/agents", ".claude/agents"),
     ("claude/commands", ".claude/commands"),

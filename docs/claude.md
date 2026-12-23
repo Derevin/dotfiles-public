@@ -107,9 +107,20 @@ old one did. An empty file means breaking the code by hand. The sweep needs a
 clean default branch, inventories the tests of up to three areas and files at
 most one "Rebuild tests" task per run. It never rewrites tests itself.
 
+A `build-cost` sweep, due 28 days after its last run, looks for the project's
+own functions and macros that make its build slow. It is Rust only and covers
+only projects that opt in with a tracked `.buildsweep` at the repo root. The
+file names the build targets to measure, one per line, each as cargo's flags for
+it (`--lib`, `--test all`, `--lib --profile test`), with `#` comments; no target
+lines means `--lib`. The sweep needs a clean default branch. It compiles in
+`~/.cache/sweep-build-cost/<project>`, a scratch directory it keeps between
+runs, and installs `cargo-llvm-lines` and `cargo-expand` itself if they are
+missing. It files at most three "Trim build cost" tasks per run and never edits
+code itself.
+
 `~/repos/context/<project>/SWEEPS.md` records finished runs and drives
-quality module rotation and `test-bloat` area ranking. Findings go to the
-project's task queue. Run output goes to
+quality module rotation, `test-bloat` area ranking and `build-cost` hotspot
+ranking. Findings go to the project's task queue. Run output goes to
 `~/.local/state/sweeps/<project>-<kind>-<date>.log`.
 The runner records failures and skips in `runner.log` there. Each run's
 verdict, duration and Claude token counts go in `runs.log`.
@@ -118,8 +129,9 @@ A tracked `.nosweep` file opts its directory and everything below it out of
 every kind. Put the reason in the file.
 
 Use `just sweep <project> <kind>` or `sweep.sh <project> <kind>` to force
-`qa-context`, `quality` or `test-bloat`. Forced runs bypass scheduling and
-usage gates, but not the `.testsweep` opt-in or the clean default branch.
+`qa-context`, `quality`, `test-bloat` or `build-cost`. Forced runs bypass
+scheduling and usage gates, but not the `.testsweep` or `.buildsweep` opt-in or
+the clean default branch.
 
 ## Discovered tasks
 
