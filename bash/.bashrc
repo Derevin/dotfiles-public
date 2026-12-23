@@ -2,15 +2,26 @@
 # VSCode CMake extension see these variables in non-interactive shells)
 [[ -f ~/.bashrc.local ]] && . ~/.bashrc.local
 
-# Local scripts
-[[ -d ~/.local/bin ]] && [[ ":$PATH:" != *":$HOME/.local/bin:"* ]] && PATH="$HOME/.local/bin:$PATH"
+# Rust (rustup)
+[[ -f ~/.cargo/env ]] && . ~/.cargo/env
+
+# Local scripts. Moved to the front even when inherited, since a parent shell may
+# have ~/.cargo/bin ahead and the cargo wrapper in here must win over rustup's.
+if [[ -d ~/.local/bin ]]; then
+    _path=":$PATH:"
+    # Adjacent duplicates share a colon, so one pass can leave an entry behind.
+    while [[ $_path == *":$HOME/.local/bin:"* ]]; do
+        _path=${_path//":$HOME/.local/bin:"/:}
+    done
+    _path=${_path#:}
+    _path=${_path%:}
+    PATH="$HOME/.local/bin${_path:+:$_path}"
+    unset _path
+fi
 
 # Editor
 export EDITOR=micro
 export VISUAL=micro
-
-# Rust (rustup)
-[[ -f ~/.cargo/env ]] && . ~/.cargo/env
 
 # If not running interactively, don't do anything
 case $- in
