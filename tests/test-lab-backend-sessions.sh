@@ -16,8 +16,9 @@ TMP=$(mktemp -d)
 PIDS=()
 cleanup() {
     if [ "${#PIDS[@]}" -ne 0 ]; then
-        kill -KILL "${PIDS[@]}" 2>/dev/null || true
-        wait "${PIDS[@]}" 2>/dev/null || true
+        # Each is a setsid group leader, so its group holds any descendants. The
+        # bare pid covers one that hasn't reached setsid yet.
+        kill -KILL -- "${PIDS[@]}" "${PIDS[@]/#/-}" 2>/dev/null || true
     fi
     rm -rf "$TMP"
 }
@@ -176,32 +177,34 @@ ok "Coder claim copies the conversation under the claimed name and label" \
 # An attach can start a daemon with the pane tag. Its tagged worker and
 # untagged intermediary both belong to the daemon; the tagged attach client
 # and shell have to go. Only these test processes carry the generated tag.
+#
+# Cleanup spares anything below a Claude daemon, and this test may itself run
+# below one, so each fixture is orphaned out of the test's process tree.
 tag="%${BASHPID}$RANDOM"
+orphan() { # <cmd...>: prints the pid. Call as $(orphan ...), whose exit orphans it.
+    LAB_PANE_ID="$tag" setsid "$@" >/dev/null 2>&1 &
+    echo "$!"
+}
 cat > "$TMP/daemon" <<'STUB'
 #!/usr/bin/env bash
 env -u LAB_PANE_ID bash -c 'LAB_PANE_ID=$1 sleep 60 & echo $! > "$FIXTURE/worker.pid"; wait' _ "$LAB_PANE_ID" &
-echo "$!" > "$FIXTURE/intermediary.pid"
 wait
 STUB
-LAB_PANE_ID="$tag" bash "$TMP/daemon" daemon run &
-daemon=$!
-LAB_PANE_ID="$tag" sleep 60 &
-shell=$!
-LAB_PANE_ID="$tag" bash -c 'exec -a claude sleep 60' &
-client=$!
-LAB_PANE_ID="$tag" bash -c 'exec -a "claude bg-spare" sleep 60' &
-adopted=$!
+shell=$(orphan sleep 60)
+client=$(orphan bash -c 'exec -a claude sleep 60')
+adopted=$(orphan bash -c 'exec -a "claude bg-spare" sleep 60')
+daemon=$(orphan bash "$TMP/daemon" daemon run)
 PIDS+=("$daemon" "$shell" "$client" "$adopted")
 for _ in $(seq 1 50); do
     [ -s "$TMP/worker.pid" ] && break
     sleep 0.02
 done
 read -r worker < "$TMP/worker.pid"
-read -r intermediary < "$TMP/intermediary.pid"
-PIDS+=("$worker" "$intermediary")
 
 lab-cleanup.sh dlab-tmp1 "$tag"
-alive() { kill -0 "$1" 2>/dev/null && echo alive || echo gone; }
+# A killed orphan is a zombie until init reaps it: kill -0 still finds it, but
+# its cmdline is empty.
+alive() { grep -qa . "/proc/$1/cmdline" 2>/dev/null && echo alive || echo gone; }
 ok "pane cleanup reaps the shell and client and skips the daemon and workers" \
     "$(alive "$shell")|$(alive "$client")|$(alive "$daemon")|$(alive "$worker")|$(alive "$adopted")" \
     'gone|gone|alive|alive|alive'
