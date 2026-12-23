@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() { echo 'Usage: context-commit.sh [--project NAME | --tiers | --scouting] "<message>"'; }
+usage() { echo 'Usage: context-commit.sh [--project NAME | --tiers] "<message>"'; }
 
 if [[ "${1:-}" == "--help" ]]; then
-    echo "Commit every pending edit in the project's directory (fine if that includes another session's edits or an earlier commit already took yours) or a root record (TIERS.md, SCOUTING.md), and publish pending commits."
+    echo "Commit every pending edit in the project's directory (fine if that includes another session's edits or an earlier commit already took yours) or the root record TIERS.md, and publish pending commits."
     usage
     exit 0
 fi
 
-if [[ ${1:-} == --tiers || ${1:-} == --scouting ]]; then
+if [[ ${1:-} == --tiers ]]; then
     [[ $# == 2 ]] || { usage >&2; exit 1; }
-    [[ $1 == --tiers ]] && path=TIERS.md || path=SCOUTING.md
+    path=TIERS.md
     shift
 else
     if [[ ${1:-} == --project ]]; then
@@ -19,7 +19,7 @@ else
         project=$2
         shift 2
     else
-        [[ $# == 1 ]] || { usage >&2; exit 1; }
+        [[ $# == 1 && $1 != -* ]] || { usage >&2; exit 1; }
         project=$(find-project.sh)
     fi
 

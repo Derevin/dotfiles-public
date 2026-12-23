@@ -156,26 +156,32 @@ ok "Tier scope refuses a directory at the record path" \
     "$status|$(contains 'TIERS.md must be a file')|$(published log -1 --format=%s)|$(store_git status --short)" \
     '1|yes|Seed|?? TIERS.md/'
 
+fixture scouting-flag
+echo ledger > "$store/SCOUTING.md"
+invoke context-commit.sh --scouting 'Scouting: record run'
+ok "Commit has no scouting flag" \
+    "$status|$(contains 'Usage:')|$(contains '--scouting')|$(published log -1 --format=%s)|$(store_git status --short)" \
+    '1|yes|no|Seed|?? SCOUTING.md'
+
+fixture lone-flag
+echo local > "$store/alpha/GLOSSARY.md"
+invoke context-commit.sh --scouting
+removed="$status|$(contains 'Usage:')"
+invoke context-commit.sh --bogus
+ok "A lone unknown flag is refused, not taken as the commit message" \
+    "$removed|$status|$(contains 'Usage:')|$(published log -1 --format=%s)|$(store_git status --short)" \
+    '1|yes|1|yes|Seed| M alpha/GLOSSARY.md'
+
 fixture scouting
 echo staged > "$store/alpha/GLOSSARY.md"
 store_git add alpha
 echo override > "$store/TIERS.md"
-echo ledger > "$store/SCOUTING.md"
-invoke context-commit.sh --scouting 'Scouting: record run'
-ok "Scouting ledger commit publishes only its root record" \
+mkdir "$store/scouting"
+echo run > "$store/scouting/0001-x.md"
+invoke context-commit.sh --project scouting 'scouting: run — x'
+ok "The first scouting record publishes alone" \
     "$status|$(published log -1 --format=%s)|$(published show --format= --name-only HEAD)|$(store_git status --short)" \
-    $'0|Scouting: record run|SCOUTING.md|M  alpha/GLOSSARY.md\n?? TIERS.md'
-ok "Scouting ledger commit skips the no-pending-edits notice" "$(contains "$notice_prefix")" no
-invoke context-commit.sh --scouting Retry
-ok "Scouting retry succeeds without a no-pending-edits notice" "$status|$(contains "$notice_prefix")" '0|no'
-
-fixture scouting-directory
-mkdir "$store/SCOUTING.md"
-echo unrelated > "$store/SCOUTING.md/draft.md"
-invoke context-commit.sh --scouting 'Scouting: record run'
-ok "Scouting scope refuses a directory at the record path" \
-    "$status|$(contains 'SCOUTING.md must be a file')|$(published log -1 --format=%s)|$(store_git status --short)" \
-    '1|yes|Seed|?? SCOUTING.md/'
+    $'0|scouting: run — x|scouting/0001-x.md|M  alpha/GLOSSARY.md\n?? TIERS.md'
 
 fixture retry
 printf '#!/bin/sh\necho rejected >&2\nexit 1\n' > "$remote/hooks/pre-receive"

@@ -18,10 +18,6 @@ You MAY read these to check overlap, read-only: {{SETUP_PATHS}}
 
 {{PROJECTS}}
 
-## Standing context
-
-{{STANDING}}
-
 ## Already rejected
 
 Re-offer one only with a reason its rejection doesn't cover, and name that reason.

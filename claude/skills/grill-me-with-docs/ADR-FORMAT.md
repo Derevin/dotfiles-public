@@ -2,7 +2,9 @@
 
 ADRs live in `~/repos/context/<project>/adr/` (single-context) or `~/repos/context/<project>/<context>/adr/` (per-context, when split). Sequential numbering: `0001-slug.md`, `0002-slug.md`, etc.
 
-Create the `adr/` directory lazily — only when the first ADR is needed.
+Create the directory lazily — only when its first file is needed.
+
+The records of `/scout` runs are ADRs too, with a few differences: see [Scouting records](#scouting-records).
 
 ## Template
 
@@ -24,7 +26,7 @@ Only include these when they add genuine value. Most ADRs won't need them.
 
 ## Numbering
 
-Scan the relevant `adr/` dir for the highest existing number and increment by one.
+Scan the relevant dir for the highest existing number and increment by one.
 
 ## When to offer an ADR
 
@@ -45,3 +47,41 @@ If a decision is easy to reverse, skip it — you'll just reverse it. If it's no
 - **Deliberate deviations from the obvious path.** "We're using manual SQL instead of an ORM because X." Anything where a reasonable reader would assume the opposite. These stop the next engineer from "fixing" something that was deliberate.
 - **Constraints not visible in the code.** "We can't use AWS because of compliance requirements." "Response times must be under 200ms because of the partner API contract."
 - **Rejected alternatives when the rejection is non-obvious.** If you considered GraphQL and picked REST for subtle reasons, record it — otherwise someone will suggest GraphQL again in six months.
+
+## Scouting records
+
+A scouting record is the account of one `/scout` run. A later run uses the records like ADRs: it opens the ones whose file names match its topic and greps the rest. They differ from ADRs only in:
+
+- **Location.** `~/repos/context/scouting/`, beside the project dirs, belonging to no project.
+- **Bar.** None: every run gets a record.
+- **Content.** The run's sources and what became of each offer, per this template:
+
+  ```md
+  # {Focus of the run}
+
+  {YYYY-MM-DD} · {N} sources
+
+  ## Sources
+  {every source scouted, by name or URL}
+
+  ## Adopted
+  - {offer} → {project} "{task title}" {follow-ups: priority, measured numbers, task canceled, …}
+
+  ## Rejected
+  - {offer} — {the user's reason}
+
+  ## Not picked
+  ## Dropped before offering
+  ## Measured
+  ```
+
+  The last three sections appear only when the run has something for them.
+- **Superseding.** `superseded by NNNN` goes at the end of one offer's line, not on the file. A later run that overturns an earlier outcome (adopts a rejected offer, replaces an adopted one) marks that line in the old record and carries the new outcome in its own.
+
+The slug names the topic, never the date.
+
+Follow-ups to a run's own offers (task filed or canceled, numbers measured) are edits to its record in place.
+
+What the user reveals about how they work during a run: a rule for one project goes into `~/repos/context/<project>/`, as a glossary entry or as an ADR that clears the bar — never into the code repo's `CLAUDE.md`, which may be shared with collaborators. Anything else, a project rule that fits neither form included, stays in the record beside the offer it was about, usually as the rejection reason. Word it no broader than the user did.
+
+Publish a record with `context-commit.sh --project scouting "scouting: run — <slug>"`.
