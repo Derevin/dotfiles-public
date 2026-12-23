@@ -41,6 +41,8 @@ outliving any pane that shows it.
 - Legacy fixtures can be attached to and dropped but never claimed — no task.
 - Alt+Home opens the M-j popup on the `attach` recipe's lab picker, which tags
   each claimed lab with its task's status.
+- Alt+i opens the task of the pane's lab in a popup editor. `taskania edit` commits
+  and pushes the edit once the popup closes; the status line shows the result.
 - Alt+End drops the lab in the current pane through `lab-drop.sh --finished`,
   which also refuses a lab whose task isn't done or canceled: anonymous, groomed
   and deleted-task labs stay. The status line shows the result or the refusal.

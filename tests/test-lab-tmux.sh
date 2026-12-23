@@ -300,6 +300,43 @@ ok "Alt+End reports the drop" "$(grep -c "dropped $T" "$TMP/end.out")" 1
 press_end "$PE"
 ok "Alt+End in a pane with no lab says so" "$(grep -c 'No lab in this pane' "$TMP/end.out")" 1
 
+# --- Alt+i edits the task of the pane's lab -----------------------------------
+# A control-mode client shows no popup, so the stub records the editor it was
+# handed instead of running it.
+cat > "$HOME/.local/bin/taskania" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|' "$PWD" "$*" "$VISUAL" > "$HOME/taskania.log"
+echo "first line"
+echo "--- Edited: widget/N302-tune.md ---"
+STUB
+chmod +x "$HOME/.local/bin/taskania"
+sed -n '/^bind -n M-i /,/^}$/p' "$SCRIPT_DIR/../tmux/.tmux.conf" > "$TMP/edit.conf"
+tmux source-file "$TMP/edit.conf"
+press_edit() {
+    tmux select-window -t "$1"
+    tmux select-pane -t "$1"
+    : > "$TMP/edit.out"
+    rm -f "$HOME/taskania.log"
+    (echo "send-keys -K M-i"; wait_for grep -q '^%message' "$TMP/edit.out") |
+        tmux -C attach -t t: > "$TMP/edit.out" 2>&1
+}
+T=hlab-302-tune
+q -C "$TMP/Widget" worktree add --detach "$TMP/Widget-$T" origin/main
+PI=$(new_pane)
+lab-attach.sh --pane "$PI" "$T" >/dev/null 2>&1
+wait_for attached "$T"
+press_edit "$PI"
+IFS='|' read -r cwd args editor _ <<< "$(cat "$HOME/taskania.log" 2>/dev/null)"
+ok "Alt+i edits the lab's task from the lab's checkout" "$cwd|$args" "$TMP/Widget-$T|edit 302"
+ok "Alt+i's editor is a popup on the popup server" \
+    "$(grep -c '^tmux display-popup .* -E tmux -L popup .* new-session micro-session.sh' <<< "$editor")" 1
+ok "Alt+i reports the outcome" \
+    "$(grep -c '^%message --- Edited: widget/N302-tune.md ---' "$TMP/edit.out")" 1
+tmux set-option -pt "$PI" @lab hlab-tmp4
+press_edit "$PI"
+ok "Alt+i in an anonymous lab says it has no task" "$(grep -c 'No task in this pane' "$TMP/edit.out")" 1
+ok "Alt+i in an anonymous lab opens nothing" "$(yn test -e "$HOME/taskania.log")" n
+
 # --- a relaunch resumes the recorded effort -----------------------------------
 # --continue is what every relaunch passes; a fresh attach ignores the record. A
 # relaunch that finds its session stopped and gone copies the conversation, so
