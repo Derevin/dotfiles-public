@@ -274,12 +274,13 @@ chmod +x "$HOME/.local/bin/lab-drop.sh"
 tmux set-environment -g LAB_TASKS_ROOT "$TMP/tasks"
 sed -n '/^bind -n M-End /,/^}$/p' "$SCRIPT_DIR/../tmux/.tmux.conf" > "$TMP/end.conf"
 tmux source-file "$TMP/end.conf"
+end_reported() { grep '^%message' "$TMP/end.out" | grep -qv 'Dropping '; }
 press_end() {
     tmux select-window -t "$1"
     tmux select-pane -t "$1"
     : > "$TMP/end.out"
     # The client stays until the outcome reaches its status line.
-    (echo "send-keys -K M-End"; wait_for grep -q '^%message' "$TMP/end.out") |
+    (echo "send-keys -K M-End"; wait_for end_reported) |
         tmux -C attach -t t: > "$TMP/end.out" 2>&1
 }
 printf '# Tidy\n' > "$TMP/tasks/widget/active/N301-tidy.md"
@@ -291,6 +292,8 @@ wait_for attached "$T"
 press_end "$PE"
 ok "Alt+End says why an active task's lab stays" \
     "$(grep -c "$T is attached to a task in active/" "$TMP/end.out")" 1
+ok "Alt+End acknowledges the press before the outcome" \
+    "$(grep -m1 '^%message' "$TMP/end.out" | grep -c "Dropping $T")" 1
 ok "Alt+End leaves an active task's lab" "$(yn gone "$T")$(yn tagged "$PE" "$T")" ny
 mv "$TMP/tasks/widget/active/N301-tidy.md" "$TMP/tasks/widget/done/"
 press_end "$PE"
