@@ -3,7 +3,8 @@
 # repo), by default only those no pane shows yet — none tagged @lab with it on
 # the main tmux server. ctrl-a toggles to every lab, attached ones marked. Opens
 # on every lab when each is attached already, rather than on an empty list.
-# A claimed lab's row carries its task's status, e.g. (active).
+# A claimed lab's row carries its task's status, e.g. (active), and rows sort by
+# it, live work nearest the prompt and stale tasks farthest.
 #
 # Any @lab pane counts, so a lab shown only in an inflight window's shell is
 # attached too.
@@ -26,19 +27,36 @@ SELF=$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")
 
 is_attached() { grep -qxF -- "$1" "$2/attached"; }
 
-# task_state <lab> — set TASK_STATE to the status of the lab's task, empty for a
-# lab without one. A variable, not stdout: lab_resolve caches the project per
-# process, which a command substitution would throw away for every lab.
+# task_state <lab> — set TASK_STATE to the status of the lab's task and TASK_FILE
+# to its filename, both empty for a lab without one. Variables, not stdout:
+# lab_resolve caches the project per process, which a command substitution would
+# throw away for every lab.
 task_state() {
     local id path rc=0
-    TASK_STATE=""
+    TASK_STATE="" TASK_FILE=""
     id=$(lab_task_id "$1") || return 0
     lab_resolve "$1" 2>/dev/null || { TASK_STATE="unknown project"; return 0; }
     path=$(lab_task_find "$LAB_PROJECT" "$id" todo planning planned active stale done canceled 2>/dev/null) || rc=$?
     case "$rc" in
-        0) path=${path%/*}; TASK_STATE=${path##*/} ;;
+        0) TASK_FILE=${path##*/}; path=${path%/*}; TASK_STATE=${path##*/} ;;
         2) TASK_STATE="ambiguous task" ;;
         *) TASK_STATE="task not found" ;;
+    esac
+}
+
+# state_rank <state> — set STATE_RANK, the row order. Taskania's section order,
+# except stale goes last: there it sits above todo.
+state_rank() {
+    case "$1" in
+        active)   STATE_RANK=0 ;;
+        planned)  STATE_RANK=1 ;;
+        planning) STATE_RANK=2 ;;
+        "")       STATE_RANK=3 ;;
+        todo)     STATE_RANK=4 ;;
+        done)     STATE_RANK=5 ;;
+        canceled) STATE_RANK=6 ;;
+        stale)    STATE_RANK=8 ;;
+        *)        STATE_RANK=7 ;;   # no single task found
     esac
 }
 
@@ -54,8 +72,9 @@ init)
     { lab-list.sh --here 2>/dev/null || true; } | while read -r name; do
         [ -n "$name" ] || continue
         task_state "$name"
-        printf '%s\t%s\n' "$name" "$TASK_STATE"
-    done > "$STATE/labs"
+        state_rank "$TASK_STATE"
+        printf '%s\t%s\t%s\t%s\n' "$STATE_RANK" "$TASK_FILE" "$name" "$TASK_STATE"
+    done | LC_ALL=C sort -s -t $'\t' -k1,1n -k2,2 | cut -f3- > "$STATE/labs"
     # The M-j popup is a tmux server of its own; the panes that matter are the
     # main one's.
     { TMUX= tmux list-panes -a -F '#{@lab}' 2>/dev/null || true; } | sed '/^$/d' | sort -u > "$STATE/attached"

@@ -93,7 +93,7 @@ echo dlab-102-b > "$STUB_PANES"
 T="$TMP/t"; mkdir -p "$T"
 "$PICK" init "$T"
 ok "task state hides attached labs as before" "$(names "$T")" \
-    "hlab-101-a clab-103-c hlab-104-d hlab-105-e hlab-tmp1 dwt1 "
+    "hlab-101-a hlab-tmp1 dwt1 clab-103-c hlab-104-d hlab-105-e "
 ok "an active task shows" "$(note "$T" hlab-101-a)" "(active)"
 ok "a coder lab's finished task shows" "$(note "$T" clab-103-c)" "(done)"
 ok "a deleted task says so" "$(note "$T" hlab-104-d)" "(task not found)"
@@ -102,5 +102,24 @@ ok "an anonymous lab stays bare" "$(note "$T" hlab-tmp1)" ""
 ok "a legacy fixture stays bare" "$(note "$T" dwt1)" ""
 "$PICK" toggle "$T"
 ok "an attached lab shows its state too" "$(note "$T" dlab-102-b)" "(planning, attached)"
+
+# Ids run against the wanted order throughout, so a sort by name fails.
+mkdir -p "$LAB_TASKS_ROOT/proj"/{todo,planned,stale,canceled}
+: > "$LAB_TASKS_ROOT/proj/stale/H201-a.md"
+: > "$LAB_TASKS_ROOT/proj/canceled/H202-b.md"
+: > "$LAB_TASKS_ROOT/proj/done/H203-c.md"
+: > "$LAB_TASKS_ROOT/proj/todo/H204-d.md"
+: > "$LAB_TASKS_ROOT/proj/planning/H205-e.md"
+: > "$LAB_TASKS_ROOT/proj/planned/H206-f.md"
+: > "$LAB_TASKS_ROOT/proj/active/N207-g.md"
+: > "$LAB_TASKS_ROOT/proj/active/H208-h.md"
+printf '%s\n' hlab-200-x hlab-201-a hlab-202-b hlab-203-c hlab-204-d hlab-205-e \
+    hlab-206-f hlab-207-g hlab-208-h hlab-tmp1 > "$STUB_LABS"
+mkdir -p "$TMP"/proj-hlab-{200-x,201-a,202-b,203-c,204-d,205-e,206-f,207-g,208-h}
+: > "$STUB_PANES"
+O="$TMP/o"; mkdir -p "$O"
+"$PICK" init "$O"
+ok "labs order by task status then priority, stale last" "$(names "$O")" \
+    "hlab-208-h hlab-207-g hlab-206-f hlab-205-e hlab-tmp1 hlab-204-d hlab-203-c hlab-202-b hlab-200-x hlab-201-a "
 
 report
