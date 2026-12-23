@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-declare -A interval_days=([qa-context]=7 [quality]=7)
+declare -A interval_days=([qa-context]=7 [quality]=7 [test-bloat]=14)
 usage() {
     local -a kinds
     local IFS='|'
@@ -72,6 +72,18 @@ checkout_path() {
     path=$(lab_conf_key "$key" CHECKOUT)
     printf '%s\n' "${path:-$HOME/repos/$1}"
 }
+
+opted_in() (
+    [[ $2 == test-bloat ]] || return 0
+    exec {lock}>&-
+    cd -- "$1" || return 1
+    local tracked
+    # When Git fails here, the clean-branch check fails too and reports the checkout.
+    tracked=$(git ls-files -- .testsweep) || return 0
+    [[ -n $tracked ]]
+)
+
+needs_clean_default_branch() { [[ $1 == quality || $1 == test-bloat ]]; }
 
 on_clean_default_branch() (
     exec {lock}>&-
@@ -195,6 +207,7 @@ run_sweep() (
     case $kind in
         qa-context) prompt="/qa-context $project --file" ;;
         quality) prompt="/quality-sweep $project" ;;
+        test-bloat) prompt="/test-bloat-sweep $project" ;;
     esac
     IFS= read -r session_id < /proc/sys/kernel/random/uuid
     start=$SECONDS
@@ -232,8 +245,12 @@ if [[ $# == 2 ]]; then
         printf 'sweep: no checkout at %s\n' "$checkout" >&2
         exit 1
     fi
-    if [[ $2 == quality ]] && ! on_clean_default_branch "$checkout"; then
-        printf 'sweep: quality requires a clean default branch at %s\n' "$checkout" >&2
+    if ! opted_in "$checkout" "$2"; then
+        printf 'sweep: %s requires a tracked .testsweep at %s\n' "$2" "$checkout" >&2
+        exit 1
+    fi
+    if needs_clean_default_branch "$2" && ! on_clean_default_branch "$checkout"; then
+        printf 'sweep: %s requires a clean default branch at %s\n' "$2" "$checkout" >&2
         exit 1
     fi
     context-sync.sh {lock}>&-
@@ -265,6 +282,7 @@ while :; do
                 END { print (latest ? latest : "0000-00-00") }
             ' <<< "$entries" {lock}>&-)
             [[ $last > ${cutoffs[$kind]} ]] && continue
+            opted_in "$checkout" "$kind" || continue
             if [[ $last != 0000-00-00 ]]; then
                 count=$(filed_tasks_open "$project" "$kind" "$entries" {lock}>&-)
                 if (( count >= 2 )); then
@@ -284,8 +302,8 @@ while :; do
     while read -r _ project kind; do
         tried["$project $kind"]=1
         checkout=$(checkout_path "$project" {lock}>&-)
-        if [[ $kind == quality ]] && ! on_clean_default_branch "$checkout"; then
-            note "skip quality $project: $checkout is not a clean default branch"
+        if needs_clean_default_branch "$kind" && ! on_clean_default_branch "$checkout"; then
+            note "skip $kind $project: $checkout is not a clean default branch"
             continue
         fi
         # A conditional call would disable errexit inside run_sweep.

@@ -34,6 +34,8 @@ TODAY=$(date +%F)
 SIX_DAYS=$(date -d '6 days ago' +%F)
 SEVEN_DAYS=$(date -d '7 days ago' +%F)
 NINE_DAYS=$(date -d '9 days ago' +%F)
+THIRTEEN_DAYS=$(date -d '13 days ago' +%F)
+FOURTEEN_DAYS=$(date -d '14 days ago' +%F)
 
 mkdir -p "$TMP/bin" "$TASKS_ROOT" "$XDG_RUNTIME_DIR" "$HOME/.cache" "$(dirname "$CONF")" \
     "$STORE"/{alpha,beta,ghost} "$HOME/repos/alpha" "$TMP/beta checkout" "$DOTFILES"
@@ -127,7 +129,7 @@ set -eu
 [[ $1 == -p ]]
 read -r skill project flag _ <<< "$2"
 kind=${skill#/}
-[[ $kind != quality-sweep ]] || kind=quality
+[[ $kind != *-sweep ]] || kind=${kind%-sweep}
 sweep_dir=$SWEEP_TEST_DIR
 mode=${SWEEP_TEST_MODE:-}
 [[ -z ${SWEEP_TEST_KIND:-} || $kind == "$SWEEP_TEST_KIND" ]] || mode=
@@ -181,8 +183,12 @@ EOF
 chmod +x "$TMP/bin/"{sweep.sh,context-sync.sh,taskania,fable-usage.sh,claude-update.sh,ssh,claude} "$DOTFILES/dotfiles_install.py"
 
 add_ledger_line() {
-    local day=$1 kind=$2 project=$3 detail='modules: src, tests'
-    [[ $kind != qa-context ]] || detail='commits: glossary rules (4), superseded ADRs (1)'
+    local day=$1 kind=$2 project=$3 detail
+    case $kind in
+        quality) detail='modules: src, tests' ;;
+        qa-context) detail='commits: glossary rules (4), superseded ADRs (1)' ;;
+        test-bloat) detail='area: src (1200 lines)' ;;
+    esac
     printf -- '- %s %s — %s — filed: %s\n' "$day" "$kind" "$detail" "${4:-none}" >> "$STORE/$project/SWEEPS.md"
 }
 
@@ -400,6 +406,104 @@ if command -v just >/dev/null; then
     ok "just sweep forces the requested pair" "$rc:$(runs)" "0:/qa-context alpha"
 fi
 
+opt_in() (
+    cd "$HOME/repos/alpha" && : > .testsweep && git add .testsweep && git commit -qm 'Opt in'
+)
+opt_out() (
+    cd "$HOME/repos/alpha" && git rm -q .testsweep && git commit -qm 'Opt out'
+)
+only_test_bloat_due() {
+    reset_runs
+    add_ledger_line "$TODAY" qa-context alpha
+    add_ledger_line "$TODAY" quality alpha
+}
+
+only_test_bloat_due
+add_ledger_line "$FOURTEEN_DAYS" test-bloat alpha 'N108, U109'
+add_task todo N108-first
+add_task stale U109-second
+result=
+for marker in absent untracked tracked; do
+    case $marker in
+        untracked) : > "$HOME/repos/alpha/.testsweep" ;;
+        tracked) opt_in ;;
+    esac
+    rm -f "$STATE/runner.log" "$TMP/task-list"
+    rc=0
+    "$SWEEP" || rc=$?
+    result+="$marker $rc:$(runs):$([[ -e $TMP/task-list ]] && echo listed):$(sed 's/.* sweep: //' "$STATE/runner.log")"$'\n'
+done
+ok "a due, capped test-bloat pair is silently absent until .testsweep is tracked" "$result" \
+    $'absent 0:::\nuntracked 0:::\ntracked 0::listed:skip test-bloat alpha: 2 filed tasks open\n'
+
+result=
+for day in "$THIRTEEN_DAYS" "$FOURTEEN_DAYS"; do
+    only_test_bloat_due
+    add_ledger_line "$day" test-bloat alpha
+    rc=0
+    "$SWEEP" || rc=$?
+    result+="$rc:$(runs);"
+done
+ok "test-bloat is due at fourteen days, not thirteen" "$result" "0:;0:/test-bloat-sweep alpha;"
+
+reset_runs
+run_and_check "an empty tracked .testsweep adds the never-run test-bloat pair" \
+    $'0:/qa-context alpha\n/quality-sweep alpha\n/test-bloat-sweep alpha'
+
+for state in dirty off-default; do
+    if [[ $state == dirty ]]; then
+        printf 'dirty\n' > "$HOME/repos/alpha/dirty"
+    else
+        (cd "$HOME/repos/alpha" && git switch -qc bloat-topic)
+    fi
+    reset_runs
+    add_ledger_line "$SEVEN_DAYS" qa-context alpha
+    add_ledger_line "$TODAY" quality alpha
+    rc=0
+    "$SWEEP" || rc=$?
+    ok "test-bloat skips a checkout that is $state with a note and the launch goes on" \
+        "$rc:$(runs):$(sed 's/.* sweep: //' "$STATE/runner.log")" \
+        "0:/qa-context alpha:skip test-bloat alpha: $HOME/repos/alpha is not a clean default branch"
+    : > "$CLAUDE_STUB_DIR/claude.log"
+    run_and_check "forced test-bloat refuses a checkout that is $state" "1:" alpha test-bloat
+    ok "the forced refusal names test-bloat when the checkout is $state" "$(cat "$TMP/runner.out")" \
+        "sweep: test-bloat requires a clean default branch at $HOME/repos/alpha"
+    if [[ $state == dirty ]]; then
+        rm "$HOME/repos/alpha/dirty"
+    else
+        (cd "$HOME/repos/alpha" && git switch -q main)
+    fi
+done
+
+only_test_bloat_due
+cp "$HOME/repos/alpha/.git/index" "$TMP/alpha-index"
+printf 'broken' > "$HOME/repos/alpha/.git/index"
+"$SWEEP"
+"$SWEEP" alpha test-bloat 2> "$TMP/runner.out"
+ok "a checkout Git can't read is reported, not taken for one without .testsweep" \
+    "$(runs):$(grep -c 'skip test-bloat alpha: .* is not a clean default branch' "$STATE/runner.log"):$(grep -c 'requires a clean default branch' "$TMP/runner.out")" \
+    ":1:1"
+cp "$TMP/alpha-index" "$HOME/repos/alpha/.git/index"
+
+reset_runs
+printf '{"limits":[{"kind":"weekly_all","percent":85,"resets_at":null}]}\n' > "$USAGE"
+add_ledger_line "$TODAY" test-bloat alpha 'N108, U109'
+add_task todo N108-first
+add_task stale U109-second
+run_and_check "force runs a recent, capped test-bloat pair over the usage gate" "0:/test-bloat-sweep alpha" alpha test-bloat
+opt_out
+
+for marker in absent untracked; do
+    [[ $marker == absent ]] || : > "$HOME/repos/alpha/.testsweep"
+    reset_runs
+    rm -f "$TMP/context-synced"
+    run_and_check "forced test-bloat refuses an $marker marker" "1:" alpha test-bloat
+    ok "the refusal of an $marker marker says what is missing, before the context refresh" \
+        "$(cat "$TMP/runner.out"):$([[ -e $TMP/context-synced ]] && echo refreshed)" \
+        "sweep: test-bloat requires a tracked .testsweep at $HOME/repos/alpha:"
+done
+rm "$HOME/repos/alpha/.testsweep"
+
 reset_runs
 printf '{"limits":[{"kind":"weekly_all","percent":99,"resets_at":"2000-01-01T00:00:00Z"}]}\n' > "$USAGE"
 run_and_check "expired weekly window is treated as reset" $'0:/qa-context alpha\n/quality-sweep alpha'
@@ -543,9 +647,9 @@ ok "context refresh never inherits the sweep lock" "$(sort -u "$TMP/sync-lock-fd
 
 rc=0
 help=$(HOME="$TMP/help-home" "$SWEEP" --help 2>/dev/null) || rc=$?
-ok "help describes all due sweeps without creating state" \
-    "$rc:$(head -1 <<< "$help" | grep -c 'every due'):$(grep -c '^Usage:' <<< "$help"):$([[ ! -e $TMP/help-home ]] && echo empty)" \
-    "0:1:1:empty"
+ok "help describes all due sweeps and lists every kind without creating state" \
+    "$rc:$(head -1 <<< "$help" | grep -c 'every due'):$(grep '^Usage:' <<< "$help"):$([[ ! -e $TMP/help-home ]] && echo empty)" \
+    "0:1:Usage: sweep.sh [project qa-context|quality|test-bloat]:empty"
 
 if [[ -f $PUBLIC_DIR/../dotfiles_install.py ]]; then
     rc=0
@@ -563,6 +667,7 @@ expected = {
     ".config/dotfiles/sweeps.conf": root / "config/dotfiles/sweeps.conf",
     ".local/bin/sweep.sh": root / "public/scripts/sweep.sh",
     ".claude/skills/quality-sweep": root / "public/claude/skills/quality-sweep",
+    ".claude/skills/test-bloat-sweep": root / "public/claude/skills/test-bloat-sweep",
 }
 assert all(dst != ".config/dotfiles/sweeps.conf" for _, dst in public_layer.mappings())
 for base, src, dst in pub.merge_mappings([public_layer, private_layer]):
@@ -586,17 +691,25 @@ logs=$(awk '/^.*SWEEPS\.md.*records/ { on = 1 } on && !NF { exit } on' <<< "$doc
 ok "the schedule paragraph covers the loop, kind intervals and task cap, and the log paragraph names stats" \
     "$(grep -c 'every due sweep' <<< "$schedule"):$(grep -c 'each kind' <<< "$schedule"):$(grep -c 'two or more' <<< "$schedule"):$(grep -c 'runs\.log' <<< "$logs"):$(grep -c 'per day' <<< "$doc")" \
     "1:1:1:1:0"
+opt_in_doc=$(awk -v RS= '/`test-bloat`/ && /`\.testsweep`/' <<< "$doc")
+ok "one Sweeps paragraph covers test-bloat's opt-in, interval, proof method and limits" \
+    "$(for term in 'tracked `.testsweep`' '14 days' 'proof method' 'clean default branch' 'at most one' 'never rewrites'; do
+        [[ $(tr '\n' ' ' <<< "$opt_in_doc") == *"$term"* ]] || echo "missing: $term"
+    done)" ""
+ok "the force paragraph names test-bloat and .nosweep covers every kind" \
+    "$(awk -v RS= '/just sweep <project> <kind>/' <<< "$doc" | grep -c '`test-bloat`'):$(awk -v RS= '/`\.nosweep`/' <<< "$doc" | grep -c 'every kind')" \
+    "1:1"
 
 skill_step() {
     awk -v head="$2" '/^[0-9]+\. / { on = index($0, head) == 1 } on' "$PUBLIC_DIR/claude/skills/$1/SKILL.md"
 }
-ok "both sweep kinds skip directories marked .nosweep" \
-    "$(skill_step quality-sweep '2. **Pick' | grep -Fc '`.nosweep`'):$(skill_step qa-context '6. **Code contradictions' | grep -Fc '`.nosweep`')" \
-    "1:1"
+ok "every sweep kind skips directories marked .nosweep" \
+    "$(skill_step quality-sweep '2. **Pick' | grep -Fc '`.nosweep`'):$(skill_step qa-context '6. **Code contradictions' | grep -Fc '`.nosweep`'):$(skill_step test-bloat-sweep '2. **Areas' | grep -Fc '`.nosweep`')" \
+    "1:1:1"
 
 # Cap cases prove nothing on a line shape no sweep writes.
 ledger_shape() { sed -E 's/^- [^ ]+ //; s/: [^—]*/:/g'; }
-for pair in 'quality quality-sweep' 'qa-context qa-context'; do
+for pair in 'quality quality-sweep' 'qa-context qa-context' 'test-bloat test-bloat-sweep'; do
     read -r kind skill <<< "$pair"
     : > "$STORE/ghost/SWEEPS.md"
     add_ledger_line "$TODAY" "$kind" ghost U108

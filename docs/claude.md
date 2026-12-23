@@ -100,17 +100,26 @@ are open. Quality sweeps require a clean default branch. Before each run the
 runner refreshes usage and stops above 80% of the all-models weekly limit.
 It tries each sweep at most once per launch.
 
+A `test-bloat` sweep, due 14 days after its last run, covers only projects that
+opt in with a tracked `.testsweep` at the repo root. The file's text is the
+project's proof method: how to show that a rebuilt suite catches everything the
+old one did. An empty file means breaking the code by hand. The sweep needs a
+clean default branch, inventories the tests of up to three areas and files at
+most one "Rebuild tests" task per run. It never rewrites tests itself.
+
 `~/repos/context/<project>/SWEEPS.md` records finished runs and drives
-quality module rotation. Findings go to the project's task queue. Run
-output goes to `~/.local/state/sweeps/<project>-<kind>-<date>.log`.
+quality module rotation and `test-bloat` area ranking. Findings go to the
+project's task queue. Run output goes to
+`~/.local/state/sweeps/<project>-<kind>-<date>.log`.
 The runner records failures and skips in `runner.log` there. Each run's
 verdict, duration and Claude token counts go in `runs.log`.
 
 A tracked `.nosweep` file opts its directory and everything below it out of
-both kinds. Put the reason in the file.
+every kind. Put the reason in the file.
 
 Use `just sweep <project> <kind>` or `sweep.sh <project> <kind>` to force
-`qa-context` or `quality`. Forced runs bypass scheduling and usage gates.
+`qa-context`, `quality` or `test-bloat`. Forced runs bypass scheduling and
+usage gates, but not the `.testsweep` opt-in or the clean default branch.
 
 ## Discovered tasks
 
