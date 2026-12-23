@@ -73,7 +73,7 @@ capture_publish() {
 
 publish_result() {
     printf 'exit %s\n' "$rc"
-    sed -n -E '/^  (pushed|.*failed.*|remote unreachable|.*push manually)$/p; s/^error: failed to push .*/git push error/p' <<< "$out"
+    sed -n -E '/^  (pushed|up to date|.*failed.*|remote unreachable|.*push manually)$/p; s/^error: failed to push .*/git push error/p' <<< "$out"
 }
 
 reject_pushes() {
@@ -161,12 +161,10 @@ publish
 root=$(git commit-tree "HEAD:lib" -m "Restart")
 git push -q --force "$MIRROR" "$root:refs/heads/main"
 edit c.txt one
-worktrees=$(git worktree list --porcelain)
 publish
-ok "copies: cherry-pick publish exits zero" "$?" 0
+ok "copies: publish exits zero" "$?" 0
 ok "copies: mirror tip descends from the copy" "$(GIT_DIR="$MIRROR" git rev-parse 'main^')" "$root"
 ok "copies: published onto the copy" "$(git rev-parse HEAD:lib)" "$(mirror_tree)"
-ok "copies: cherry-pick worktree removed" "$(git worktree list --porcelain)" "$worktrees"
 contrib README.md contributed
 edit d.txt one
 ok "copies: ingested" "$(pull)" "super/lib: ingested"
@@ -181,10 +179,10 @@ publish
 ok "new branch: publish exits zero" "$?" 0
 ok "new branch: main holds the subtree tree" "$(mirror_tree)" "$(git rev-parse HEAD:lib)"
 
-for path in cherry-pick fast-forward new-branch; do
+for path in copies fast-forward new-branch; do
     setup "reject-$path"
     case "$path" in
-        cherry-pick)
+        copies)
             root=$(git commit-tree HEAD:lib -m "Restart")
             git push -q --force "$MIRROR" "$root:refs/heads/main"
             ;;
@@ -192,17 +190,14 @@ for path in cherry-pick fast-forward new-branch; do
     esac
     edit a.txt one
     before=$(mirror_tip)
-    worktrees=$(git worktree list --porcelain)
     reject_pushes
 
     capture_publish
-    ok "reject $path: failure, unchanged mirror and no leftover worktree" "$(publish_result)
-tip $(mirror_tip)
-$(git worktree list --porcelain)" "exit 1
+    ok "reject $path: failure and unchanged mirror" "$(publish_result)
+tip $(mirror_tip)" "exit 1
 git push error
   push failed
-tip $before
-$worktrees"
+tip $before"
 done
 
 cat > "$TMP/move-main" <<'HOOK'
@@ -269,14 +264,10 @@ tree $(git rev-parse HEAD:lib)"
 cat > "$TMP/publish-faults" <<'BASH_ENV'
 git() {
     case "$1" in
-        cherry-pick|push) printf '%s\n' "$1" >> "$calls" ;;
+        commit-tree|fetch|push|subtree) printf '%s\n' "$1" >> "$calls" ;;
     esac
     case "$fault:$1:${2:-}" in
-        fetch:fetch:--quiet|cherry-pick:cherry-pick:--quiet) return 1 ;;
-        worktree:worktree:add)
-            command git "$@"
-            return 1
-            ;;
+        fetch:fetch:--quiet|copy:commit-tree:*|split:subtree:*) return 1 ;;
         recheck:ls-remote:*) [[ ! -f "$calls" ]] || return 1 ;;
         fetch-head:fetch:--quiet)
             command git "$@" && command git fetch --quiet "$other_remote" main
@@ -288,53 +279,107 @@ git() {
     esac
     command git "$@"
 }
-
-cd() {
-    if [[ "$fault" == cd && "$1" == */subtree-push.* ]]; then return 1; fi
-    builtin cd "$@"
-}
 BASH_ENV
 
-for fault in fetch worktree cd cherry-pick recheck; do
+# restart — replace the mirror's history with one fresh commit of lib/, made in
+# the mirror so the superproject does not hold it.
+restart() {
+    git push -q "$MIRROR" HEAD:refs/heads/scratch
+    root=$(GIT_DIR="$MIRROR" git commit-tree scratch:lib -m "Restart")
+    GIT_DIR="$MIRROR" git update-ref refs/heads/main "$root"
+}
+
+for fault in fetch copy split recheck; do
     setup "fault-$fault"
-    root=$(git commit-tree HEAD:lib -m "Restart")
-    git push -q --force "$MIRROR" "$root:refs/heads/main"
+    restart
+    [[ "$fault" != split ]] || contrib README.md contributed
+    before=$(mirror_tip)
     edit a.txt one
-    worktrees=$(git worktree list --porcelain)
     calls=$TMP/calls-$fault
-    expected_calls=""
     case "$fault" in
-        fetch) failure='  fetch failed' ;;
-        worktree) failure='  worktree add failed' ;;
-        cd) failure='  worktree cd failed' ;;
-        cherry-pick)
-            failure='  cherry-pick failed; push manually'
-            expected_calls=cherry-pick
-            ;;
+        fetch) failure='  fetch failed' expected_calls=fetch ;;
+        copy) failure='  commit copy failed' expected_calls='fetch commit-tree' ;;
+        split) failure='  split failed' expected_calls='fetch subtree' ;;
         recheck)
+            git fetch -q "$MIRROR" main
             reject_pushes
             failure=$'git push error\n  push failed'
-            expected_calls=$'cherry-pick\npush'
+            expected_calls='commit-tree push'
             ;;
     esac
     capture_publish env BASH_ENV="$TMP/publish-faults" fault="$fault" calls="$calls"
-    ok "$fault failure: stop at the failed step and clean up" "$(publish_result)
-calls $(cat "$calls" 2>/dev/null)
-tip $(mirror_tip)
-$(git worktree list --porcelain)" "exit 1
+    ok "$fault failure: stop at the failed step" "$(publish_result)
+calls $(paste -sd' ' "$calls")
+tip $(mirror_tip)" "exit 1
 $failure
 calls $expected_calls
-tip $root
-$worktrees"
+tip $before"
 done
+
+# --- The everyday publish: the mirror's tip is an earlier state of lib/ this
+#     machine pushed. It needs neither a history split nor a fetch, and makes
+#     the very commits a split would. ------------------------------------------
+setup repeat
+edit a.txt one
+publish
+edit a.txt two
+git commit -q --allow-empty -m "Top: Unrelated"
+printf 'three\n' >> lib/a.txt
+GIT_AUTHOR_NAME="Ann  O'Other" GIT_AUTHOR_DATE='2020-02-03T04:05:06+0700' \
+    git commit -qam $'Lib: Subject\n\n  Indented body \\n with "quotes"\n\nTrailer: x'
+calls=$TMP/calls-repeat
+capture_publish env BASH_ENV="$TMP/publish-faults" fault=none calls="$calls"
+ok "repeat: copies only the new commits, without a split or fetch" "$(publish_result)
+calls $(paste -sd' ' "$calls")" "exit 0
+  pushed
+calls commit-tree commit-tree push"
+ok "repeat: mirror holds the split tip" "$(mirror_tip)" "$(git subtree split --prefix=lib HEAD 2>/dev/null)"
+rm "$calls"; : > "$calls"
+capture_publish env BASH_ENV="$TMP/publish-faults" fault=none calls="$calls"
+ok "repeat: an unchanged subtree is up to date at once" "$(publish_result)
+calls $(paste -sd' ' "$calls")" "exit 0
+  up to date
+calls "
+
+# --- A merge among the unpublished commits goes through the split, which holds
+#     the commits it brought in. Diverged sides cannot be copied in a line. ----
+for mirror in split copies; do
+    setup "merge-$mirror"
+    [[ "$mirror" == split ]] || restart
+    git checkout -qb side
+    edit a.txt one
+    edit a.txt two
+    git checkout -q -
+    git merge -q --no-ff -m "Merge side" side
+    capture_publish
+    ok "merge $mirror: the side's commits are published" "$(publish_result)
+$(GIT_DIR="$MIRROR" git log -2 --format=%s main)
+$(mirror_tree)" "exit 0
+  pushed
+Lib: a.txt two
+Lib: a.txt one
+$(git rev-parse HEAD:lib)"
+done
+
+setup merge-diverged
+restart
+git checkout -qb side
+edit a.txt one
+git checkout -q -
+edit b.txt one
+git merge -q --no-ff -m "Merge side" side
+capture_publish
+ok "merge diverged: left for a manual push" "$(publish_result)
+tip $(mirror_tip)" "exit 1
+  merge among the unpublished commits; push manually
+tip $root"
 
 # A second, unrelated mirror: fetching it mid-publish rewrites FETCH_HEAD.
 setup other-remote
 other_remote=$MIRROR
 contrib README.md unrelated
 setup fetch-head
-root=$(git commit-tree HEAD:lib -m "Restart")
-git push -q --force "$MIRROR" "$root:refs/heads/main"
+restart
 edit a.txt one
 capture_publish env BASH_ENV="$TMP/publish-faults" fault=fetch-head calls="$TMP/calls-fetch-head" other_remote="$other_remote"
 ok "fetch-head: intervening fetch leaves publish based on the mirror tip" "$(publish_result)
@@ -347,6 +392,7 @@ tree $(git rev-parse HEAD:lib)
 parent $root"
 
 setup fetch-tip
+restart
 next_tip=$(GIT_DIR="$MIRROR" git commit-tree 'main^{tree}' -p main -m 'Concurrent publish')
 edit a.txt one
 reject_pushes
