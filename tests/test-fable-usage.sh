@@ -111,4 +111,41 @@ ok "returns before a slow refresh" "$(( ($(date +%s%N) - start) / 1000000 < 1500
 settle 4
 ok "slow refresh settles" "$?" 0
 
+printf '{"limits":[{"kind":"weekly_all","percent":73}]}\n' > "$TMP/curl.reply"
+fresh=$(cat "$TMP/curl.reply")
+rc=0
+"$FU" --refresh > "$TMP/refresh.out" 2>&1 || rc=$?
+ok "foreground refresh replaces a fresh cache before returning, even without Fable usage" \
+    "$rc:$(calls):$(cat "$CACHE")" "0:5:$fresh"
+
+for mode in unreachable invalid missing-credentials missing-token; do
+    expected_calls=$(calls)
+    case $mode in
+        unreachable)
+            rm "$TMP/curl.reply"
+            expected_calls=$((expected_calls + 1))
+            ;;
+        invalid)
+            echo '{"limits":false}' > "$TMP/curl.reply"
+            expected_calls=$((expected_calls + 1))
+            ;;
+        missing-credentials) rm "$HOME/.claude/.credentials.json" ;;
+        missing-token) echo '{"claudeAiOauth":{}}' > "$HOME/.claude/.credentials.json" ;;
+    esac
+    touch -d '10 minutes ago' "$CACHE"
+    mtime=$(stat -c %y "$CACHE")
+    rc=0
+    "$FU" --refresh > "$TMP/refresh.out" 2>&1 || rc=$?
+    # Let an accidental background refresh finish before checking the cache.
+    if [[ $mode == unreachable || $mode == invalid ]]; then settle "$expected_calls"; fi
+    ok "foreground refresh fails and preserves the cache ($mode)" \
+        "$((rc != 0)):$(calls):$(stat -c %y "$CACHE"):$(cat "$CACHE")" \
+        "1:$expected_calls:$mtime:$fresh"
+done
+
+rc=0
+help=$(HOME="$TMP/help-home" "$FU" --help) || rc=$?
+ok "help lists foreground refresh without creating state" \
+    "$rc:$(grep -c '^Usage:.*--refresh' <<< "$help"):$([[ ! -e $TMP/help-home ]] && echo empty)" "0:1:empty"
+
 report

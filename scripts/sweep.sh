@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() { echo "Usage: sweep.sh [project qa-context|quality]"; }
+declare -A interval_days=([qa-context]=7 [quality]=7)
+usage() {
+    local -a kinds
+    local IFS='|'
+    mapfile -t kinds < <(printf '%s\n' "${!interval_days[@]}" | LC_ALL=C sort)
+    printf 'Usage: sweep.sh [project %s]\n' "${kinds[*]}"
+}
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    echo "Run the next due project sweep, or force one project and kind."
+    echo "Run every due project sweep, or force one project and kind."
     usage
     exit 0
 fi
@@ -26,7 +32,7 @@ case $# in
         [[ ${#projects[@]} -gt 0 ]] || exit 0
         ;;
     2)
-        if ! valid_project "$1" || [[ $2 != qa-context && $2 != quality ]]; then
+        if ! valid_project "$1" || [[ -z $2 || ! ${interval_days[$2]:-} ]]; then
             usage >&2
             exit 2
         fi
@@ -37,7 +43,7 @@ esac
 mkdir -p "$state"
 # A scheduled run's stdio is /dev/null; keep its own failures somewhere.
 [[ $# != 0 ]] || exec 2>>"$state/runner.log"
-note() { printf '%s sweep: %s\n' "$(date +%F)" "$*" >&2; }
+note() { printf '%s sweep: %s\n' "$(date +%F {lock}>&-)" "$*" >&2; }
 # Children get `{lock}>&-`: a descendant outliving the run must not hold the lock.
 exec {lock}>"$state/sweep.lock"
 lock_status=0
@@ -57,12 +63,8 @@ weekly_usage_high() {
     fi
 }
 
-if [[ $# == 0 ]] && weekly_usage_high; then
-    exit 0
-fi
-
-source "$(dirname "${BASH_SOURCE[0]}")/lab-lib.sh"
-lab_conf_load
+source "$(dirname "${BASH_SOURCE[0]}" {lock}>&-)/lab-lib.sh" {lock}>&-
+lab_conf_load {lock}>&-
 
 checkout_path() {
     local key path
@@ -71,7 +73,9 @@ checkout_path() {
     printf '%s\n' "${path:-$HOME/repos/$1}"
 }
 
-on_clean_default_branch() {
+on_clean_default_branch() (
+    exec {lock}>&-
+    cd -- "$1" || return 1
     local default branch status
     branch=$(git symbolic-ref --quiet --short HEAD) || return 1
     if default=$(git symbolic-ref --quiet refs/remotes/origin/HEAD); then
@@ -87,13 +91,43 @@ on_clean_default_branch() {
     fi
     [[ $branch == "$default" ]] || return 1
     status=$(git status --porcelain --untracked-files=all) && [[ -z $status ]]
-}
+)
 
+# The filed list is opt-in: run_sweep compares whole entries, and an edited list is not a new run.
 ledger_entries() {
     local file="$store/$1/SWEEPS.md"
     [[ -e $file ]] || return 0
-    awk '$1 == "-" && $2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ &&
-        ($3 == "quality" || $3 == "qa-context") && $4 == "—" { print $2, $3 }' "$file"
+    awk -v filed="${2:-0}" '
+        $1 == "-" && $2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && $4 == "—" {
+            if (filed && match($0, / — filed:[[:space:]]*/)) print $2, $3, substr($0, RSTART + RLENGTH)
+            else print $2, $3
+        }' "$file"
+}
+
+# Match IDs by number: the priority letter can change after filing.
+filed_tasks_open() {
+    local project=$1 kind=$2 entries=$3 tasks
+    if ! tasks=$(taskania list --project "$project" --ids --no-header --status todo planning planned active stale); then
+        note "taskania list failed for $kind $project"
+        printf '0\n'
+        return
+    fi
+    awk -F '[[:space:],]+' -v kind="$kind" '
+        FILENAME == "-" {
+            if (match($0, /^[A-Z][0-9]+-/)) open[substr($0, 2, RLENGTH - 2)] = 1
+            next
+        }
+        $2 == kind {
+            for (i = 3; i <= NF; i++) {
+                id = substr($i, 2)
+                if ($i ~ /^[A-Z][0-9]+$/ && id in open) {
+                    count++
+                    delete open[id]
+                }
+            }
+        }
+        END { print count + 0 }
+    ' - /dev/fd/3 <<< "$tasks" 3<<< "$entries"
 }
 
 # A symlink is hashed by its target path: following it fails on a directory or a
@@ -117,8 +151,40 @@ checkout_hash() {
     } | sha256sum
 }
 
+session_tokens() (
+    local root="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" id=$1
+    shopt -s nullglob
+    local -a transcripts=("$root"/*/"$id".jsonl "$root"/*/"$id"/subagents/*.jsonl)
+    (( ${#transcripts[@]} > 0 )) || return 1
+    # Every line of one message repeats its usage, so count an id once per file.
+    # Parsing by line keeps a partial append from losing the rest.
+    jq -Rnr '
+        reduce (inputs | fromjson? | select(.type == "assistant") | .message
+            | select(.id != null and (.usage | type) == "object")
+            | [input_filename, .id, .usage]) as [$file, $id, $usage]
+            ({seen: {}, input: 0, output: 0, cache_write: 0, cache_read: 0};
+            if .seen[$file][$id] then . else
+                .seen[$file][$id] = true
+                | .input += ($usage.input_tokens // 0)
+                | .output += ($usage.output_tokens // 0)
+                | .cache_write += ($usage.cache_creation_input_tokens // 0)
+                | .cache_read += ($usage.cache_read_input_tokens // 0)
+            end)
+        | "in=\(.input) out=\(.output) cache_write=\(.cache_write) cache_read=\(.cache_read)"
+    ' "${transcripts[@]}"
+)
+
+record_run_stats() {
+    local status=$1 day=$2 project=$3 kind=$4 seconds=$5 id=$6 verdict=ok tokens
+    [[ $status == 0 ]] || verdict=failed
+    tokens=$(session_tokens "$id") || tokens=tokens=unknown
+    printf '%s %s %s %s %ss %s\n' "$day" "$project" "$kind" "$verdict" "$seconds" "$tokens" >> "$state/runs.log"
+}
+
 run_sweep() (
+    exec {lock}>&-
     local project=$1 kind=$2 checkout=$3 day head hash_before hash_after ledger_before ledger_after rc=0 log prompt
+    local session_id start seconds
     day=$(date +%F)
     log="$state/$project-$kind-$day.log"
     cd -- "$checkout"
@@ -130,9 +196,13 @@ run_sweep() (
         qa-context) prompt="/qa-context $project --file" ;;
         quality) prompt="/quality-sweep $project" ;;
     esac
+    IFS= read -r session_id < /proc/sys/kernel/random/uuid
+    start=$SECONDS
     env -u CLAUDE_LABEL -u TMUX -u TMUX_PANE -u LAB_PANE_ID -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
         timeout --kill-after=1m 3h claude -p "$prompt" --model opus --effort medium --permission-prompts none \
-        </dev/null >>"$log" 2>&1 {lock}>&- || rc=$?
+        --session-id "$session_id" </dev/null >>"$log" 2>&1 || rc=$?
+    seconds=$((SECONDS - start))
+    trap 'record_run_stats "$?" "$day" "$project" "$kind" "$seconds" "$session_id"' EXIT
 
     if [[ $(git rev-parse HEAD 2>>"$log") != "$head" ]] ||
         ! hash_after=$(checkout_hash 2>>"$log") || [[ $hash_after != "$hash_before" ]]; then
@@ -157,12 +227,12 @@ run_sweep() (
 )
 
 if [[ $# == 2 ]]; then
-    checkout=$(checkout_path "$1")
+    checkout=$(checkout_path "$1" {lock}>&-)
     if [[ ! -e $checkout/.git ]]; then
         printf 'sweep: no checkout at %s\n' "$checkout" >&2
         exit 1
     fi
-    if [[ $2 == quality ]] && ! (cd -- "$checkout" && on_clean_default_branch); then
+    if [[ $2 == quality ]] && ! on_clean_default_branch "$checkout"; then
         printf 'sweep: quality requires a clean default branch at %s\n' "$checkout" >&2
         exit 1
     fi
@@ -171,34 +241,65 @@ if [[ $# == 2 ]]; then
     exit
 fi
 
-context-sync.sh {lock}>&- || { note "context-sync failed"; exit 1; }
-today=$(date +%F)
-cutoff=$(date -d "$today 7 days ago" +%F)
-candidates=()
-for project in "${projects[@]}"; do
-    entries=$(ledger_entries "$project")
-    # One sweep per day across all projects, not per project.
-    [[ $'\n'$entries != *$'\n'"$today "* ]] || exit 0
-    checkout=$(checkout_path "$project")
-    [[ -e $checkout/.git ]] || continue
-    for kind in qa-context quality; do
-        last=$(awk -v kind="$kind" '
-            $2 == kind && $1 > latest { latest = $1 }
-            END { print (latest ? latest : "0000-00-00") }
-        ' <<< "$entries")
-        if [[ $last < "$cutoff" || $last == "$cutoff" ]]; then
-            candidates+=("$last $project $kind")
-        fi
-    done
-done
+declare -A tried=() cap_noted=() cutoffs=()
+launch_status=0
+while :; do
+    context-sync.sh {lock}>&- || { note "context-sync failed"; exit 1; }
+    fable-usage.sh --refresh >/dev/null {lock}>&- || note "usage refresh failed"
+    if weekly_usage_high {lock}>&-; then break; fi
 
-[[ ${#candidates[@]} -gt 0 ]] || exit 0
-while read -r _ project kind; do
-    checkout=$(checkout_path "$project")
-    if [[ $kind == quality ]] && ! (cd -- "$checkout" && on_clean_default_branch); then
-        note "skip quality $project: $checkout is not a clean default branch"
-        continue
-    fi
-    run_sweep "$project" "$kind" "$checkout"
-    exit
-done < <(printf '%s\n' "${candidates[@]}" | LC_ALL=C sort -u)
+    today=$(date +%F {lock}>&-)
+    for kind in "${!interval_days[@]}"; do
+        cutoffs[$kind]=$(date -d "$today ${interval_days[$kind]} days ago" +%F {lock}>&-)
+    done
+    candidates=()
+    for project in "${projects[@]}"; do
+        checkout=$(checkout_path "$project" {lock}>&-)
+        [[ -e $checkout/.git ]] || continue
+        entries=$(ledger_entries "$project" 1 {lock}>&-)
+        for kind in "${!interval_days[@]}"; do
+            pair="$project $kind"
+            [[ ! ${tried[$pair]:-} ]] || continue
+            last=$(awk -v kind="$kind" '
+                $2 == kind && $1 > latest { latest = $1 }
+                END { print (latest ? latest : "0000-00-00") }
+            ' <<< "$entries" {lock}>&-)
+            [[ $last > ${cutoffs[$kind]} ]] && continue
+            if [[ $last != 0000-00-00 ]]; then
+                count=$(filed_tasks_open "$project" "$kind" "$entries" {lock}>&-)
+                if (( count >= 2 )); then
+                    if [[ ! ${cap_noted[$pair]:-} ]]; then
+                        note "skip $kind $project: $count filed tasks open"
+                        cap_noted[$pair]=1
+                    fi
+                    continue
+                fi
+            fi
+            candidates+=("$last $project $kind")
+        done
+    done
+
+    (( ${#candidates[@]} > 0 )) || break
+    ran=0
+    while read -r _ project kind; do
+        tried["$project $kind"]=1
+        checkout=$(checkout_path "$project" {lock}>&-)
+        if [[ $kind == quality ]] && ! on_clean_default_branch "$checkout"; then
+            note "skip quality $project: $checkout is not a clean default branch"
+            continue
+        fi
+        # A conditional call would disable errexit inside run_sweep.
+        set +e
+        (set -e; run_sweep "$project" "$kind" "$checkout")
+        rc=$?
+        set -e
+        if (( rc != 0 )); then
+            note "$kind $project failed"
+            launch_status=1
+        fi
+        ran=1
+        break
+    done < <(printf '%s\n' "${candidates[@]}" | LC_ALL=C sort -u {lock}>&-)
+    (( ran )) || break
+done
+exit "$launch_status"

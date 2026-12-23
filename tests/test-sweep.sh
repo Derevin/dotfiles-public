@@ -23,6 +23,7 @@ export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com
 export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
 export PATH="$TMP/bin:$PATH"
 unset LAB_CONF LAB_PROJECTS LAB_ALPHA_CHECKOUT LAB_BETA_CHECKOUT LAB_GHOST_CHECKOUT
+unset CLAUDE_CONFIG_DIR CLAUDE_STUB_LOG
 
 CONF="$HOME/.config/dotfiles/sweeps.conf"
 USAGE="$HOME/.cache/claude-usage.json"
@@ -61,10 +62,50 @@ cat > "$TMP/bin/context-sync.sh" <<'EOF'
 touch "$SWEEP_TEST_DIR/context-synced"
 for fd in /proc/$$/fd/*; do readlink "$fd"; done | grep -c sweep.lock >> "$SWEEP_TEST_DIR/sync-lock-fds"
 [[ ${SWEEP_SYNC_FAIL:-0} != 1 ]] || exit 1
-if [[ ${SWEEP_SYNC_LEDGER:-0} == 1 ]]; then
-    printf -- '- %s quality — modules: src — filed: none\n' "$(date +%F)" \
-        >> "$HOME/repos/context/ghost/SWEEPS.md"
+if [[ $(wc -l < "$SWEEP_TEST_DIR/sync-lock-fds") == 2 ]]; then
+    case ${SWEEP_SYNC_CHANGE:-} in
+        ledger)
+            printf -- '- %s quality — modules: src — filed: none\n' "$(date +%F)" \
+                >> "$HOME/repos/context/beta/SWEEPS.md"
+            ;;
+        clean) rm "$HOME/repos/alpha/dirty" ;;
+    esac
 fi
+EOF
+cat > "$TMP/bin/taskania" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+[[ $1 == list && $2 == --project && $4 == --ids && $5 == --no-header && $6 == --status ]]
+project=$3
+shift 6
+[[ $* == 'todo planning planned active stale' ]]
+if readlink /proc/$$/fd/* | grep -q sweep.lock; then exit 2; fi
+printf '%s\n' "$project" >> "$SWEEP_TEST_DIR/task-list"
+[[ ${SWEEP_LIST_FAIL:-0} != 1 ]]
+shopt -s nullglob
+for status; do
+    for file in "$TASKS_ROOT/$project/$status/"*.md; do
+        name=${file##*/}
+        printf '%s\n' "${name%.md}"
+    done
+done
+EOF
+cat > "$TMP/bin/fable-usage.sh" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+[[ $* == --refresh ]]
+if readlink /proc/$$/fd/* | grep -q sweep.lock; then exit 2; fi
+runs=$(wc -l < "$CLAUDE_STUB_DIR/claude.log")
+printf '%s\n' "$runs" >> "$SWEEP_TEST_DIR/usage-refresh"
+case ${SWEEP_REFRESH:-} in
+    fail) exit 1 ;;
+    raise)
+        percent=65
+        [[ $runs == 0 ]] || percent=80.5
+        printf '{"limits":[{"kind":"weekly_all","percent":%s,"resets_at":null}]}\n' "$percent" \
+            > "$HOME/.cache/claude-usage.json"
+        ;;
+esac
 EOF
 cat > "$DOTFILES/dotfiles_install.py" <<'EOF'
 #!/usr/bin/env bash
@@ -88,7 +129,9 @@ read -r skill project flag _ <<< "$2"
 kind=${skill#/}
 [[ $kind != quality-sweep ]] || kind=quality
 sweep_dir=$SWEEP_TEST_DIR
-case ${SWEEP_TEST_MODE:-} in
+mode=${SWEEP_TEST_MODE:-}
+[[ -z ${SWEEP_TEST_KIND:-} || $kind == "$SWEEP_TEST_KIND" ]] || mode=
+case $mode in
     block)
         printf '%s\n' "$PWD" "$(ps -o sid= -p "$$" | tr -d ' ')" \
             "$(readlink /proc/$$/fd/0)" "${TMUX-unset}/${TMUX_PANE-unset}/${LAB_PANE_ID-unset}/${CLAUDECODE-unset}" \
@@ -103,20 +146,50 @@ case ${SWEEP_TEST_MODE:-} in
     change-head) git commit --allow-empty -qm 'Changed by sweep fixture' ;;
     change-file) printf 'changed\n' > tracked ;;
     change-untracked) printf 'changed\n' > untracked ;;
+    close-task) rm "$TASKS_ROOT/alpha/todo/N108-first.md" ;;
+    rollover) printf '2010-01-08\n' > "$SWEEP_TEST_CLOCK" ;;
+    transcript)
+        session=${!#}
+        [[ ${@: -2:1} == --session-id && $session =~ ^[[:xdigit:]-]{36}$ ]]
+        dir="$CLAUDE_CONFIG_DIR/projects/project path"
+        mkdir -p "$dir/$session/subagents"
+        cat > "$dir/$session.jsonl" <<'JSONL'
+{"type":"assistant","message":{"id":"a","usage":{"input_tokens":2,"output_tokens":3,"cache_creation_input_tokens":5,"cache_read_input_tokens":7}}}
+{"type":"assistant","message":{"id":"a","usage":{"input_tokens":2,"output_tokens":3,"cache_creation_input_tokens":5,"cache_read_input_tokens":7}}}
+{"type":"user","message":{"id":"b","usage":{"input_tokens":999}}}
+{"type":"assistant","message":{"id":"b","usage":{"input_tokens":11,"output_tokens":13,"cache_creation_input_tokens":17,"cache_read_input_tokens":19}}}
+JSONL
+        printf '{"type":"assistant","message":' >> "$dir/$session.jsonl"
+        cat > "$dir/$session/subagents/one.jsonl" <<'JSONL'
+{"type":"assistant","message":{"id":"a","usage":{"input_tokens":23,"output_tokens":29,"cache_creation_input_tokens":31,"cache_read_input_tokens":37}}}
+{"type":"assistant","message":{"id":"a","usage":{"input_tokens":23,"output_tokens":29,"cache_creation_input_tokens":31,"cache_read_input_tokens":37}}}
+JSONL
+        cat > "$dir/$session/subagents/two.jsonl" <<'JSONL'
+{"type":"assistant","message":{"id":"a","usage":{"output_tokens":41}}}
+JSONL
+        sleep 1
+        ;;
 esac
 echo "fixture output for $project $kind"
-if [[ ${SWEEP_TEST_MODE:-} == report-failure ]]; then
+if [[ $mode == report-failure ]]; then
     echo "Sweep failed: reviewer left no report"
-elif [[ ${SWEEP_TEST_MODE:-} != fail && ( $kind != qa-context || $flag == --file ) ]]; then
+elif [[ $mode != fail && ( $kind != qa-context || $flag == --file ) ]]; then
     printf -- '- %s %s — filed: none\n' "$(date +%F)" "$kind" >> "$HOME/repos/context/$project/SWEEPS.md"
 fi
 exit "${SWEEP_CLAUDE_EXIT:-0}"
 EOF
-chmod +x "$TMP/bin/"{sweep.sh,context-sync.sh,claude-update.sh,ssh,claude} "$DOTFILES/dotfiles_install.py"
+chmod +x "$TMP/bin/"{sweep.sh,context-sync.sh,taskania,fable-usage.sh,claude-update.sh,ssh,claude} "$DOTFILES/dotfiles_install.py"
 
 add_ledger_line() {
-    local day=$1 kind=$2 project=$3
-    printf -- '- %s %s — filed: none\n' "$day" "$kind" >> "$STORE/$project/SWEEPS.md"
+    local day=$1 kind=$2 project=$3 detail='modules: src, tests'
+    [[ $kind != qa-context ]] || detail='commits: glossary rules (4), superseded ADRs (1)'
+    printf -- '- %s %s — %s — filed: %s\n' "$day" "$kind" "$detail" "${4:-none}" >> "$STORE/$project/SWEEPS.md"
+}
+
+add_task() {
+    local status=$1 name=$2
+    mkdir -p "$TASKS_ROOT/alpha/$status"
+    touch "$TASKS_ROOT/alpha/$status/$name.md"
 }
 
 reset_runs() {
@@ -125,12 +198,15 @@ reset_runs() {
     for project in alpha beta ghost; do
         : > "$STORE/$project/SWEEPS.md"
     done
-    rm -f "$USAGE"
+    mkdir -p "$STATE"
+    rm -f "$USAGE" "$STATE/runner.log" "$STATE/runs.log" \
+        "$TMP/sync-lock-fds" "$TMP/usage-refresh" "$TMP/task-list"
+    rm -rf "$TASKS_ROOT/alpha"
 }
 
 runs() {
     if [[ -f "$CLAUDE_STUB_DIR/claude.log" ]]; then
-        sed -E 's/^\|\-p (\/[^ ]+ [^ ]+)( --file)? --model opus --effort medium --permission-prompts none$/\1/' \
+        sed -E 's/^\|\-p (\/[^ ]+ [^ ]+)( --file)? --model opus --effort medium --permission-prompts none( --session-id [[:xdigit:]-]{36})?$/\1/' \
             "$CLAUDE_STUB_DIR/claude.log"
     fi
 }
@@ -147,7 +223,8 @@ printf '  # projects\n alpha # main\n beta\n' > "$CONF"
 add_ledger_line "$NINE_DAYS" qa-context alpha
 add_ledger_line "$NINE_DAYS" quality alpha
 add_ledger_line "$NINE_DAYS" qa-context beta
-run_and_check "never-run pair ranks ahead of dated pairs" "0:/quality-sweep beta"
+run_and_check "never-run pair ranks ahead of every dated pair" \
+    $'0:/quality-sweep beta\n/qa-context alpha\n/quality-sweep alpha\n/qa-context beta'
 
 reset_runs
 printf 'alpha\nbeta\n' > "$CONF"
@@ -155,14 +232,19 @@ add_ledger_line "$SEVEN_DAYS" qa-context alpha
 add_ledger_line "$SEVEN_DAYS" quality alpha
 add_ledger_line "$NINE_DAYS" quality beta
 add_ledger_line "$SIX_DAYS" qa-context beta
-run_and_check "oldest eligible pair wins across projects" "0:/quality-sweep beta"
+run_and_check "due pairs run oldest first across projects" \
+    $'0:/quality-sweep beta\n/qa-context alpha\n/quality-sweep alpha'
 
 reset_runs
 add_ledger_line "$SEVEN_DAYS" qa-context alpha
 printf 'dirty\n' > "$HOME/repos/alpha/dirty"
-run_and_check "dirty checkout skips quality and tries next" "0:/qa-context alpha"
-ok "skipped quality pair is logged" "$(grep -c "skip quality alpha" "$STATE/runner.log" 2>/dev/null)" 1
+rc=0
+SWEEP_SYNC_CHANGE=clean "$SWEEP" || rc=$?
+ok "dirty quality stays skipped after cleanup and is logged once" \
+    "$rc:$(runs):$(grep -c 'skip quality alpha' "$STATE/runner.log"):$([[ ! -e $HOME/repos/alpha/dirty ]] && echo clean)" \
+    "0:/qa-context alpha:1:clean"
 : > "$CLAUDE_STUB_DIR/claude.log"
+printf 'dirty\n' > "$HOME/repos/alpha/dirty"
 run_and_check "forced quality refuses a dirty checkout" "1:" alpha quality
 rm "$HOME/repos/alpha/dirty"
 
@@ -173,13 +255,46 @@ run_and_check "off-default checkout skips quality and tries next" "0:/qa-context
 (cd "$HOME/repos/alpha" && git switch -q main)
 
 reset_runs
-printf 'alpha\nghost\n' > "$CONF"
-SWEEP_SYNC_LEDGER=1 run_and_check "today's synced ledger counts even for a missing checkout" "0:"
+printf 'alpha\nbeta\nghost\n' > "$CONF"
+add_ledger_line "$TODAY" quality alpha
+add_ledger_line "$SIX_DAYS" qa-context beta
+add_ledger_line "$TODAY" quality ghost
+rc=0
+SWEEP_SYNC_CHANGE=ledger "$SWEEP" || rc=$?
+ok "a same-day ledger permits other runs and a later sync can remove a candidate" \
+    "$rc:$(runs):$(tail -1 "$STORE/beta/SWEEPS.md")" \
+    "0:/qa-context alpha:- $TODAY quality — modules: src — filed: none"
 
 reset_runs
 add_ledger_line "$SIX_DAYS" qa-context alpha
 add_ledger_line "$SIX_DAYS" quality alpha
 run_and_check "both pairs younger than seven days are skipped" "0:"
+mkdir "$TMP/interval"
+ln -s "$PUBLIC_DIR/scripts/lab-lib.sh" "$TMP/interval/lab-lib.sh"
+sed 's/\[quality\]=7/[quality]=6/' "$SWEEP" > "$TMP/interval/sweep.sh"
+rc=0
+bash "$TMP/interval/sweep.sh" || rc=$?
+ok "changing the quality interval moves only its own due date" "$rc:$(runs)" "0:/quality-sweep alpha"
+
+reset_runs
+mkdir "$TMP/rollover"
+cat > "$TMP/rollover/date" <<'EOF'
+#!/usr/bin/env bash
+if [[ $* == +%F ]]; then
+    cat "$SWEEP_TEST_CLOCK"
+else
+    exec "$SWEEP_REAL_DATE" "$@"
+fi
+EOF
+chmod +x "$TMP/rollover/date"
+printf '2010-01-07\n' > "$TMP/clock"
+add_ledger_line 2010-01-01 quality alpha
+rc=0
+SWEEP_REAL_DATE=$(type -P date) PATH="$TMP/rollover:$PATH" SWEEP_TEST_CLOCK="$TMP/clock" \
+    SWEEP_TEST_MODE=rollover SWEEP_TEST_KIND=qa-context "$SWEEP" || rc=$?
+ok "after midnight, the next pair can become due and each run logs its start date" \
+    "$rc:$(runs):$(awk '{ print $1, $3 }' "$STATE/runs.log" 2>/dev/null)" \
+    $'0:/qa-context alpha\n/quality-sweep alpha:2010-01-07 qa-context\n2010-01-08 quality'
 
 reset_runs
 add_ledger_line "$SEVEN_DAYS" qa-context alpha
@@ -201,9 +316,82 @@ run_and_check "weekly usage above 80 blocks scheduled runs" "0:"
 printf '{"limits":[{"kind":"weekly_all","percent":85,"resets_at":"%s"}]}\n' \
     "$(date -u -d '+2 days' +%Y-%m-%dT%H:%M:%S.62+00:00)" > "$USAGE"
 run_and_check "weekly usage above 80 with a future reset blocks" "0:"
+
+reset_runs
+rc=0
+SWEEP_REFRESH=raise "$SWEEP" || rc=$?
+ok "usage refresh precedes the first run and can stop the launch between runs" \
+    "$rc:$(runs):$(cat "$TMP/usage-refresh" 2>/dev/null):$(grep -c 'usage refresh failed' "$STATE/runner.log")" \
+    $'0:/qa-context alpha:0\n1:0'
+
+reset_runs
+rc=0
+SWEEP_TEST_MODE=fail SWEEP_REFRESH=raise "$SWEEP" || rc=$?
+ok "the usage gate refreshes after a failed run and preserves its status" \
+    "$rc:$(runs):$(cat "$TMP/usage-refresh" 2>/dev/null)" $'1:/qa-context alpha:0\n1'
+
+reset_runs
+printf '{"limits":[{"kind":"weekly_all","percent":88,"resets_at":null}]}\n' > "$USAGE"
+rc=0
+SWEEP_REFRESH=fail "$SWEEP" || rc=$?
+ok "a failed refresh is logged and still gates on high cached usage" \
+    "$rc:$(runs):$(grep -c 'usage refresh failed' "$STATE/runner.log" 2>/dev/null)" "0::1"
+printf '{"limits":[{"kind":"weekly_all","percent":55,"resets_at":null}]}\n' > "$USAGE"
+SWEEP_REFRESH=fail run_and_check "a failed refresh permits runs with low cached usage" \
+    $'0:/qa-context alpha\n/quality-sweep alpha'
+
+for status in todo planning planned active stale; do
+    reset_runs
+    add_ledger_line "$NINE_DAYS" quality alpha U108
+    add_ledger_line "$SEVEN_DAYS" quality alpha N109
+    add_task todo N108-first
+    add_task "$status" U109-second
+    rc=0
+    "$SWEEP" || rc=$?
+    ok "tasks in $status count across ledger lines and priority changes, with one cap log" \
+        "$rc:$(runs):$(grep -c 'skip quality alpha: 2 filed tasks open' "$STATE/runner.log")" "0:/qa-context alpha:1"
+done
+
+for status in done canceled; do
+    reset_runs
+    add_ledger_line "$TODAY" qa-context alpha U112
+    add_ledger_line "$NINE_DAYS" quality alpha 'U108, N109'
+    add_ledger_line "$SEVEN_DAYS" quality alpha N108
+    add_task todo U112-other-kind
+    add_task todo N108-first
+    add_task todo N1090-id-prefix
+    add_task "$status" U109-second
+    run_and_check "one distinct open task and one $status task leave the pair due" "0:/quality-sweep alpha"
+done
+
+reset_runs
+add_ledger_line "$NINE_DAYS" quality alpha 'N108, U109'
+add_task todo N108-first
+add_task stale U109-second
+SWEEP_TEST_MODE=close-task SWEEP_TEST_KIND=qa-context run_and_check "a cap can lift between runs in one launch" \
+    $'0:/qa-context alpha\n/quality-sweep alpha'
+
+reset_runs
 add_ledger_line "$TODAY" qa-context alpha
-add_ledger_line "$TODAY" quality alpha
-run_and_check "force bypasses usage, recency and the daily limit" "0:/quality-sweep alpha" alpha quality
+add_ledger_line "$NINE_DAYS" quality alpha 'N108, U109'
+add_task todo N108-first
+add_task stale U109-second
+rc=0
+SWEEP_LIST_FAIL=1 "$SWEEP" || rc=$?
+ok "a failed task listing is logged and leaves the due pair uncapped" \
+    "$rc:$(runs):$(grep -c 'taskania list failed.*quality alpha' "$STATE/runner.log")" "0:/quality-sweep alpha:1"
+
+reset_runs
+printf '{"limits":[{"kind":"weekly_all","percent":85,"resets_at":null}]}\n' > "$USAGE"
+add_ledger_line "$TODAY" qa-context alpha
+add_ledger_line "$TODAY" quality alpha 'N108, U109'
+add_task todo N108-first
+add_task stale U109-second
+rc=0
+"$SWEEP" alpha quality || rc=$?
+ok "force runs a recent, capped pair over the usage gate and records the run" \
+    "$rc:$(runs):$(cat "$TMP/sync-lock-fds"):$([[ ! -e $TMP/task-list && ! -e $TMP/usage-refresh ]] && echo no-gates):$(awk 'END { print NR }' "$STATE/runs.log" 2>/dev/null)" \
+    "0:/quality-sweep alpha:0:no-gates:1"
 
 : > "$CLAUDE_STUB_DIR/claude.log"
 if command -v just >/dev/null; then
@@ -214,15 +402,15 @@ fi
 
 reset_runs
 printf '{"limits":[{"kind":"weekly_all","percent":99,"resets_at":"2000-01-01T00:00:00Z"}]}\n' > "$USAGE"
-run_and_check "expired weekly window is treated as reset" "0:/qa-context alpha"
+run_and_check "expired weekly window is treated as reset" $'0:/qa-context alpha\n/quality-sweep alpha'
 
 reset_runs
 printf '{"limits":[{"kind":"weekly_all","percent":80,"resets_at":null}]}\n' > "$USAGE"
-run_and_check "exactly 80 percent allows a scheduled run" "0:/qa-context alpha"
+run_and_check "exactly 80 percent allows scheduled runs" $'0:/qa-context alpha\n/quality-sweep alpha'
 
 reset_runs
 printf '{"limits":[{"kind":"session","percent":100,"resets_at":null}]}\n' > "$USAGE"
-run_and_check "unknown weekly usage does not block" "0:/qa-context alpha"
+run_and_check "unknown weekly usage does not block" $'0:/qa-context alpha\n/quality-sweep alpha'
 
 reset_runs
 add_ledger_line "$TODAY" qa-context alpha
@@ -237,12 +425,25 @@ ok "a pre-existing same-day ledger line cannot count as success" \
 reset_runs
 : > "$log"
 rc=0
-SWEEP_TEST_MODE=fail "$SWEEP" > "$TMP/runner.out" 2>&1 || rc=$?
-ok "failed run leaves output and no ledger entry" \
-    "$rc:$(grep -c 'fixture output for alpha qa-context' "$log" 2>/dev/null):$(wc -l < "$STORE/alpha/SWEEPS.md"):$(runs)" \
-    "1:1:0:/qa-context alpha"
+SWEEP_TEST_MODE=fail SWEEP_TEST_KIND=qa-context "$SWEEP" > "$TMP/runner.out" 2>&1 || rc=$?
+ok "failed run leaves no ledger entry, runs the next pair and is not retried" \
+    "$rc:$(grep -c 'fixture output for alpha qa-context' "$log" 2>/dev/null):$(cat "$STORE/alpha/SWEEPS.md"):$(runs)" \
+    "$(printf '1:1:- %s quality — filed: none:/qa-context alpha\n/quality-sweep alpha' "$TODAY")"
+ok "scheduled runs record one stats line each without a transcript" \
+    "$(sed -E 's/ [0-9]+s / <seconds> /' "$STATE/runs.log" 2>/dev/null)" \
+    "$(printf '%s alpha qa-context failed <seconds> tokens=unknown\n%s alpha quality ok <seconds> tokens=unknown' "$TODAY" "$TODAY")"
 SWEEP_CLAUDE_EXIT=42 run_and_check "next sync retries, accepting a new line despite Claude's exit" \
-    $'0:/qa-context alpha\n/qa-context alpha'
+    $'0:/qa-context alpha\n/quality-sweep alpha\n/qa-context alpha'
+
+reset_runs
+printf 'ghost\nbeta\n' > "$CONF"
+git init -q -b main "$HOME/repos/ghost" || exit 1
+add_ledger_line "$NINE_DAYS" qa-context beta
+add_ledger_line "$SIX_DAYS" quality beta
+run_and_check "a failed checkout preflight starts no Claude process for that pair and the launch continues" "1:/qa-context beta"
+ok "a failed scheduled run is named in the runner log" \
+    "$(grep -c 'qa-context ghost failed' "$STATE/runner.log"):$(grep -c 'beta failed' "$STATE/runner.log")" "1:0"
+rm -rf "$HOME/repos/ghost"
 
 reset_runs
 rc=0
@@ -250,6 +451,16 @@ SWEEP_TEST_MODE=report-failure "$SWEEP" alpha quality > "$TMP/runner.out" 2>&1 |
 ok "skill failure remains the last line in the failed run log" \
     "$rc:$(tail -1 "$STATE/alpha-quality-$TODAY.log" 2>/dev/null):$(runs)" \
     "1:Sweep failed: reviewer left no report:/quality-sweep alpha"
+ok "failed forced runs record their verdict without a transcript" \
+    "$(sed -E 's/ [0-9]+s / <seconds> /' "$STATE/runs.log" 2>/dev/null)" \
+    "$TODAY alpha quality failed <seconds> tokens=unknown"
+
+reset_runs
+rc=0
+CLAUDE_CONFIG_DIR="$TMP/custom Claude config" SWEEP_TEST_MODE=transcript "$SWEEP" alpha quality || rc=$?
+ok "stats sum each message once per file, including subagents and lines before truncation" \
+    "$rc:$(sed -E 's/ [1-9][0-9]*s / <positive seconds> /' "$STATE/runs.log" 2>/dev/null)" \
+    "0:$TODAY alpha quality ok <positive seconds> in=36 out=86 cache_write=53 cache_read=63"
 
 for mode in change-head change-file change-untracked; do
     reset_runs
@@ -259,6 +470,9 @@ for mode in change-head change-file change-untracked; do
     ok "changed checkout is logged ($mode)" \
         "$rc:$(tail -1 "$log" 2>/dev/null):$(runs)" \
         "1:sweep: CHECKOUT CHANGED $HOME/repos/alpha:/qa-context alpha"
+    ok "changed checkout records a failed run ($mode)" \
+        "$(sed -E 's/ [0-9]+s / <seconds> /' "$STATE/runs.log" 2>/dev/null)" \
+        "$TODAY alpha qa-context failed <seconds> tokens=unknown"
 done
 
 reset_runs
@@ -300,8 +514,9 @@ done
 
 reset_runs
 parent_sid=$(ps -o sid= -p "$$" | tr -d ' ')
+done_file="$TMP/detached.done"
 sync_with_runner=$(TMUX=fixture TMUX_PANE=fixture LAB_PANE_ID=fixture CLAUDE_LABEL=fixture \
-    CLAUDECODE=1 SWEEP_TEST_MODE=block sync_result)
+    CLAUDECODE=1 SWEEP_TEST_MODE=block SWEEP_TEST_KIND=qa-context SWEEP_TEST_DONE="$done_file" sync_result)
 for ((i=0; i<100; i++)); do
     [[ ! -s "$TMP/started" ]] || break
     sleep .02
@@ -318,15 +533,19 @@ run_and_check "a concurrent forced invocation exits quietly without a run" "0:/q
 ok "lock contention prints nothing" "$(cat "$TMP/runner.out")" ""
 touch "$TMP/release"
 for ((i=0; i<100; i++)); do
-    [[ ! -s "$STORE/alpha/SWEEPS.md" ]] || break
+    [[ ! -s "$done_file" ]] || break
     sleep .02
 done
-ok "detached sweep completes after its caller" "$(wc -l < "$STORE/alpha/SWEEPS.md")" 1
+ok "detached launch completes both sweeps after its caller" \
+    "$(cat "$done_file" 2>/dev/null):$(wc -l < "$STORE/alpha/SWEEPS.md"):$(runs)" \
+    $'0:2:/qa-context alpha\n/quality-sweep alpha'
 ok "context refresh never inherits the sweep lock" "$(sort -u "$TMP/sync-lock-fds")" 0
 
 rc=0
-help=$("$SWEEP" --help 2>/dev/null) || rc=$?
-ok "help describes the command and usage" "$rc:$(head -1 <<< "$help" | grep -c '[[:alpha:]]'):$(grep -c '^Usage:' <<< "$help")" "0:1:1"
+help=$(HOME="$TMP/help-home" "$SWEEP" --help 2>/dev/null) || rc=$?
+ok "help describes all due sweeps without creating state" \
+    "$rc:$(head -1 <<< "$help" | grep -c 'every due'):$(grep -c '^Usage:' <<< "$help"):$([[ ! -e $TMP/help-home ]] && echo empty)" \
+    "0:1:1:empty"
 
 if [[ -f $PUBLIC_DIR/../dotfiles_install.py ]]; then
     rc=0
@@ -362,6 +581,11 @@ for term in sync.sh sweeps.conf SWEEPS.md '~/.local/state/sweeps/' 'just sweep <
     [[ $doc != *"$term"* ]] || terms=$((terms + 1))
 done
 ok "Sweeps docs name trigger, config, ledger, logs, force recipe and opt-out marker" "$terms" 6
+schedule=$(awk 'NF { print; started = 1 } started && !NF { exit }' <<< "$doc")
+logs=$(awk '/^.*SWEEPS\.md.*records/ { on = 1 } on && !NF { exit } on' <<< "$doc")
+ok "the schedule paragraph covers the loop, kind intervals and task cap, and the log paragraph names stats" \
+    "$(grep -c 'every due sweep' <<< "$schedule"):$(grep -c 'each kind' <<< "$schedule"):$(grep -c 'two or more' <<< "$schedule"):$(grep -c 'runs\.log' <<< "$logs"):$(grep -c 'per day' <<< "$doc")" \
+    "1:1:1:1:0"
 
 skill_step() {
     awk -v head="$2" '/^[0-9]+\. / { on = index($0, head) == 1 } on' "$PUBLIC_DIR/claude/skills/$1/SKILL.md"
@@ -369,5 +593,16 @@ skill_step() {
 ok "both sweep kinds skip directories marked .nosweep" \
     "$(skill_step quality-sweep '2. **Pick' | grep -Fc '`.nosweep`'):$(skill_step qa-context '6. **Code contradictions' | grep -Fc '`.nosweep`')" \
     "1:1"
+
+# Cap cases prove nothing on a line shape no sweep writes.
+ledger_shape() { sed -E 's/^- [^ ]+ //; s/: [^—]*/:/g'; }
+for pair in 'quality quality-sweep' 'qa-context qa-context'; do
+    read -r kind skill <<< "$pair"
+    : > "$STORE/ghost/SWEEPS.md"
+    add_ledger_line "$TODAY" "$kind" ghost U108
+    ok "the $kind ledger fixture has the line shape $skill writes" \
+        "$(ledger_shape < "$STORE/ghost/SWEEPS.md")" \
+        "$(grep -oE -- "- YYYY-MM-DD $kind [^\`]+" "$PUBLIC_DIR/claude/skills/$skill/SKILL.md" | ledger_shape)"
+done
 
 report

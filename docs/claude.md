@@ -91,16 +91,20 @@ only this run's findings: the registry keeps every past review's triage.
 ## Sweeps
 
 After writing its done marker, `sync.sh` starts the sweep runner detached.
-It runs at most one due sweep per day across the projects in
-`~/.config/dotfiles/sweeps.conf` (one project per line, `#` comments). Each
-project has a `qa-context` and a `quality` sweep, each due seven days after
-its last run. An absent or empty config disables scheduled runs. Quality sweeps require a clean default branch. Scheduled runs
-pause above 80% of the all-models weekly usage limit.
+It runs every due sweep, most overdue first, across the projects in
+`~/.config/dotfiles/sweeps.conf` (one project per line, `#` comments).
+An absent or empty config disables scheduled runs. Each project has a
+`qa-context` and a `quality` sweep, each kind due seven days after its last
+run. A project's sweep of one kind waits while two or more tasks it filed
+are open. Quality sweeps require a clean default branch. Before each run the
+runner refreshes usage and stops above 80% of the all-models weekly limit.
+It tries each sweep at most once per launch.
 
 `~/repos/context/<project>/SWEEPS.md` records finished runs and drives
 quality module rotation. Findings go to the project's task queue. Run
-output is in `~/.local/state/sweeps/<project>-<kind>-<date>.log`; the
-runner's own failures and skips are in `runner.log` there.
+output goes to `~/.local/state/sweeps/<project>-<kind>-<date>.log`.
+The runner records failures and skips in `runner.log` there. Each run's
+verdict, duration and Claude token counts go in `runs.log`.
 
 A tracked `.nosweep` file opts its directory and everything below it out of
 both kinds. Put the reason in the file.
