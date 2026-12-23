@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Unit test for lab-attach-pick.sh's non-interactive subcommands: init, which
-# snapshots the labs and the panes showing them, and the render/header/toggle
-# trio fzf calls back into. The fzf front end is not exercised (no server).
+# snapshots the labs, their task states and the panes showing them, and the
+# render/header/toggle trio fzf calls back into. The fzf front end is not exercised (no server).
 #
 # Usage: test-lab-attach-pick.sh
 set -uo pipefail
@@ -71,5 +71,36 @@ ok "every lab attached opens on all" "$(names "$F")" "hlab-1-a dlab-2-b clab-3-c
 N="$TMP/n"; mkdir -p "$N"
 STUB_TMUX_FAIL=1 "$PICK" init "$N"
 ok "no tmux server hides nothing" "$(names "$N")" "hlab-1-a dlab-2-b clab-3-c "
+
+# A claimed lab carries its task's status directory; done tasks count too, since
+# a lab outlives its task.
+export LAB_CONF="$TMP/lab.conf" LAB_TASKS_ROOT="$TMP/tasks"
+printf 'LAB_PROJ_CHECKOUT=%s\nLAB_PROJ_CONTAINER_PREFIX=proj-\n' "$TMP/proj" > "$LAB_CONF"
+cat > "$TMP/bin/find-project.sh" <<'STUB'
+#!/usr/bin/env bash
+echo proj
+STUB
+chmod +x "$TMP/bin/find-project.sh"
+mkdir -p "$TMP/proj" "$LAB_TASKS_ROOT/proj"/{planning,active,done}
+: > "$LAB_TASKS_ROOT/proj/active/N101-a.md"
+: > "$LAB_TASKS_ROOT/proj/planning/H102-b.md"
+: > "$LAB_TASKS_ROOT/proj/done/N103-c.md"
+: > "$LAB_TASKS_ROOT/proj/active/N105-e.md"
+: > "$LAB_TASKS_ROOT/proj/done/N105-e.md"
+printf '%s\n' hlab-101-a dlab-102-b clab-103-c hlab-104-d hlab-105-e hlab-tmp1 dwt1 > "$STUB_LABS"
+mkdir -p "$TMP"/proj-{hlab-101-a,dlab-102-b,hlab-104-d,hlab-105-e,hlab-tmp1,dwt1}
+echo dlab-102-b > "$STUB_PANES"
+T="$TMP/t"; mkdir -p "$T"
+"$PICK" init "$T"
+ok "task state hides attached labs as before" "$(names "$T")" \
+    "hlab-101-a clab-103-c hlab-104-d hlab-105-e hlab-tmp1 dwt1 "
+ok "an active task shows" "$(note "$T" hlab-101-a)" "(active)"
+ok "a coder lab's finished task shows" "$(note "$T" clab-103-c)" "(done)"
+ok "a deleted task says so" "$(note "$T" hlab-104-d)" "(task not found)"
+ok "an ambiguous task id is not guessed" "$(note "$T" hlab-105-e)" "(ambiguous task)"
+ok "an anonymous lab stays bare" "$(note "$T" hlab-tmp1)" ""
+ok "a legacy fixture stays bare" "$(note "$T" dwt1)" ""
+"$PICK" toggle "$T"
+ok "an attached lab shows its state too" "$(note "$T" dlab-102-b)" "(planning, attached)"
 
 report

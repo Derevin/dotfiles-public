@@ -3,6 +3,7 @@
 # repo), by default only those no pane shows yet — none tagged @lab with it on
 # the main tmux server. ctrl-a toggles to every lab, attached ones marked. Opens
 # on every lab when each is attached already, rather than on an empty list.
+# A claimed lab's row carries its task's status, e.g. (active).
 #
 # Any @lab pane counts, so a lab shown only in an inflight window's shell is
 # attached too.
@@ -20,19 +21,46 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     exit 0
 fi
 
-SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SELF=$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")
 
 is_attached() { grep -qxF -- "$1" "$2/attached"; }
+
+# task_state <lab> — set TASK_STATE to the status of the lab's task, empty for a
+# lab without one. A variable, not stdout: lab_resolve caches the project per
+# process, which a command substitution would throw away for every lab.
+task_state() {
+    local id path rc=0
+    TASK_STATE=""
+    id=$(lab_task_id "$1") || return 0
+    lab_resolve "$1" 2>/dev/null || { TASK_STATE="unknown project"; return 0; }
+    path=$(lab_task_find "$LAB_PROJECT" "$id" todo planning planned active stale done canceled 2>/dev/null) || rc=$?
+    case "$rc" in
+        0) path=${path%/*}; TASK_STATE=${path##*/} ;;
+        2) TASK_STATE="ambiguous task" ;;
+        *) TASK_STATE="task not found" ;;
+    esac
+}
 
 case "${1:-}" in
 init)
     STATE=$2
-    lab-list.sh --here > "$STATE/labs" 2>/dev/null || true
+    # lab-lib.sh sits beside this script once installed; in the repo the tmux and
+    # script helpers are kept apart, and the private tmux scripts a level further.
+    for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts" "$SCRIPT_DIR/../public/scripts"; do
+        [ -f "$d/lab-lib.sh" ] && { source "$d/lab-lib.sh"; break; }
+    done
+    declare -F lab_resolve >/dev/null || { echo "lab-attach-pick: cannot find lab-lib.sh" >&2; exit 1; }
+    { lab-list.sh --here 2>/dev/null || true; } | while read -r name; do
+        [ -n "$name" ] || continue
+        task_state "$name"
+        printf '%s\t%s\n' "$name" "$TASK_STATE"
+    done > "$STATE/labs"
     # The M-j popup is a tmux server of its own; the panes that matter are the
     # main one's.
     { TMUX= tmux list-panes -a -F '#{@lab}' 2>/dev/null || true; } | sed '/^$/d' | sort -u > "$STATE/attached"
     mode=all
-    while read -r name; do
+    while IFS=$'\t' read -r name _; do
         [ -n "$name" ] || continue
         is_attached "$name" "$STATE" || { mode=unattached; break; }
     done < "$STATE/labs"
@@ -42,13 +70,13 @@ init)
 render)
     STATE=$2
     mode=$(cat "$STATE/mode")
-    while read -r name; do
+    while IFS=$'\t' read -r name note; do
         [ -n "$name" ] || continue
-        if ! is_attached "$name" "$STATE"; then
-            printf '%s\n' "$name"
-        elif [ "$mode" = all ]; then
-            printf '%s\t(attached)\n' "$name"
+        if is_attached "$name" "$STATE"; then
+            [ "$mode" = all ] || continue
+            note="${note:+$note, }attached"
         fi
+        printf '%s\t%s\n' "$name" "${note:+($note)}"
     done < "$STATE/labs"
     ;;
 
@@ -58,7 +86,7 @@ header)
         echo 'ctrl-a: unattached only'
     else
         hidden=0
-        while read -r name; do
+        while IFS=$'\t' read -r name _; do
             [ -n "$name" ] || continue
             if is_attached "$name" "$STATE"; then hidden=$((hidden + 1)); fi
         done < "$STATE/labs"
@@ -83,7 +111,10 @@ toggle)
         echo "lab-attach-pick: no labs to attach" >&2
         exit 0
     fi
+    # Tab stop past the longest name, so the notes line up in a column.
+    width=$(cut -f1 "$STATE/labs" | wc -L)
     sel=$("$SELF" render "$STATE" | fzf \
+        --tabstop $((width + 2)) \
         --prompt 'attach lab> ' \
         --header-first \
         --bind "start:transform-header($SELF header $STATE)" \
