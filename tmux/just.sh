@@ -1,7 +1,7 @@
 #!/bin/bash
 # Fuzzy recipe picker: merges project + global justfile recipes, runs selection
 
-usage() { echo "Usage: just.sh [--profile [N]]"; }
+usage() { echo "Usage: just.sh [--profile [N] | --pick project|global <recipe>]"; }
 
 if [[ "${1:-}" == "--help" ]]; then
     echo "Fuzzy just-recipe picker merging project and global justfiles."
@@ -60,6 +60,17 @@ if [ "${1:-}" = --profile ]; then
         profile_stages+=("$1: $((elapsed - profile_mark)) ms")
         profile_mark=$elapsed
     }
+fi
+
+# `just.sh --pick <scope> <recipe>` — as if that recipe had been selected in the
+# listing: straight to its choosers.
+PICK_SCOPE="" PICK_RECIPE=""
+if [ "${1:-}" = --pick ]; then
+    if [[ "$#" -ne 3 || ! "$2" =~ ^(project|global)$ || -z "$3" ]]; then
+        usage >&2
+        exit 2
+    fi
+    PICK_SCOPE=$2 PICK_RECIPE=$3
 fi
 
 # Check dependencies
@@ -509,6 +520,18 @@ drop_missing_repos project
 drop_missing_repos global
 [ "$PROFILE" -eq 0 ] || profile_stage filter
 
+# Narrowed before the fills, so no other recipe's choosers start.
+if [ -n "$PICK_SCOPE" ]; then
+    picked=$(awk -v r="$PICK_RECIPE" '$1 == r' <<< "${!PICK_SCOPE}")
+    if [ -z "$picked" ]; then
+        echo "No $PICK_SCOPE recipe $PICK_RECIPE"
+        read -n1
+        exit 1
+    fi
+    project="" global=""
+    printf -v "$PICK_SCOPE" '%s' "$picked"
+fi
+
 prepare_fills project
 prepare_fills global
 start_fills
@@ -590,13 +613,17 @@ fi
 # (alphabetical), never on line length: names are padded to one width, so length
 # only compares doc comments, which would rank `target-mock` above `mock` for
 # "mock" or flip `x`/`x-codex` from one pair to the next.
-selection=$(echo "$recipes" | fzf \
-    --prompt "recipe> " \
-    --header 'enter: run    ctrl-o: fill in optional args' \
-    --expect=ctrl-o \
-    --tiebreak=begin,index \
-    --preview "\"$SCRIPT_DIR/just.sh\" --preview {1} {2}" \
-    --preview-window=right:50%:wrap)
+if [ -n "$PICK_SCOPE" ]; then
+    selection=$'\n'$recipes
+else
+    selection=$(echo "$recipes" | fzf \
+        --prompt "recipe> " \
+        --header 'enter: run    ctrl-o: fill in optional args' \
+        --expect=ctrl-o \
+        --tiebreak=begin,index \
+        --preview "\"$SCRIPT_DIR/just.sh\" --preview {1} {2}" \
+        --preview-window=right:50%:wrap)
+fi
 
 # --expect puts the accepting key on a line of its own above the selection,
 # empty for a plain Enter.

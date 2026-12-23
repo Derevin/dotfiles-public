@@ -39,6 +39,7 @@ outliving any pane that shows it.
   another). Without a provisioner host is the only backend, so it is the default;
   a project with one that declares none is asked every time — nothing is guessed.
 - Legacy fixtures can be attached to and dropped but never claimed — no task.
+- Alt+Home opens the M-j popup on the `attach` recipe's lab picker.
 - Alt+End drops the lab in the current pane through `lab-drop.sh --finished`,
   which also refuses a lab whose task isn't done or canceled: anonymous, groomed
   and deleted-task labs stay. The status line shows the result or the refusal.

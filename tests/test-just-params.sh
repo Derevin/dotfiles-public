@@ -298,13 +298,31 @@ out=$(run '' imp)
 ok "an empty chooser is announced" "$(grep -c 'nothing to pick' <<< "$out")" 1
 ok "an empty chooser does not run the recipe" "$(grep -c 'RUN \[-g\] \[imp\]' <<< "$out")" 0
 
+# --pick goes straight to the named recipe's own params, as if it had been
+# selected in the list.
+pick() {
+    PATH="$TMP/bin:$PATH" FZF_LIST="$TMP/listing" FZF_LOG="$TMP/pick-fzf" CHOOSER_LOG="$TMP/pick-choosers" \
+        bash "$SCRIPT_DIR/../tmux/just.sh" --pick "$@" <<< 238
+}
+: > "$TMP/pick-fzf"; : > "$TMP/pick-choosers"
+out=$(pick global drop)
+ok "--pick runs the recipe through its chooser without the recipe list" \
+    "$(grep -o 'RUN.*' <<< "$out")|$(wc -l < "$TMP/pick-fzf")" "RUN [-g] [drop] [chosen-lab]|0"
+ok "--pick starts no other recipe's choosers" "$(wc -l < "$TMP/pick-choosers")" 0
+ok "--pick fills defaulted params" "$(pick global lab | grep -o 'RUN.*')" "RUN [-g] [lab] [238] [host]"
+out=$(pick global dro)
+ok "--pick names a recipe it cannot find and runs nothing" \
+    "$(grep -c 'No global recipe dro' <<< "$out")|$(grep -c RUN <<< "$out")" "1|0"
+pick global >/dev/null 2>&1
+ok "--pick without a recipe is a usage error" "$?" 2
+
 # `@# inline` runs in the popup itself even with a caller pane to dispatch to: a
 # split for a one-shot would only flash open and shut over the caller. A caller
 # on the test's own server, which a dispatch would type into instead.
 tmux -f /dev/null new-session -d -s caller
-sed -nE '/^bind -n M-[gfbej] /p' "$SCRIPT_DIR/../tmux/.tmux.conf" > "$TMP/popup.conf"
+sed -nE '/^bind -n M-([gfbej]|Home) /p' "$SCRIPT_DIR/../tmux/.tmux.conf" > "$TMP/popup.conf"
 tmux source-file "$TMP/popup.conf"
-for pair in M-g:DIFFVIEW_CALLER M-f:DIFFVIEW_CALLER M-b:DIFFVIEW_CALLER M-e:MICRO_CALLER M-j:JUST_CALLER; do
+for pair in M-g:DIFFVIEW_CALLER M-f:DIFFVIEW_CALLER M-b:DIFFVIEW_CALLER M-e:MICRO_CALLER M-j:JUST_CALLER M-Home:JUST_CALLER; do
     key=${pair%:*} name=${pair#*:}
     binding=$(tmux list-keys -T root "$key")
     read -r _ _ _ _ command flags variable format _ <<< "$binding"
@@ -316,6 +334,8 @@ for pair in M-g:DIFFVIEW_CALLER M-f:DIFFVIEW_CALLER M-b:DIFFVIEW_CALLER M-e:MICR
     ok "$key records the caller with a native command before opening the popup" \
         "$actual" "$name=$(tmux display-message -p -t caller '#{pane_id}')"
 done
+ok "M-Home opens the popup on the attach recipe" \
+    "$(tmux list-keys -T root M-Home | grep -c 'just\.sh --pick global attach')" 1
 tmux set-environment -g JUST_CALLER "$(tmux display-message -p -t caller '#{pane_id}')"
 out=$(run '' note)
 ok "an inline recipe runs in the popup despite a caller" "$(grep -o 'RUN.*' <<< "$out")" "RUN [-g] [note]"
