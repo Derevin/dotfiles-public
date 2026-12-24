@@ -25,7 +25,9 @@ unset LOCAL_CI_CALLER LOCAL_CI_SLOTS
 # never starts) or workspace (red, nested configs: prek heads each project and
 # indents everything under it). prek names no id for a skipped hook and indents
 # hook output. `prek list` records its argv apart, answers FAKE_LIST and exits
-# with FAKE_LIST_RC. fixer edits a file on its way to green.
+# with FAKE_LIST_RC. fixer edits a file on its way to green. Hooks named as
+# selectors are the only ones reported; red fails the last of them, and one
+# whose full id is in FAKE_NO_FILES has no files to check.
 # With FAKE_NESTED set, a nested config has just been added: its hook fails and
 # FAKE_LIST is its answer, but prek's cached workspace hides both from a call
 # without --refresh.
@@ -76,6 +78,29 @@ if [ "$FAKE_MODE" = daemon ]; then
     park
     sleep 30 >/dev/null 2>&1 &
     echo $! > "$FAKE_STARTED.daemon"
+fi
+selected=()
+for ((i = 5; i <= $#; i++)); do
+    case ${!i} in
+        --files) break ;;
+        --skip | --hook-stage) ((i++)) ;;
+        -*) ;;
+        *) selected+=("${!i}") ;;
+    esac
+done
+if [ "${#selected[@]}" -gt 0 ]; then
+    for ((i = 1; i <= ${#selected[@]}; i++)); do
+        id=${selected[i - 1]#*:}
+        if [[ " ${FAKE_NO_FILES:-} " = *" ${selected[i - 1]} "* ]]; then
+            echo "$id....(no files to check)Skipped"
+            continue
+        fi
+        verdict=Passed
+        [ "$FAKE_MODE" != red ] || [ "$i" -lt "${#selected[@]}" ] || verdict=Failed
+        printf '%s....%s\n- hook id: %s\n- duration: 1.00s\n' "$id" "$verdict" "$id"
+    done
+    [ "$FAKE_MODE" != red ]
+    exit
 fi
 if [ "$FAKE_MODE" = workspace ]; then
     cat <<'OUT'
@@ -187,7 +212,7 @@ ok "logs them skipped" "$(last '[.steps[] | "\(.step) \(.result)"] | join(", ")'
     "fmt pass, cargo-test pass, slow skip, slower skip"
 ok "and by their full ids, unique across nested configs" "$(last '.skips | join(" ")')" ".:slow sub:slower"
 
-for who in agent post-review ''; do
+for who in agent ''; do
     env ${who:+LOCAL_CI_CALLER=$who} FAKE_MODE=green "$CI" >/dev/null 2>&1
     rm "$FAKE_ARGS"
     env ${who:+LOCAL_CI_CALLER=$who} FAKE_MODE=green "$CI" > "$TMP/stdout" 2>&1
@@ -335,6 +360,11 @@ finish() {
 messages() { sed -E 's/[0-9]+s\b/Ns/g' "$TMP/$1.stderr"; }
 now_ms() { date +%s%3N; }
 
+trees=0
+# new_tree — a tree no run has checked, so that a merge or a post-review run has
+# nothing to reuse.
+new_tree() { echo "$((++trees))" > tree.txt; }
+
 start holder FAKE_MODE=park LOCAL_CI_CALLER=agent
 started holder
 ok "a run holds a slot and records who it is" \
@@ -427,6 +457,7 @@ EOF
 
 # Post-review runs, so the waiting one needs both the lane and the slot back.
 for end in killed killed-in-setup killed-on-a-terminal exited; do
+    new_tree
     case $end in
         killed) start holder FAKE_MODE=park LOCAL_CI_CALLER=post-review ;;
         killed-in-setup) start holder FAKE_MODE=park-list LOCAL_CI_CALLER=post-review ;;
@@ -453,10 +484,6 @@ for end in killed killed-in-setup killed-on-a-terminal exited; do
     [ "$end" != exited ] || kill "$survivor"
     finish holder
 done
-
-trees=0
-# new_tree — a tree no run has checked, so that a merge has nothing to reuse.
-new_tree() { echo "$((++trees))" > tree.txt; }
 
 new_tree
 start merge FAKE_MODE=park LOCAL_CI_CALLER=merge
@@ -492,6 +519,7 @@ git_q init -b main "$TMP/other"
 echo repos: [] > "$TMP/other/.pre-commit-config.yaml"
 git_q -C "$TMP/other" add -A
 git_q -C "$TMP/other" -c user.email=t@t -c user.name=t commit -m base
+new_tree
 start first FAKE_MODE=park LOCAL_CI_CALLER=post-review LOCAL_CI_SLOTS=2
 started first
 start second LOCAL_CI_CALLER=post-review LOCAL_CI_SLOTS=2
@@ -510,6 +538,7 @@ ok "a project's second post-review run waits for its first" "$RC $(messages seco
     "0 >> local-ci: waiting for proj's post-review run: task Ns
 >> local-ci: got a slot after Ns"
 
+new_tree
 hold post-review-proj "$(record proj task-b post-review 2500)"
 hold 1 "$(record other fix agent 250)"
 start both LOCAL_CI_CALLER=post-review
@@ -556,6 +585,7 @@ finish uncapped
 ok "or can't open one that exists" "$RC $(cat "$TMP/uncapped.stderr")" \
     "0 >> local-ci: can't lock in $TMP/unopenable/local-ci/slots, running uncapped"
 
+new_tree
 hold post-review-proj "$(record proj task-b post-review 2500)"
 rm -f "$SLOTS/1"
 mkdir "$SLOTS/1"
@@ -591,16 +621,30 @@ first_run() {
     rm -f "$LOG"
     run_as "$@" >/dev/null 2>&1
 }
-# merge [VAR=value ...] — what a merge run prints, its exit status and whether
-# it ran the hooks, with N for an age in seconds.
-merge() {
-    run_as merge "$@" 2>&1 | sed -E 's/ [0-9]+s ago/ Ns ago/'
-    echo "exit ${PIPESTATUS[0]}$([ ! -e "$FAKE_ARGS" ] || echo ", ran the hooks")"
+# merge, post_review [VAR=value ...] — what such a run prints, its exit status
+# and whether it called prek for hooks (`ran the hooks`) or for some by name
+# (`ran .:slow`), with N for an age in seconds.
+merge() { outcome merge "$@"; }
+post_review() { outcome post-review "$@"; }
+outcome() {
+    run_as "$@" 2>&1 | sed -E 's/ [0-9]+s ago/ Ns ago/'
+    echo "exit ${PIPESTATUS[0]}$([ ! -e "$FAKE_ARGS" ] || echo ", ran $(selectors "$FAKE_ARGS")")"
+}
+# selectors <argv file> — the hooks a run named to prek, or `the hooks`.
+selectors() {
+    local named
+    named=$(sed -n '/^--color=never$/,/^--/{/^--/d;p}' "$1" | paste -sd' ')
+    echo "${named:-the hooks}"
 }
 ran=">> local-ci: green
 exit 0, ran the hooks"
 # reused <caller> [age]
 reused() { printf '>> local-ci: green (reused %s run, %s ago)\nexit 0' "$1" "${2:-Ns}"; }
+# partial <caller> <ids> <full ids> [age]
+partial() {
+    printf '>> local-ci: green (ran %s, reused %s run for the rest, %s ago)\nexit 0, ran %s' \
+        "$2" "$1" "${4:-Ns}" "$3"
+}
 
 # ends_reuse <name> <command...> — a merge reuses a green run, but no longer
 # once the command has run.
@@ -784,6 +828,197 @@ finish waiter
 drop merge
 ok "a merge that waits checks the files as they are after the wait" \
     "$RC $(grep -c -x late.txt "$TMP/waiter.args") $(last .tree)" "0 1 $(real_tree)"
+
+# --- post-review reuse ---
+
+for who in agent post-review merge ''; do
+    first_run "$who"
+    ok "a post-review run with nothing left to run reuses a green ${who:-bare} run of its tree" \
+        "$(post_review)" "$(reused "${who:-manual}")"
+    ok "and logs it as a merge does" \
+        "$(tail -n 1 "$LOG" | jq -cS 'del(.ts)')" \
+        "$(head -n 1 "$LOG" | jq -cS '. + {caller: "post-review", reused: .ts, steps: [], wait_ms: 0} | del(.ts)')"
+done
+source_ts=$(head -n 1 "$LOG" | jq -r .ts)
+again="$(post_review) $(last .reused)"
+sed -i 1d "$LOG"
+ok "which is not in the way of the next, nor a source for it once alone" "$again
+$(post_review)" "$(reused manual) $source_ts
+$ran"
+
+first_run agent
+hold post-review-proj "$(record proj task-b post-review 2500)"
+hold 1 "$(record other fix agent 250)"
+start waiter LOCAL_CI_CALLER=post-review
+finish waiter
+drop 1
+drop post-review-proj
+ok "it waits for no slot and no lane" \
+    "$RC $(messages waiter)$(sed -E 's/[0-9]+s/Ns/' "$TMP/waiter.stdout")" \
+    "0 >> local-ci: green (reused agent run, Ns ago)"
+
+merge_only='{"id":"land","full_id":".:land"}'
+first_run post-review
+all_files=$(sed -n '/^--files$/,$p' "$FAKE_ARGS")
+first_run agent FAKE_LIST="[$sub_slow,$merge_only,$slow]"
+age_log 870
+ok "a post-review run runs only the hooks the green run left out and it runs itself" \
+    "$(post_review FAKE_LIST="[$merge_only]")" "$(partial agent "slow, slow" "sub:slow .:slow" 14m)"
+ok "on the files of a full run, skipping none by name" \
+    "$(sed -n '3,$p' "$FAKE_ARGS")" \
+    "$(printf '%s\n' prek run --refresh --hook-stage manual --verbose --color=never sub:slow .:slow "$all_files")"
+ok "and logs what a full run would, plus the run it stands on and the hooks it ran" \
+    "$(tail -n 1 "$LOG" | jq -cS 'del(.ts)')" \
+    "$(head -n 1 "$LOG" | jq -cS '. + {caller: "post-review", reused: .ts, only: ["sub:slow", ".:slow"], skips: [".:land"],
+        steps: [{step: "slow", result: "pass", ms: 1000}, {step: "slow", result: "pass", ms: 1000}, {step: "land", result: "skip"}]}
+        | del(.ts)')"
+
+# age_source <seconds> — the run a partial one stands on is that old.
+age_source() {
+    edit_log 'if .reused then .reused = $ts else .ts = $ts end' \
+        --arg ts "$(date -Iseconds -d "@$((EPOCHSECONDS - $1))")"
+}
+age_source 870
+ok "a merge that skips what it skipped reuses it, one that doesn't runs every hook" \
+    "$(merge FAKE_LIST="[$merge_only]")
+$(merge) $(last 'has("reused")')" "$(reused post-review)
+$ran false"
+
+# The two share their id, so only prek's report tells which of them ran.
+first_run agent FAKE_LIST="[$sub_slow,$slow]"
+ok "a partial run names only the hooks that had files to check" \
+    "$(post_review FAKE_NO_FILES=sub:slow) $(last '"\(.only | join(" ")), \(.steps | length) step"')" \
+    "$(partial agent slow "sub:slow .:slow") sub:slow .:slow, 1 step"
+first_run agent FAKE_LIST="[$sub_slow,$slow]"
+ok "and claims no run when none had, yet is one to stand on" \
+    "$(post_review FAKE_NO_FILES="sub:slow .:slow") $(last '"\(.only | join(" ")), \(.steps | length) steps"')
+$(merge)" \
+    ">> local-ci: green (no files for slow, slow, reused agent run for the rest, Ns ago)
+exit 0, ran sub:slow .:slow sub:slow .:slow, 0 steps
+$(reused post-review)"
+
+# partial_run [VAR=value ...] — the log's only runs: an agent run that left out
+# a hook, and the post-review run that made up for it.
+partial_run() {
+    first_run agent FAKE_LIST="[$slow]"
+    run_as post-review "$@" >/dev/null 2>&1
+}
+partial_run
+age_source 870
+source_ts=$(head -n 1 "$LOG" | jq -r .ts)
+for who in merge post-review; do
+    ok "a $who run reuses a partial run" "$(outcome "$who") $(last '"\(.reused) \(has("only"))"')" \
+        "$(reused post-review) $source_ts false"
+done
+
+for who in merge post-review; do
+    partial_run
+    age_source 604700
+    before=$(outcome "$who")
+    partial_run
+    age_source 604810
+    ok "a $who run gives the age of the partial run it reuses, but not once the run under that is over 7 days old" \
+        "$before
+$(outcome "$who") $(last 'has("reused")')" "$(reused post-review)
+$ran false"
+done
+
+for who in merge post-review; do
+    first_run agent FAKE_LIST="[$slow]"
+    run_as post-review FAKE_MODE=red > "$TMP/stdout" 2> "$TMP/stderr"
+    ok "a partial run whose hook fails is red like any other" \
+        "$? $(grep -c '^slow.*Failed$' "$TMP/stdout") $(sed -E 's/log: .*/log/' "$TMP/stderr") $(selectors "$FAKE_ARGS")" \
+        "1 1 >> local-ci: RED log .:slow"
+    ok "and logs so, after which a $who run runs every hook" \
+        "$(last '"\(.result) \(.only) \(has("reused")) \([.steps[] | .step, .result])"')
+$(outcome "$who") $(last 'has("reused")')" \
+        "fail [\".:slow\"] true [\"slow\",\"fail\"]
+$ran false"
+done
+partial_run FAKE_MODE=fixer
+ok "a partial run whose hook changed the tree logs none" "$(last '"\(.result) \(has("only")) \(has("tree"))"')" "pass true false"
+
+# ends_partial <name> <command...> — a post-review run runs just the hook a
+# green run left out, but every hook once the command has run, or with the
+# VAR=value in after_vars.
+after_vars=()
+ends_partial() {
+    local name=$1 before after
+    shift
+    first_run agent FAKE_LIST="[$slow]"
+    before=$(post_review)
+    first_run agent FAKE_LIST="[$slow]"
+    "$@" >/dev/null 2>&1
+    after=$(post_review "${after_vars[@]}")
+    chmod 600 "$LOG"
+    ok "a post-review run has nothing to stand on: $name" "$before
+$after $(last '"\(has("reused")) \(has("only"))"')" "$(partial agent slow .:slow)
+$ran false false"
+}
+ends_partial "an edited file" eval 'echo more >> committed.txt'
+ends_partial "another file list" git_q branch -f main HEAD
+git_q branch -f main "$base"
+ends_partial "a red run since" run_as agent FAKE_MODE=red
+ends_partial "a run older than 7 days" age_log 604810
+ends_partial "a run from the future" age_log -3600
+ends_partial "no log" rm "$LOG"
+ends_partial "a torn line for its tree" eval 'printf "{\"tree\":\"%s\",\"resu\n" "$(last .tree)" >> "$LOG"'
+ends_partial "a run that logged no tree" edit_log 'del(.tree)'
+ends_partial "a run that logged no skips" edit_log 'del(.skips)'
+ends_partial "an unreadable log" chmod 200 "$LOG"
+ends_partial "a tree it can't hash" chmod 000 edited.txt
+chmod 644 edited.txt
+for failure in FAKE_LIST_RC=1 FAKE_LIST=garbage SKIP=fmt PREK_SKIP=fmt; do
+    after_vars=("$failure")
+    ends_partial "$failure" true
+done
+
+# What a run that had to wait for its lane does with the source it finds then.
+decided=""
+for change in none edited green; do
+    first_run agent FAKE_LIST="[$slow]"
+    hold post-review-proj "$(record proj task-b post-review 2500)"
+    start waiter LOCAL_CI_CALLER=post-review
+    said waiter 'waiting for'
+    case $change in
+        edited) echo late >> late.txt ;;
+        green) run_as '' >/dev/null 2>&1 ;;
+    esac
+    drop post-review-proj
+    finish waiter
+    decided+="$change: $RC $(sed -E 's/[0-9]+s ago/Ns ago/' "$TMP/waiter.stdout")
+  ran $([ -e "$TMP/waiter.args" ] && selectors "$TMP/waiter.args" || echo none), $(last \
+        '"waited \(.wait_ms > 0), reused \(has("reused")), only \(.only), \(.steps | length) steps"')
+"
+    [ "$change" != edited ] ||
+        decided+="  late.txt checked $(grep -c -x late.txt "$TMP/waiter.args"), tree $(last .tree)
+"
+done
+ok "a post-review run decides on the tree and the log as they are after its wait" "$decided" \
+    "none: 0 >> local-ci: green (ran slow, reused agent run for the rest, Ns ago)
+  ran .:slow, waited true, reused true, only [\".:slow\"], 1 steps
+edited: 0 >> local-ci: green
+  ran the hooks, waited true, reused false, only null, 2 steps
+  late.txt checked 1, tree $(real_tree)
+green: 0 >> local-ci: green (reused manual run, Ns ago)
+  ran none, waited true, reused true, only null, 0 steps
+"
+
+asked=""
+for who in merge post-review; do
+    new_tree
+    hold 1 "$(record other fix agent 250)"
+    hold merge "$(record other fix merge 250)"
+    start waiter LOCAL_CI_CALLER="$who"
+    said waiter 'waiting for'
+    asked+="$who: waiting $([ -e "$TMP/waiter.list" ] && echo yes || echo no), "
+    drop 1
+    finish waiter
+    drop merge
+    asked+="after $RC $([ -e "$TMP/waiter.list" ] && echo yes || echo no). "
+done
+ok "on a new tree neither asks prek what it skips before it has its locks" "$asked" \
+    "merge: waiting no, after 0 yes. post-review: waiting no, after 0 yes. "
 
 # On the base branch with a clean tree nothing is changed, yet CI still runs.
 git_q stash -u

@@ -37,12 +37,26 @@
 # Machine-local: for introspection and the reuse below, never evidence for a
 # handoff.
 #
-# A merge reuses a green run at most 7 days old, any caller's, that checked the
-# same tree and the same files and skipped no hook the merge would run. The
-# latest run of the tree decides, so a red one blocks reuse; that is also how to
-# force a merge to run the hooks. A reused run queues for nothing and prints
-# `>> local-ci: green (reused <caller> run, <age> ago)`. Its log line has no
-# steps, and in `reused` the `ts` of the run it stands on.
+# A merge or a post-review run can stand on a green run at most 7 days old, any
+# caller's, that checked the same tree and the same files. The latest run of the
+# tree decides, so a red one blocks this; that is also how to force every hook
+# to run.
+#   Reused run   the earlier run skipped no hook this one would run, so none
+#                runs. It prints `>> local-ci: green (reused <caller> run, <age>
+#                ago)`. A run looks for the earlier one before it queues, so it
+#                queues for nothing; only post-review looks again after the wait.
+#                Its log line has no steps, and no later run stands on it.
+#   Partial run  post-review only: it runs just those of its hooks the earlier
+#                run skipped, and prints `>> local-ci: green (ran <ids>, reused
+#                <caller> run for the rest, <age> ago)`. <ids> leaves out the
+#                ones with no files to check; when none had any, `no files for
+#                <ids>` names them all. Its log line has the full ids of all of
+#                them in `only`, and a later run can stand on it.
+# Both log `reused`: the `ts` of the run they stand on or, if that was a partial
+# run, of the one under it. The 7 days count from there.
+#
+# So a caller-scoped hook must not need what an earlier hook of the same run
+# leaves behind: a partial run runs it without that hook.
 set -uo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
@@ -159,6 +173,9 @@ take_slot() {
     fi
 }
 
+# seconds_since <ts> — negative when the clock was set back since.
+seconds_since() { echo $((EPOCHSECONDS - $(date -d "$1" +%s 2>/dev/null || echo 0))); }
+
 # format_age <seconds>
 format_age() {
     if [ "$1" -lt 60 ]; then echo "$1s"
@@ -235,7 +252,7 @@ read_skipped() {
         jq -e 'type == "array"' <<< "$skipped" >/dev/null 2>&1
 }
 
-# log_run <result> <steps> [ts of the run it reuses]
+# log_run <result> <steps> [<ts of the oldest run it stands on> [<full ids handed to prek>]]
 log_run() {
     mkdir -p "$(dirname "$LOG")"
     jq -cn \
@@ -248,6 +265,7 @@ log_run() {
         --arg tree "$tree" \
         --arg files "$files_digest" \
         --arg reused "${3:-}" \
+        --argjson only "${4:-null}" \
         --argjson skipped "$skipped" \
         --argjson wait_ms "$wait_ms" \
         --argjson steps "$2" \
@@ -255,44 +273,65 @@ log_run() {
          + if $tree == "" then {} else {tree: $tree} end
          + {files: $files}
          + if $reused == "" then {} else {reused: $reused} end
+         + if $only == null then {} else {only: $only} end
          + {skips: [$skipped[].full_id], wait_ms: $wait_ms, steps: $steps}' >> "$LOG"
 }
 
-# Ends a merge on an earlier green run of what it would check; fails when there
-# is none, or when anything on the way to it does.
-reuse_green_run() {
-    local earlier ts who age
-    read_checked
+# The green run this one can stand on: sets source_ts, source_caller,
+# source_skips and source_oldest, the ts of the oldest run under it. Fails when
+# there is none, or when anything on the way to it does.
+find_source() {
+    local source oldest_age
     [ -n "$tree" ] || return
-    read_skipped || return
     # Only lines naming the tree are parsed: a torn one elsewhere is no obstacle.
-    earlier=$(grep -F -- "$tree" "$LOG" 2>/dev/null | jq -ers \
-        --arg tree "$tree" --arg files "$files_digest" --argjson skipped "$skipped" '
-        map(select(.tree == $tree and (has("reused") | not))) | last
-        | select(.result == "pass" and .files == $files
-            and (.skips | type) == "array" and .skips - [$skipped[].full_id] == [])
-        | [.ts, .caller] | @tsv' 2>/dev/null) || return
-    IFS=$'\t' read -r ts who <<< "$earlier"
-    age=$((EPOCHSECONDS - $(date -d "$ts" +%s 2>/dev/null || echo 0)))
-    # Under zero, the clock was set back and the age is anyone's guess.
-    [ "$age" -ge 0 ] && [ "$age" -le $((7 * 86400)) ] || return
-    log_run pass '[]' "$ts"
-    echo ">> local-ci: green (reused $who run, $(format_age "$age") ago)"
+    source=$(grep -F -- "$tree" "$LOG" 2>/dev/null | jq -ers \
+        --arg tree "$tree" --arg files "$files_digest" '
+        map(select(.tree == $tree and (has("only") or (has("reused") | not)))) | last
+        | select(.result == "pass" and .files == $files and (.skips | type) == "array")
+        | (.skips | tojson), ([.ts, .caller, .reused // .ts] | @tsv)' 2>/dev/null) || return
+    { read -r source_skips; IFS=$'\t' read -r source_ts source_caller source_oldest; } <<< "$source"
+    oldest_age=$(seconds_since "$source_oldest")
+    [ "$(seconds_since "$source_ts")" -ge 0 ] && [ "$oldest_age" -ge 0 ] && [ "$oldest_age" -le $((7 * 86400)) ]
+}
+
+source_age() { format_age "$(seconds_since "$source_ts")"; }
+
+# The hooks the source skipped and this run doesn't, as a JSON array of full ids.
+missing_hooks() {
+    jq -c --argjson skipped "$skipped" '. - [$skipped[].full_id]' <<< "$source_skips"
+}
+
+# Ends the run on its source.
+reuse_source() {
+    log_run pass '[]' "$source_oldest"
+    echo ">> local-ci: green (reused $source_caller run, $(source_age) ago)"
     exit 0
 }
 
 run() {
     # Before the fixer hooks can touch the tree.
     read_checked
-    read_skipped || skipped='[]'
+    # The tree and the log may have changed while the run queued.
+    local only=""
+    if ! read_skipped; then
+        skipped='[]'
+    elif [ "$caller" = post-review ] && find_source; then
+        only=$(missing_hooks)
+        [ "$only" != '[]' ] || reuse_source
+    fi
 
     # Red keeps its log for the footer; prune those a week old.
     find "${TMPDIR:-/tmp}" -maxdepth 1 -type f -name 'local-ci-*.out' ! -newermt '7 days ago' -delete 2>/dev/null
     out=$(mktemp --suffix=.out "${TMPDIR:-/tmp}/local-ci-$project.XXXXXX")
     # --locked: a uv.lock out of step with pyproject is red, never rewritten mid-run.
     args=(run --locked prek run --refresh --hook-stage manual --verbose --color=never)
-    mapfile -t skip_ids < <(jq -r '.[].full_id' <<< "$skipped")
-    for id in "${skip_ids[@]}"; do args+=(--skip "$id"); done
+    if [ -n "$only" ]; then
+        mapfile -t only_ids < <(jq -r '.[]' <<< "$only")
+        args+=("${only_ids[@]}")
+    else
+        mapfile -t skip_ids < <(jq -r '.[].full_id' <<< "$skipped")
+        for id in "${skip_ids[@]}"; do args+=(--skip "$id"); done
+    fi
     [ "${#files[@]}" -eq 0 ] || args+=(--files "${files[@]}")
 
     if [ -t 1 ]; then
@@ -320,12 +359,25 @@ run() {
     ' "$out" | jq -Rsc '[split("\n")[] | select(. != "") | split("\t")
         | {step: .[0], result: .[1]} + (if .[2] == "" then {} else {ms: (.[2] | tonumber)} end)]')
 
+    # prek reports a hook with no files to check as skipped, so not all of
+    # only_ids need have run.
+    ran=$(jq -r 'map(.step) | join(", ")' <<< "$steps")
     steps=$(jq -c --argjson skipped "$skipped" '. + [$skipped[] | {step: .id, result: "skip"}]' <<< "$steps")
-    log_run "$([ "$rc" -eq 0 ] && echo pass || echo fail)" "$steps"
+    log_run "$([ "$rc" -eq 0 ] && echo pass || echo fail)" "$steps" ${only:+"$source_oldest" "$only"}
 
     if [ "$rc" -eq 0 ]; then
         rm -f "$out"
-        echo ">> local-ci: green"
+        if [ -n "$only" ]; then
+            if [ -n "$ran" ]; then
+                ran="ran $ran"
+            else
+                printf -v ran '%s, ' "${only_ids[@]#*:}"
+                ran="no files for ${ran%, }"
+            fi
+            echo ">> local-ci: green ($ran, reused $source_caller run for the rest, $(source_age) ago)"
+        else
+            echo ">> local-ci: green"
+        fi
         exit 0
     fi
     if [ ! -t 1 ]; then
@@ -340,7 +392,12 @@ run() {
 
 waited=false
 wait_ms=0
-[ "$caller" != merge ] || reuse_green_run
+if [ "$caller" = merge ] || [ "$caller" = post-review ]; then
+    read_checked
+    # The log first: a run with nothing to stand on asks prek nothing outside
+    # its locks.
+    if find_source && read_skipped && [ "$(missing_hooks)" = '[]' ]; then reuse_source; fi
+fi
 capped=true
 queued_at=${EPOCHREALTIME/[^0-9]/}
 take_locks || capped=false
