@@ -13,7 +13,13 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/test-lib.sh"
 CI="$SCRIPT_DIR/../scripts/local-ci"
 
-TMP=$(mktemp -d)
+# tmpfs, since a saturated disk stalls git's object writes past the 10 s waits.
+# Not where it is noexec: the fake uv has to run from here.
+if ! { TMP=$(mktemp -d -p /dev/shm) && printf '#!/bin/sh\n' > "$TMP/probe" &&
+    chmod +x "$TMP/probe" && "$TMP/probe"; } 2>/dev/null; then
+    rm -rf "$TMP"
+    TMP=$(mktemp -d)
+fi
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$TMP"' EXIT
 
 export XDG_STATE_HOME="$TMP/state"
