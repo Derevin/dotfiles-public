@@ -8,7 +8,7 @@ Complete one active task.
 
 1. **Find.** The task id comes from the argument (`055`, `055-some-slug`, `N055-some-slug`), else from the lab name `lab-current.sh` prints (`hlab-055-…` → `055`). Its filename is the matching line of `taskania list --status active --ids`. No match: ask the user which.
 
-2. **Branch.** Run `git branch --show-current`. Empty means detached HEAD: a local merge already landed the work and deleted the branch. Recover its name from `git reflog -1 --format=%gs`, which reads `checkout: moving from <branch> to HEAD`.
+2. **Branch.** Run `git branch --show-current`. Empty means detached HEAD: a local merge already landed the work and deleted the branch. Its name is the one the merge's output named, when this conversation ran the merge. Otherwise take it from the newest line of `git reflog --format=%gs` that reads `checkout: moving from <branch> to HEAD`; later lines may come from another worktree's merge fast-forwarding this one.
 
 3. **PR check.** Detached HEAD: skip — a local merge has no PR. Otherwise run `gh pr view --json state -q .state`. If a PR exists and its state is not `MERGED`, stop and tell the user. If no PR exists, continue.
 
