@@ -96,9 +96,10 @@ It runs every due sweep, most overdue first, across the projects in
 An absent or empty config disables scheduled runs. Each project has a
 `qa-context` and a `quality` sweep, each kind due seven days after its last
 run. A project's sweep of one kind waits while two or more tasks it filed
-are open. Quality sweeps require a clean default branch. Before each run the
-runner refreshes usage and stops above 80% of the all-models weekly limit.
-It tries each sweep at most once per launch.
+are open. A `qa-context` run files at most one task, listing every
+contradiction no task covers yet. Quality sweeps require a clean default
+branch. Before each run the runner refreshes usage and stops above 80% of the
+all-models weekly limit. It tries each sweep at most once per launch.
 
 A `test-bloat` sweep, due 14 days after its last run, covers only projects that
 opt in with a tracked `.testsweep` at the repo root. The file's text is the

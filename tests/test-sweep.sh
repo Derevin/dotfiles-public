@@ -745,6 +745,14 @@ done <<'EOF'
 EOF
 ok "the build-cost skill states its marker, pins, scratch dir, bars and limits where each applies" "$missing" ""
 
+missing=
+filing=$(skill_step qa-context '7. **File' | tr -s ' \n' ' ')
+for term in 'one priority-N task for all remaining contradictions' 'numbered item' '"Settle context contradictions"' \
+    'every item'; do
+    [[ $filing == *"$term"* ]] || missing+="lacks: $term"$'\n'
+done
+ok "the qa-context skill files one task that lists every contradiction" "$missing" ""
+
 # Cap cases prove nothing on a line shape no sweep writes.
 ledger_shape() { sed -E 's/^- [^ ]+ //; s/: [^—]*/:/g'; }
 for pair in 'quality quality-sweep' 'qa-context qa-context' 'test-bloat test-bloat-sweep' \
