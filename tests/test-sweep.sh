@@ -186,6 +186,7 @@ add_ledger_line() {
         quality) detail='modules: src, tests' ;;
         qa-context) detail='commits: glossary rules (4), superseded ADRs (1)' ;;
         test-bloat) detail='area: src (1200 lines)' ;;
+        claude-md) detail='files: CLAUDE.md (94 lines), src/CLAUDE.md (12 lines)' ;;
         build-cost) detail='totals: --lib 90000 IR lines, 800 KiB expanded; build 41 s — hotspots: crate::run 1200' ;;
     esac
     printf -- '- %s %s — %s — filed: %s\n' "$day" "$kind" "$detail" "${4:-none}" >> "$STORE/$project/SWEEPS.md"
@@ -411,7 +412,7 @@ opt_in() (
 opt_out() (
     cd "$HOME/repos/alpha" && git rm -q "$1" && git commit -qm 'Opt out'
 )
-for spec in 'test-bloat .testsweep 14' 'build-cost .buildsweep 28'; do
+for spec in 'claude-md .claudesweep 7' 'test-bloat .testsweep 14' 'build-cost .buildsweep 28'; do
     read -r kind marker interval <<< "$spec"
     due_day=$(date -d "$interval days ago" +%F)
     early_day=$(date -d "$((interval - 1)) days ago" +%F)
@@ -507,6 +508,15 @@ for spec in 'test-bloat .testsweep 14' 'build-cost .buildsweep 28'; do
     done
     rm "$HOME/repos/alpha/$marker"
 done
+
+reset_runs
+unmarked=
+for kind in $("$SWEEP" --help | sed -n 's/^Usage: sweep\.sh \[project \(.*\)\]$/\1/p' | tr '|' ' '); do
+    refusal=$("$SWEEP" alpha "$kind" 2>&1)
+    [[ $refusal == *"requires a tracked"* ]] || unmarked+="$kind "
+done
+ok "only qa-context and quality run without a marker; give a new kind an opt_in_marker entry, or ask the user before exempting it here" \
+    "$unmarked" "qa-context quality "
 
 reset_runs
 printf '{"limits":[{"kind":"weekly_all","percent":99,"resets_at":"2000-01-01T00:00:00Z"}]}\n' > "$USAGE"
@@ -653,7 +663,7 @@ rc=0
 help=$(HOME="$TMP/help-home" "$SWEEP" --help 2>/dev/null) || rc=$?
 ok "help describes all due sweeps and lists every kind without creating state" \
     "$rc:$(head -1 <<< "$help" | grep -c 'every due'):$(grep '^Usage:' <<< "$help"):$([[ ! -e $TMP/help-home ]] && echo empty)" \
-    "0:1:Usage: sweep.sh [project build-cost|qa-context|quality|test-bloat]:empty"
+    "0:1:Usage: sweep.sh [project build-cost|claude-md|qa-context|quality|test-bloat]:empty"
 
 if [[ -f $PUBLIC_DIR/../dotfiles_install.py ]]; then
     rc=0
@@ -673,6 +683,7 @@ expected = {
     ".claude/skills/quality-sweep": root / "public/claude/skills/quality-sweep",
     ".claude/skills/test-bloat-sweep": root / "public/claude/skills/test-bloat-sweep",
     ".claude/skills/build-cost-sweep": root / "public/claude/skills/build-cost-sweep",
+    ".claude/skills/claude-md-sweep": root / "public/claude/skills/claude-md-sweep",
 }
 assert all(dst != ".config/dotfiles/sweeps.conf" for _, dst in public_layer.mappings())
 for base, src, dst in pub.merge_mappings([public_layer, private_layer]):
@@ -710,9 +721,13 @@ ok "one Sweeps paragraph covers test-bloat's opt-in, interval, proof method and 
 ok "one Sweeps paragraph covers build-cost's opt-in, interval, scratch dir, tools and limits" \
     "$(opt_in_terms build-cost .buildsweep 'tracked `.buildsweep`' 'one per line' '28 days' 'Rust only' \
         'clean default branch' '`~/.cache/sweep-build-cost/<project>`' 'installs' 'at most three' 'never edits')" ""
+ok "one Sweeps paragraph covers claude-md's opt-in, interval, files, findings and single open task" \
+    "$(opt_in_terms claude-md .claudesweep 'tracked `.claudesweep`' 'seven days' 'clean default branch' \
+        'every tracked `CLAUDE.md`' '`@`-import' 'outdated' 'duplicated' 'enforced' 'narrow' 'vague' \
+        'at most one open "Prune CLAUDE.md" task' 'adds new findings to it' 'never edits')" ""
 force=$(awk -v RS= '/just sweep <project> <kind>/' <<< "$doc")
-ok "the force paragraph names both opt-in kinds and markers, and .nosweep covers every kind" \
-    "$(for term in '`test-bloat`' '`build-cost`' '`.testsweep`' '`.buildsweep`'; do
+ok "the force paragraph names every opt-in kind and marker, and .nosweep covers every kind" \
+    "$(for term in '`claude-md`' '`test-bloat`' '`build-cost`' '`.claudesweep`' '`.testsweep`' '`.buildsweep`'; do
         [[ $force == *"$term"* ]] || echo "missing: $term"
     done):$(awk -v RS= '/`\.nosweep`/' <<< "$doc" | grep -c 'every kind')" \
     ":1"
@@ -721,13 +736,17 @@ skill_step() {
     awk -v head="$2" '/^[0-9]+\. / { on = index($0, head) == 1 } on' "$PUBLIC_DIR/claude/skills/$1/SKILL.md"
 }
 ok "every sweep kind skips directories marked .nosweep" \
-    "$(skill_step quality-sweep '2. **Pick' | grep -Fc '`.nosweep`'):$(skill_step qa-context '6. **Code contradictions' | grep -Fc '`.nosweep`'):$(skill_step test-bloat-sweep '2. **Areas' | grep -Fc '`.nosweep`'):$(skill_step build-cost-sweep '4. **Rank' | grep -Fc '`.nosweep`')" \
-    "1:1:1:1"
+    "$(skill_step quality-sweep '2. **Pick' | grep -Fc '`.nosweep`'):$(skill_step qa-context '6. **Code contradictions' | grep -Fc '`.nosweep`'):$(skill_step test-bloat-sweep '2. **Areas' | grep -Fc '`.nosweep`'):$(skill_step build-cost-sweep '4. **Rank' | grep -Fc '`.nosweep`'):$(skill_step claude-md-sweep '2. **Files' | grep -Fc '`.nosweep`')" \
+    "1:1:1:1:1"
 
-missing=
-while IFS='|' read -r head term; do
-    [[ $(skill_step build-cost-sweep "$head" | tr -s ' \n' ' ') == *"$term"* ]] || missing+="$head lacks: $term"$'\n'
-done <<'EOF'
+# Reads `<step head>|<term>` lines.
+missing_step_terms() {
+    local head term
+    while IFS='|' read -r head term; do
+        [[ $(skill_step "$1" "$head" | tr -s ' \n' ' ') == *"$term"* ]] || echo "$head lacks: $term"
+    done
+}
+missing=$(missing_step_terms build-cost-sweep <<'EOF'
 1. **Resolve|no target lines means `--lib`
 1. **Resolve|`Cargo.toml`
 2. **Tools|CARGO_TARGET_DIR="$scratch" CARGO_BUILD_BUILD_DIR="$scratch"
@@ -743,6 +762,7 @@ done <<'EOF'
 4. **Rank|up to three
 5. **File|"Trim build cost: <name>"
 EOF
+)
 ok "the build-cost skill states its marker, pins, scratch dir, bars and limits where each applies" "$missing" ""
 
 missing=
@@ -753,10 +773,32 @@ for term in 'one priority-N task for all remaining contradictions' 'numbered ite
 done
 ok "the qa-context skill files one task that lists every contradiction" "$missing" ""
 
+missing=$(missing_step_terms claude-md-sweep <<'EOF'
+1. **Resolve|clean checkout on its default branch
+1. **Resolve|`git ls-files --error-unmatch .claudesweep`
+2. **Files|every tracked file named `CLAUDE.md`
+2. **Files|`@<path>`
+3. **Judge|**outdated**
+3. **Judge|**duplicate**
+3. **Judge|**enforced**
+3. **Judge|**narrow**
+3. **Judge|**vague**
+3. **Judge|When in doubt, no finding
+4. **File|whatever its status
+4. **File|at most one open task
+4. **File|`taskania create --project <project> --body-file - "Prune CLAUDE.md"`
+4. **File|`taskania commit
+4. **File|while active
+5. **Record|`files: none`
+5. **Record|created or added to
+EOF
+)
+ok "the claude-md skill states its marker, files, finding classes, coverage rule and single task where each applies" "$missing" ""
+
 # Cap cases prove nothing on a line shape no sweep writes.
 ledger_shape() { sed -E 's/^- [^ ]+ //; s/: [^—]*/:/g'; }
 for pair in 'quality quality-sweep' 'qa-context qa-context' 'test-bloat test-bloat-sweep' \
-    'build-cost build-cost-sweep'; do
+    'build-cost build-cost-sweep' 'claude-md claude-md-sweep'; do
     read -r kind skill <<< "$pair"
     : > "$STORE/ghost/SWEEPS.md"
     add_ledger_line "$TODAY" "$kind" ghost U108

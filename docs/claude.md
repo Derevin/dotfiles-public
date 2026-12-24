@@ -101,6 +101,15 @@ contradiction no task covers yet. Quality sweeps require a clean default
 branch. Before each run the runner refreshes usage and stops above 80% of the
 all-models weekly limit. It tries each sweep at most once per launch.
 
+A `claude-md` sweep, due seven days after its last run, covers only projects
+that opt in with a tracked `.claudesweep` at the repo root; the file can be
+empty. The sweep needs a clean default branch. It reads every tracked
+`CLAUDE.md` and the tracked files they `@`-import, looking for rules that are
+outdated, duplicated, already enforced by a check, too narrow for an
+always-loaded file, or vague. A project has at most one open "Prune CLAUDE.md"
+task: a run adds new findings to it, and files one only if none is open. The
+sweep never edits a `CLAUDE.md` itself.
+
 A `test-bloat` sweep, due 14 days after its last run, covers only projects that
 opt in with a tracked `.testsweep` at the repo root. The file's text is the
 project's proof method: how to show that a rebuilt suite catches everything the
@@ -130,9 +139,9 @@ A tracked `.nosweep` file opts its directory and everything below it out of
 every kind. Put the reason in the file.
 
 Use `just sweep <project> <kind>` or `sweep.sh <project> <kind>` to force
-`qa-context`, `quality`, `test-bloat` or `build-cost`. Forced runs bypass
-scheduling and usage gates, but not the `.testsweep` or `.buildsweep` opt-in or
-the clean default branch.
+`qa-context`, `quality`, `claude-md`, `test-bloat` or `build-cost`. Forced runs
+bypass scheduling and usage gates, but not the `.claudesweep`, `.testsweep` or
+`.buildsweep` opt-in or the clean default branch.
 
 ## Discovered tasks
 
