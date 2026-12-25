@@ -70,6 +70,10 @@ outliving any pane that shows it.
   `lab-rebuild.sh <task-id> docker` from the project checkout after dropping it.
   Restarting a container clears its private roster. The next resume attach
   copies the latest conversation from the shared transcript directory.
+- `/shutdown-when-idle` runs `shutdown-when-idle.sh`, a detached watcher that
+  powers the machine off once no Claude session on it is working, on the host or
+  in a docker lab. Its `--status` also names host labs whose session stopped
+  mid-work; those don't hold the shutdown back. Coder labs aren't watched.
 - What to expect from a lab session:
   - It takes the daemon's environment, not the attaching pane's, so the label,
     the lab's `.envrc` and blanked pane variables go in through `--settings`.

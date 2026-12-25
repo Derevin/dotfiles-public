@@ -159,6 +159,8 @@ LINUX_ONLY = [
     ("scripts/lab-current.sh", ".local/bin/lab-current.sh"),
     ("tmux/park-host-worktrees.sh", ".local/bin/park-host-worktrees.sh"),
     ("scripts/cpu-usage.sh", ".local/bin/cpu-usage.sh"),
+    ("scripts/shutdown-when-idle.sh", ".local/bin/shutdown-when-idle.sh"),
+    ("claude/skills/shutdown-when-idle", ".claude/skills/shutdown-when-idle"),
     ("scripts/apply-gnome-keybindings.sh", ".local/bin/apply-gnome-keybindings.sh"),
     # cargo wrapper: heavy builds run in a low-priority systemd scope.
     ("scripts/cargo", ".local/bin/cargo"),
