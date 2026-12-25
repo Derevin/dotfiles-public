@@ -791,6 +791,9 @@ missing=$(missing_step_terms claude-md-sweep <<'EOF'
 4. **File|while active
 4. **File|every place by the `file:line` of its first hit
 4. **File|each place's route to the destination
+4. **File|each link the moved rule needs: what it leans on, by `file:line`, and where that text ends up
+4. **File|Where that text belongs to a finding dropped as covered, the link names where it is now, and is added if step 3 proposed none and the destination doesn't load that place
+4. **File|where a remaining finding proposes deleting it, the evidence names it instead
 5. **Record|`files: none`
 5. **Record|created or added to
 EOF
@@ -808,10 +811,16 @@ for term in '`git grep` the tracked tree with no pathspec' \
     'Work in every place needs a route to the destination: the destination is loaded there' \
     'or a file that work already loads or is sent to has a "read before" pointer to it that names that work' \
     'For a place with no route, the finding also proposes a pointer' \
-    'If no such file exists, the rule stays'; do
+    'If no such file exists, the rule stays' \
+    'once every finding of the run has its proposal' \
+    'read each moved rule as someone with only its destination open' \
+    'uses a term, table or command explained only in text that is not loaded there' \
+    'the finding also proposes a one-line link at the destination to where that text ends up' \
+    'Text in a file loaded wherever the destination is read needs no link' \
+    'neither does text another finding proposes deleting'; do
     [[ $narrow == *"$term"* ]] || missing+="lacks: $term"$'\n'
 done
-ok "the claude-md skill's narrow class finds every place a rule applies and routes each one" "$missing" ""
+ok "the claude-md skill's narrow class finds every place a rule applies, routes each one and links what a moved rule relies on" "$missing" ""
 
 # Cap cases prove nothing on a line shape no sweep writes.
 ledger_shape() { sed -E 's/^- [^ ]+ //; s/: [^—]*/:/g'; }

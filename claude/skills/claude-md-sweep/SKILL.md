@@ -64,7 +64,14 @@ end with `Sweep failed: <why>`.
      destination is loaded there, or a file that work already loads or is sent to
      has a "read before" pointer to it that names that work. For a place with no
      route, the finding also proposes a pointer in a file that work already loads
-     or is sent to. If no such file exists, the rule stays.
+     or is sent to. If no such file exists, the rule stays. Then, once every
+     finding of the run has its proposal, read each moved rule as someone with
+     only its destination open. Where it uses a term, table or command explained
+     only in text that is not loaded there, because that text stays behind or
+     moves elsewhere, the finding also proposes a one-line link at the
+     destination to where that text ends up. Text in a file loaded wherever the
+     destination is read needs no link, and neither does text another finding
+     proposes deleting.
    - **vague**: it names no action a reader could take or check. The evidence is
      what a reader still can't tell after reading it. Propose deleting it, or
      sharpening it with the sharper wording written out.
@@ -116,8 +123,12 @@ end with `Sweep failed: <why>`.
    missing path, the contradicting code's or the kept copy's `file:line`, the
    check that enforces the rule, or what a vague one leaves open. For a narrow
    rule it is the directory, tool or kind of task the rule is confined to, every
-   place by the `file:line` of its first hit, and each place's route to the
-   destination, existing or proposed.
+   place by the `file:line` of its first hit, each place's route to the
+   destination, existing or proposed, and each link the moved rule needs: what it
+   leans on, by `file:line`, and where that text ends up. Where that text belongs
+   to a finding dropped as covered, the link names where it is now, and is added
+   if step 3 proposed none and the destination doesn't load that place; where a
+   remaining finding proposes deleting it, the evidence names it instead.
 
 5. **Record.** Append a line to the project's `SWEEPS.md` using the local date.
    Use `- YYYY-MM-DD claude-md — files: <path> (<n> lines), … — filed: <ID or none>`.
