@@ -89,7 +89,7 @@ selected=()
 for ((i = 5; i <= $#; i++)); do
     case ${!i} in
         --files) break ;;
-        --skip | --hook-stage) ((i++)) ;;
+        --skip | --hook-stage | --files0-from) ((i++)) ;;
         -*) ;;
         *) selected+=("${!i}") ;;
     esac
@@ -1033,6 +1033,34 @@ FAKE_MODE=green "$CI" >/dev/null 2>&1
 ok "base branch, clean: runs" "$?" 0
 ok "base branch, clean: no files" "$(sed -n '/^--files$/,$p' "$FAKE_ARGS" | tail -n +2 | wc -l)" 0
 ok "base branch, clean: a merge reuses the run" "$(merge)" "$(reused manual)"
+
+# Given no selection at all, prek stashes unstaged changes and checks the tree
+# with the deleted file back in place.
+git_q switch -c deletion
+rm untouched.txt
+FAKE_MODE=green "$CI" >/dev/null 2>&1
+ok "an unstaged deletion alone: runs on an explicit empty selection" \
+    "$? $(grep -A 1 -x -- '--files.*' "$FAKE_ARGS" | paste -sd' ')" "0 --files0-from /dev/null"
+
+# A listing that fails is no empty list.
+before=$(wc -l < "$LOG")
+out=$(
+    git() { [ "$1" != diff ] || return 128; command git "$@"; }
+    export -f git
+    FAKE_MODE=green "$CI" 2>&1
+)
+ok "a failed file listing: exits 1, says so" "$? $out" "1 local-ci: can't list the changed files"
+ok "a failed file listing: logs nothing" "$(wc -l < "$LOG")" "$before"
+
+UNBORN="$TMP/unborn"
+mkdir -p "$UNBORN"
+git -C "$UNBORN" init -q
+echo repos: [] > "$UNBORN/.pre-commit-config.yaml"
+echo new > "$UNBORN/staged.txt"
+git -C "$UNBORN" add -A
+(cd "$UNBORN" && FAKE_MODE=green "$CI" >/dev/null 2>&1)
+ok "no commits yet: checks the staged files" \
+    "$(sed -n '/^--files$/,$p' "$FAKE_ARGS" | tail -n +2 | paste -sd' ')" ".pre-commit-config.yaml staged.txt"
 
 # No config, no CI: exit 3, and nothing logged.
 NOCFG="$TMP/bare"

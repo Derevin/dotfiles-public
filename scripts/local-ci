@@ -219,7 +219,7 @@ read_checked() {
 
     # Where the branch left its base: the latest fork point among the candidates,
     # so a stale local main doesn't drag upstream's changes into the file list.
-    local base="" ref mb
+    local base="" ref mb changed
     for ref in refs/heads/main refs/heads/master refs/remotes/origin/HEAD \
         refs/remotes/origin/main refs/remotes/origin/master; do
         git rev-parse -q --verify "$ref^{commit}" >/dev/null || continue
@@ -228,10 +228,14 @@ read_checked() {
             base=$mb
         fi
     done
-    [ -n "$base" ] || base=HEAD
+    [ -n "$base" ] || base=$(git rev-parse -q --verify 'HEAD^{commit}') ||
+        base=$(git hash-object -t tree /dev/null) # no commits yet: everything is new
 
+    # Apart from the list, for its status: a failure would read as no changes.
+    changed=$(git diff --name-only --diff-filter=d "$base") ||
+        { echo "local-ci: can't list the changed files" >&2; exit 1; }
     mapfile -t files < <({
-        git diff --name-only --diff-filter=d "$base"
+        [ -z "$changed" ] || printf '%s\n' "$changed"
         git ls-files --others --exclude-standard
     } | sort -u)
     files_digest=$(printf '%s\n' "${files[@]}" | git hash-object --stdin)
@@ -332,7 +336,14 @@ run() {
         mapfile -t skip_ids < <(jq -r '.[].full_id' <<< "$skipped")
         for id in "${skip_ids[@]}"; do args+=(--skip "$id"); done
     fi
-    [ "${#files[@]}" -eq 0 ] || args+=(--files "${files[@]}")
+    if [ "${#files[@]}" -gt 0 ]; then
+        args+=(--files "${files[@]}")
+    else
+        # Given no files, even with a bare --files, prek stashes unstaged changes
+        # and checks the staged files: an unstaged deletion would be undone for
+        # the hooks.
+        args+=(--files0-from /dev/null)
+    fi
 
     if [ -t 1 ]; then
         uv "${args[@]}" 2>&1 | tee "$out"
