@@ -302,6 +302,10 @@ function onCut(bp) lineClip = nil end
 -- the current pane only if its tab was since closed). Plain cursor moves and
 -- typing are deliberately NOT recorded, so back-steps land on real jumps, not
 -- adjacent lines. Both stacks are depth-capped.
+-- Alt is tmux's namespace; these two binds are a deliberate exception. Under tmux
+-- they work only in the popup, whose server (.tmux-popup.conf) binds just M-w and
+-- M-v. In a pane of the main server, tmux takes M-Left/M-Right for pane
+-- selection, so the keys never reach micro.
 local JUMP_DEPTH = 30
 local jbBack = {}          -- locations to go back to (newest last)
 local jbForward = {}       -- locations to go forward to (newest last)

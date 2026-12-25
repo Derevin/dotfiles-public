@@ -1,0 +1,14 @@
+# Tests
+
+Plain bash, no framework. Run one directly (`bash public/tests/test-lab-lib.sh`);
+it prints a count and exits non-zero on failure. Assertions live in `test-lib.sh`.
+
+A test that starts a tmux server, or runs a script that calls `tmux`, pins
+`TMUX_TMPDIR` under its temp dir and unsets `TMUX`, so every bare `tmux` in it and
+the scripts under test reaches its own server, and its teardown `kill-server`
+can't reach yours. A stray call on the default socket kills the session you are
+working in.
+
+A test that greps command prose matches inside the paragraph or bullet that
+carries the rule; a section-wide match still passes when the wording sits in the
+wrong one.
