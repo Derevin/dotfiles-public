@@ -45,7 +45,8 @@ trap cleanup EXIT
 # --- stand-ins ----------------------------------------------------------------
 
 # A poll interval runs the test's on-poll hook with how many there were so far.
-# The countdown holds until the test releases it.
+# The countdown holds until the test releases it, or is gone: a --cancel that
+# fails leaves the stand-in behind, and it would poll for good.
 cat > "$TMP/bin/sleep" <<'STUB'
 #!/usr/bin/env bash
 PATH=$HOST_PATH
@@ -53,7 +54,7 @@ case "$1" in
     0.*) exec sleep "$1" ;;
     60)
         echo "$1" >> "$FIXTURE/sleeps"
-        until [ -e "$FIXTURE/release" ]; do sleep 0.05; done
+        until [ -e "$FIXTURE/release" ] || [ ! -d "$FIXTURE" ]; do sleep 0.05; done
         ;;
     *)
         echo "$1" >> "$FIXTURE/sleeps"
