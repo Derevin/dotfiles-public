@@ -27,8 +27,9 @@
 # the lock however its holder dies.
 #
 # Every run appends one JSON line to $XDG_STATE_HOME/local-ci/<project>.jsonl
-# (default ~/.local/state): caller, branch, commit, time spent queueing
-# (`wait_ms`), per-hook result and duration (`steps`), plus what it checked:
+# (default ~/.local/state): caller, branch, commit (left out when there is none
+# yet), time spent queueing (`wait_ms`), per-hook result and duration (`steps`),
+# plus what it checked:
 #   tree   the git tree a commit of everything unignored would get. Left out
 #          when files changed while the hooks ran, and when SKIP or PREK_SKIP is
 #          set, since a hook skipped that way leaves no trace here.
@@ -241,7 +242,7 @@ read_checked() {
     files_digest=$(printf '%s\n' "${files[@]}" | git hash-object --stdin)
 
     branch=$(current_branch)
-    commit=$(git rev-parse HEAD)
+    commit=$(git rev-parse -q --verify HEAD) # empty when there are no commits yet
     dirty=$([ -n "$(git status --porcelain)" ] && echo true || echo false)
 }
 
@@ -273,7 +274,9 @@ log_run() {
         --argjson skipped "$skipped" \
         --argjson wait_ms "$wait_ms" \
         --argjson steps "$2" \
-        '{ts: $ts, branch: $branch, commit: $commit, dirty: $dirty, caller: $caller, result: $result}
+        '{ts: $ts, branch: $branch}
+         + if $commit == "" then {} else {commit: $commit} end
+         + {dirty: $dirty, caller: $caller, result: $result}
          + if $tree == "" then {} else {tree: $tree} end
          + {files: $files}
          + if $reused == "" then {} else {reused: $reused} end

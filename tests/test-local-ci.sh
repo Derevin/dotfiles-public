@@ -1058,9 +1058,17 @@ git -C "$UNBORN" init -q
 echo repos: [] > "$UNBORN/.pre-commit-config.yaml"
 echo new > "$UNBORN/staged.txt"
 git -C "$UNBORN" add -A
-(cd "$UNBORN" && FAKE_MODE=green "$CI" >/dev/null 2>&1)
+(cd "$UNBORN" && FAKE_MODE=green "$CI" > "$TMP/stdout" 2> "$TMP/stderr")
+ok "no commits yet: green" "$? $(cat "$TMP/stdout")" "0 >> local-ci: green"
 ok "no commits yet: checks the staged files" \
     "$(sed -n '/^--files$/,$p' "$FAKE_ARGS" | tail -n +2 | paste -sd' ')" ".pre-commit-config.yaml staged.txt"
+unborn_last() { LOG="$XDG_STATE_HOME/local-ci/unborn.jsonl" last "$1"; }
+ok "no commits yet: logs the run" \
+    "$(unborn_last '"\(.result) \(.caller) \(.branch) \(.dirty) \(.tree)"')" \
+    "pass manual $(git -C "$UNBORN" symbolic-ref --short HEAD) true $(git -C "$UNBORN" write-tree)"
+ok "no commits yet: logs a digest of the files" "$(unborn_last .files | grep -cE '^[0-9a-f]{40,}$')" 1
+ok "no commits yet: logs no commit" "$(unborn_last 'has("commit")')" false
+ok "no commits yet: no git error" "$(grep -c '^fatal:' "$TMP/stderr")" 0
 
 # No config, no CI: exit 3, and nothing logged.
 NOCFG="$TMP/bare"
