@@ -44,7 +44,7 @@
 # A merge or a post-review run can stand on a green run at most 7 days old, any
 # caller's, that checked the same tree and the same files. The latest run of the
 # tree decides, so a red one blocks this; that is also how to force every hook
-# to run.
+# to run. A run dated up to 5 s ahead still counts: the wall clock can step back.
 #   Reused run   the earlier run skipped no hook this one would run, so none
 #                runs. It prints `>> local-ci: green (reused <caller> run, <age>
 #                ago)`. A run looks for the earlier one before it queues, so it
@@ -119,6 +119,7 @@ print_holder() {
     { IFS=$'\t' read -r who_project who_branch who_caller since < "$1"; } 2>/dev/null
     [[ ${since:-} =~ ^[0-9]+$ ]] || { echo unknown; return; }
     age=$((EPOCHSECONDS - since))
+    [ "$age" -ge 0 ] || age=0 # the clock stepped back since
     if [ "$age" -lt 60 ]; then age+=s; else age=$((age / 60))m; fi
     if [ "${2:-}" = branch ]; then
         echo "$who_branch $age"
@@ -181,7 +182,18 @@ take_slot() {
     fi
 }
 
-# seconds_since <ts> — negative when the clock was set back since.
+# read_clock — sets clock_ms, to time a wait with. By the uptime where there is
+# one: the wall clock can step back, as seen on WSL2, half a second at a time.
+read_clock() {
+    local uptime
+    if { read -r uptime _ < /proc/uptime; } 2>/dev/null; then
+        clock_ms=$((10#${uptime/./} * 10)) # it has two decimals
+    else
+        clock_ms=$((${EPOCHREALTIME/[^0-9]/} / 1000))
+    fi
+}
+
+# seconds_since <ts> — negative when the clock stepped back since.
 seconds_since() { echo $((EPOCHSECONDS - $(date -d "$1" +%s 2>/dev/null || echo 0))); }
 
 # format_age <seconds>
@@ -201,13 +213,17 @@ go_uncapped() {
 # queue <take function> — nothing once the run goes uncapped. `waited` tells
 # whether this one had to wait, `queued` whether any did.
 queue() {
-    local since=${EPOCHREALTIME/[^0-9]/}
+    local since elapsed
+    read_clock
+    since=$clock_ms
     waited=false
     "$capped" || return
     "$1" || go_uncapped "can't lock in $SLOT_DIR"
     if "$waited"; then
         queued=true
-        wait_ms=$((wait_ms + (${EPOCHREALTIME/[^0-9]/} - since) / 1000))
+        read_clock
+        elapsed=$((clock_ms - since))
+        [ "$elapsed" -le 0 ] || wait_ms=$((wait_ms + elapsed))
     fi
 }
 
@@ -324,10 +340,15 @@ find_source() {
         | (.skips | tojson), ([.ts, .caller, .reused // .ts] | @tsv)' 2>/dev/null) || return
     { read -r source_skips; IFS=$'\t' read -r source_ts source_caller source_oldest; } <<< "$source"
     oldest_age=$(seconds_since "$source_oldest")
-    [ "$(seconds_since "$source_ts")" -ge 0 ] && [ "$oldest_age" -ge 0 ] && [ "$oldest_age" -le $((7 * 86400)) ]
+    # A step back of the clock can date a run just ended in the future.
+    [ "$(seconds_since "$source_ts")" -ge -5 ] && [ "$oldest_age" -ge -5 ] && [ "$oldest_age" -le $((7 * 86400)) ]
 }
 
-source_age() { format_age "$(seconds_since "$source_ts")"; }
+source_age() {
+    local age
+    age=$(seconds_since "$source_ts")
+    format_age $((age > 0 ? age : 0))
+}
 
 # The hooks the source skipped and this run doesn't, as a JSON array of full ids.
 missing_hooks() {

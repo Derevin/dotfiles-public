@@ -404,7 +404,12 @@ finish() {
 }
 # messages <run> — its stderr, with N for every count of seconds.
 messages() { sed -E 's/[0-9]+s\b/Ns/g' "$TMP/$1.stderr"; }
-now_ms() { date +%s%3N; }
+# now_ms — by the clock local-ci times its waits with, to compare with them.
+now_ms() {
+    local uptime
+    read -r uptime _ < /proc/uptime
+    echo $((10#${uptime/./} * 10))
+}
 
 trees=0
 # new_tree — a tree no run has checked, so that a merge or a post-review run has
@@ -447,6 +452,31 @@ ok "and leaves the hooks' own durations alone" \
     "$(last '[.wait_ms > 0, .steps[].ms] | join(" ")')" "true 540 12300"
 rm late.txt
 
+# Copies of the script that find the uptime in a file of ours, or nowhere.
+timed=""
+for uptimes in '100.00 107.50' '100.00 99.45' none; do
+    rm -f "$TMP/uptime"
+    [ "$uptimes" = none ] || echo "${uptimes% *} 0.00" > "$TMP/uptime"
+    sed "s@/proc/uptime@$TMP/uptime@" "$CI" > "$TMP/timed-ci"
+    chmod +x "$TMP/timed-ci"
+    hold 1 "$(record other fix agent 250)"
+    CI="$TMP/timed-ci" start queued LOCAL_CI_CALLER=agent
+    said queued 'waiting for a slot'
+    [ "$uptimes" = none ] || echo "${uptimes#* } 0.00" > "$TMP/uptime"
+    drop 1
+    finish queued
+    wait_ms=$(last .wait_ms)
+    if [ "$uptimes" = none ]; then
+        # By the wall clock, which may step either way meanwhile.
+        [[ $wait_ms =~ ^[0-9]+$ ]] && ((wait_ms < 60000)) && wait_ms=some
+        timed+="$uptimes: $RC $wait_ms"
+    else
+        timed+="$uptimes: $RC $wait_ms $(sed -n 's/.*got a slot //p' "$TMP/queued.stderr"), "
+    fi
+done
+ok "a wait is timed by the uptime, never below 0, and by the wall clock without one" "$timed" \
+    "100.00 107.50: 0 7500 after 7s, 100.00 99.45: 0 0 after 0s, none: 0 some"
+
 cp "$CI" "$TMP/edited-ci"
 hold 1 "$(record other fix agent 250)"
 CI="$TMP/edited-ci" start queued LOCAL_CI_CALLER=agent
@@ -459,17 +489,25 @@ ok "an edit to the script doesn't change a run under way" \
     "0 >> local-ci: green ran"
 
 hold 1 "$(record other fix agent 250)"
-hold 2 "$(record proj main merge 12)"
+hold 2 "$(record proj main merge 15)"
 hold 3 "$(record other feat manual 7300)"
 start queued -- env -u LOCAL_CI_SLOTS
 said queued 'waiting for a slot'
 drop 2
 finish queued
 ok "three slots by default, every holder named, ages in seconds only under a minute" \
-    "$RC $(head -n 1 "$TMP/queued.stderr" | sed -E 's/ 1[2-9]s/ 12s/')" \
-    "0 >> local-ci: waiting for a slot (3/3 busy): other fix agent 4m, proj main merge 12s, other feat manual 121m"
+    "$RC $(head -n 1 "$TMP/queued.stderr" | sed -E 's/ 1[0-9]s/ 15s/')" \
+    "0 >> local-ci: waiting for a slot (3/3 busy): other fix agent 4m, proj main merge 15s, other feat manual 121m"
 drop 1
 drop 3
+
+hold 1 "$(record other fix agent -60)"
+start queued LOCAL_CI_CALLER=agent
+said queued 'waiting for a slot'
+drop 1
+finish queued
+ok "a holder whose record is ahead of the clock has held for 0s" "$RC $(head -n 1 "$TMP/queued.stderr")" \
+    "0 >> local-ci: waiting for a slot (1/1 busy): other fix agent 0s"
 
 # A shared lock fails the run's attempt but not its probe, as does a holder
 # that leaves in between.
@@ -791,6 +829,11 @@ for age in '870 14m' '12600 3h' '604700 6d'; do
 done
 ends_reuse "a run older than 7 days isn't reused" age_log 604810
 ends_reuse "nor one from the future" age_log -3600
+# 3 s leaves the run as long to print 0s, and room under the 5 s for a step back.
+first_run agent
+age_log -3
+ok "unless a clock stepping back explains it" "$(run_as merge 2>&1)" \
+    ">> local-ci: green (reused agent run, 0s ago)"
 
 ends_reuse "a later red run of the same tree blocks reuse" run_as agent FAKE_MODE=red
 ok "until a green one follows" "$(merge)" "$(reused merge)"
@@ -1023,6 +1066,13 @@ git_q branch -f main "$base"
 ends_partial "a red run since" run_as agent FAKE_MODE=red
 ends_partial "a run older than 7 days" age_log 604810
 ends_partial "a run from the future" age_log -3600
+for left_out in '' "$slow"; do
+    first_run agent FAKE_LIST="[$left_out]"
+    age_log -3
+    ok "but it stands on one a few seconds ahead of the clock that left out '$left_out'" \
+        "$(run_as post-review 2>&1)" \
+        ">> local-ci: green (${left_out:+ran slow, }reused agent run${left_out:+ for the rest}, 0s ago)"
+done
 ends_partial "no log" rm "$LOG"
 ends_partial "a torn line for its tree" eval 'printf "{\"tree\":\"%s\",\"resu\n" "$(last .tree)" >> "$LOG"'
 ends_partial "a run that logged no tree" edit_log 'del(.tree)'
