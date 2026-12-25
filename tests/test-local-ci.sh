@@ -1228,11 +1228,24 @@ for failure in FAKE_SCOPED_RC=1 FAKE_SCOPED_LIST= FAKE_SCOPED_LIST=garbage; do
 done
 ok "or what it skips" \
     "$(one_call post-review FAKE_SCOPED=.:mutants FAKE_LIST=garbage)" "held 0 every hook"
-# prek ignores both variables once it is given a --skip.
-for var in SKIP PREK_SKIP; do
-    ok "or with $var set, which skipping a hook by name would undo" \
-        "$(one_call post-review FAKE_SCOPED=.:mutants $var=fmt)" "held 0 every hook"
+
+# prek ignores SKIP and PREK_SKIP once it is given a --skip, which the fake
+# doesn't model: what they name has to be in the call.
+for who in agent merge ''; do
+    ok "${who:-a bare} run's call skips what SKIP names beside another caller's hook" \
+        "$(one_call "$who" FAKE_SCOPED=.:mutants FAKE_LIST="[$mutants]" SKIP=fmt)" \
+        "held 0 --skip .:mutants --skip fmt"
 done
+ok "or alone, when prek can't list those" \
+    "$(one_call agent FAKE_LIST=garbage SKIP=fmt)" "held 0 --skip fmt"
+ok "PREK_SKIP wins over SKIP, even empty" \
+    "$(one_call agent FAKE_LIST="[$mutants]" SKIP=fmt PREK_SKIP=cargo-test)
+$(one_call agent FAKE_LIST="[$mutants]" SKIP=fmt PREK_SKIP=)" \
+    "held 0 --skip .:mutants --skip cargo-test
+held 0 --skip .:mutants"
+ok "a list is split on commas and trimmed, its empty entries dropped" \
+    "$(one_call agent FAKE_LIST="[$mutants]" SKIP=" fmt , .:land,,")" \
+    "held 0 --skip .:mutants --skip fmt --skip .:land"
 
 own_run > /dev/null
 ok "prek runs a post-review run's own hook last, in a call of its own" "$(calls)" \
@@ -1242,6 +1255,15 @@ ok "having told which it is" "$(sed -n '4,$p' "$FAKE_LIST_ARGS" | paste -sd' ')"
     "list --refresh --hook-stage manual --output-format json --require-group caller-scoped --require-group post-review"
 own_run FAKE_MODE=red > /dev/null
 ok "but not after a red one" "$(calls)" "--skip .:land --skip .:mutants"
+for var in SKIP PREK_SKIP; do
+    own_run $var=fmt > /dev/null
+    ok "with $var set, the call for the rest skips what that names too" "$(calls)" \
+        "--skip .:land --skip .:mutants --skip fmt
+.:mutants"
+done
+# prek's list leaves out what the variables skip.
+own_run SKIP=mutants FAKE_SCOPED_LIST='[]' > /dev/null
+ok "and has no second call when that is its own hook" "$(calls)" "--skip .:land --skip mutants"
 
 # locks — the state of the slot and the lane.
 locks() { echo "slot $(state 1), lane $(state post-review-proj)"; }
@@ -1258,6 +1280,14 @@ finish holder
 ok "it runs its own hook holding just the lane, so another caller's run waits for nothing" \
     "$during, $RC $(cat "$TMP/holder.stdout" "$TMP/holder.stderr")" \
     "slot free, lane held, other 0 , 0 >> local-ci: green"
+
+new_tree
+start holder FAKE_MODE=park-scoped FAKE_SCOPED=.:mutants SKIP=fmt LOCAL_CI_CALLER=post-review
+started holder
+during=$(locks)
+touch "$TMP/holder.ack"
+finish holder
+ok "with SKIP set too" "$during, $RC" "slot free, lane held, 0"
 
 new_tree
 start holder FAKE_MODE=park-scoped FAKE_SCOPED=.:mutants LOCAL_CI_CALLER=post-review

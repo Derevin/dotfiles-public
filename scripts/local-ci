@@ -24,8 +24,8 @@
 #                leaves its own caller-scoped hooks for last and lets the slot
 #                go first, since one may queue on a lock of its own for an hour.
 #                Only the lane caps them, so such a hook must cap its own load.
-#                With SKIP or PREK_SKIP set, or when prek can't list them, they
-#                stay among the other hooks, under the slot.
+#                When prek can't list them, they stay among the other hooks,
+#                under the slot.
 # Each is a flock'd file under $XDG_STATE_HOME/local-ci/slots; the kernel drops
 # the lock however its holder dies.
 #
@@ -372,18 +372,17 @@ look_for_source() {
 }
 
 # Sorts the hooks to run: own_ids has a post-review run's own caller-scoped ones,
-# skip_args keeps them and the ones this caller skips out of the call for the
-# rest. When it can't tell its own apart, they stay in that call, under the slot.
+# skip_args keeps them, the ones this caller skips and what SKIP or PREK_SKIP
+# names out of the call for the rest. When it can't tell its own apart, they stay
+# in that call, under the slot.
 # Also sets `skipped` for a full run: to [] when prek doesn't say.
 sort_hooks() {
-    local own='[]' lines
+    local own='[]' lines entries entry
     if [ -n "$only" ]; then
         own=$only
     elif ! read_skipped; then
         skipped='[]'
-    # prek ignores SKIP and PREK_SKIP once it is given a --skip, so with those
-    # set its own hooks aren't split off.
-    elif [ "$caller" = post-review ] && [ -z "${SKIP+set}${PREK_SKIP+set}" ] &&
+    elif [ "$caller" = post-review ] &&
         list_hooks own --require-group caller-scoped --require-group post-review; then
         own=$(jq -c 'map(.full_id)' <<< "$own")
     else
@@ -396,9 +395,18 @@ sort_hooks() {
     skip_args=()
     lines=$(jq -r --argjson own "$own" '(map(.full_id) + $own)[] | "--skip", .' <<< "$skipped") || exit 1
     [ -z "$lines" ] || mapfile -t skip_args <<< "$lines"
+    # prek ignores SKIP and PREK_SKIP once it is given a --skip. Read as prek
+    # does: PREK_SKIP wins even when empty, and --skip itself neither splits nor
+    # trims.
+    mapfile -d , -t entries <<< "${PREK_SKIP-${SKIP-}}"
+    for entry in "${entries[@]}"; do
+        entry=${entry#"${entry%%[![:space:]]*}"}
+        entry=${entry%"${entry##*[![:space:]]}"}
+        [ -z "$entry" ] || skip_args+=(--skip "$entry")
+    done
 }
 
-# run_hooks [<full id>... | --skip <full id>...] — one call of prek, its output
+# run_hooks [<full id>... | --skip <selector>...] — one call of prek, its output
 # added to $out: sets rc, and drops the tree when the files changed meanwhile.
 run_hooks() {
     # --locked: a uv.lock out of step with pyproject is red, never rewritten mid-run.
