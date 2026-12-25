@@ -789,11 +789,29 @@ missing=$(missing_step_terms claude-md-sweep <<'EOF'
 4. **File|`taskania create --project <project> --body-file - "Prune CLAUDE.md"`
 4. **File|`taskania commit
 4. **File|while active
+4. **File|every place by the `file:line` of its first hit
+4. **File|each place's route to the destination
 5. **Record|`files: none`
 5. **Record|created or added to
 EOF
 )
 ok "the claude-md skill states its marker, files, finding classes, coverage rule and single task where each applies" "$missing" ""
+
+missing=
+narrow=$(skill_step claude-md-sweep '3. **Judge' |
+    awk '/^   - / { on = index($0, "- **narrow**") } !NF { on = 0 } on' | tr -s ' \n' ' ')
+for term in '`git grep` the tracked tree with no pathspec' \
+    'every language and subtree' \
+    'A place is a file where that work is done, not a line that only states, quotes or points at the rule' \
+    'Skip places under a directory that holds a tracked `.nosweep`' \
+    'If the search finds no place, or the places share no one directory, tool or kind of task, the rule stays' \
+    'Work in every place needs a route to the destination: the destination is loaded there' \
+    'or a file that work already loads or is sent to has a "read before" pointer to it that names that work' \
+    'For a place with no route, the finding also proposes a pointer' \
+    'If no such file exists, the rule stays'; do
+    [[ $narrow == *"$term"* ]] || missing+="lacks: $term"$'\n'
+done
+ok "the claude-md skill's narrow class finds every place a rule applies and routes each one" "$missing" ""
 
 # Cap cases prove nothing on a line shape no sweep writes.
 ledger_shape() { sed -E 's/^- [^ ]+ //; s/: [^—]*/:/g'; }

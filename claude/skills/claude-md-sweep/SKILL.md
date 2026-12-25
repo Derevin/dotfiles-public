@@ -50,10 +50,21 @@ end with `Sweep failed: <why>`.
      the line is never what stops the mistake. Propose deleting it and name the
      check.
    - **narrow**: it matters only for work on one directory, one tool or one kind
-     of task, and the file is loaded for more than that. Propose moving it to
-     the nested `CLAUDE.md` for that directory, to an on-demand doc the file
-     points at with a one-line "read before" pointer (extend an existing doc and
-     pointer where one fits), or to a skill when it is a procedure.
+     of task, and the file is loaded for more than that. First find every place
+     it applies: `git grep` the tracked tree with no pathspec, so every language
+     and subtree counts, for what the rule is about (the command, call, file or
+     pattern it names). A place is a file where that work is done, not a line
+     that only states, quotes or points at the rule. Skip places under a
+     directory that holds a tracked `.nosweep`. If the search finds no place, or
+     the places share no one directory, tool or kind of task, the rule stays.
+     Propose moving it to the nested `CLAUDE.md` for that directory, to an
+     on-demand doc the file points at with a one-line "read before" pointer
+     (extend an existing doc and pointer where one fits), or to a skill when it
+     is a procedure. Work in every place needs a route to the destination: the
+     destination is loaded there, or a file that work already loads or is sent to
+     has a "read before" pointer to it that names that work. For a place with no
+     route, the finding also proposes a pointer in a file that work already loads
+     or is sent to. If no such file exists, the rule stays.
    - **vague**: it names no action a reader could take or check. The evidence is
      what a reader still can't tell after reading it. Propose deleting it, or
      sharpening it with the sharper wording written out.
@@ -103,8 +114,10 @@ end with `Sweep failed: <why>`.
    the rule quoted verbatim with its line number, its class, the evidence, the
    origin commit, and the proposal with its destination. The evidence is the
    missing path, the contradicting code's or the kept copy's `file:line`, the
-   check that enforces the rule, the directory, tool or kind of task a narrow
-   rule is confined to, or what a vague one leaves open.
+   check that enforces the rule, or what a vague one leaves open. For a narrow
+   rule it is the directory, tool or kind of task the rule is confined to, every
+   place by the `file:line` of its first hit, and each place's route to the
+   destination, existing or proposed.
 
 5. **Record.** Append a line to the project's `SWEEPS.md` using the local date.
    Use `- YYYY-MM-DD claude-md — files: <path> (<n> lines), … — filed: <ID or none>`.
