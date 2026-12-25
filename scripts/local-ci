@@ -20,9 +20,12 @@
 # other. Whoever waits says so on stderr. Two lanes sit beside the slots:
 #   merge        one extra lock for a merge that finds no free slot, so that
 #                only another merge can make it wait.
-#   post-review  one run per project at a time, taken before the slot. A slow
-#                hook may queue on a lock of its own for an hour; without the
-#                lane, runs waiting in it would fill the slots.
+#   post-review  one run per project at a time, taken before the slot. The run
+#                leaves its own caller-scoped hooks for last and lets the slot
+#                go first, since one may queue on a lock of its own for an hour.
+#                Only the lane caps them, so such a hook must cap its own load.
+#                With SKIP or PREK_SKIP set, or when prek can't list them, they
+#                stay among the other hooks, under the slot.
 # Each is a flock'd file under $XDG_STATE_HOME/local-ci/slots; the kernel drops
 # the lock however its holder dies.
 #
@@ -45,19 +48,23 @@
 #   Reused run   the earlier run skipped no hook this one would run, so none
 #                runs. It prints `>> local-ci: green (reused <caller> run, <age>
 #                ago)`. A run looks for the earlier one before it queues, so it
-#                queues for nothing; only post-review looks again after the wait.
+#                queues for nothing; only post-review looks again, under its lane
+#                and after a wait for a slot.
 #                Its log line has no steps, and no later run stands on it.
 #   Partial run  post-review only: it runs just those of its hooks the earlier
-#                run skipped, and prints `>> local-ci: green (ran <ids>, reused
-#                <caller> run for the rest, <age> ago)`. <ids> leaves out the
-#                ones with no files to check; when none had any, `no files for
-#                <ids>` names them all. Its log line has the full ids of all of
-#                them in `only`, and a later run can stand on it.
+#                run skipped, under the lane and no slot, and prints
+#                `>> local-ci: green (ran <ids>, reused <caller> run for the
+#                rest, <age> ago)`. <ids> leaves out the ones with no files to
+#                check; when none had any, `no files for <ids>` names them all.
+#                Its log line has the full ids of all of them in `only`, and a
+#                later run can stand on it.
 # Both log `reused`: the `ts` of the run they stand on or, if that was a partial
 # run, of the one under it. The 7 days count from there.
 #
 # So a caller-scoped hook must not need what an earlier hook of the same run
-# leaves behind: a partial run runs it without that hook.
+# leaves behind: a partial run runs it without that hook. Nor can it count on its
+# place in the config: a full post-review run normally runs its own last, and then
+# only if every other hook was green.
 set -uo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
@@ -186,15 +193,30 @@ format_age() {
     fi
 }
 
-# Fails when the run goes uncapped.
-take_locks() {
-    command -v flock >/dev/null || { echo ">> local-ci: no flock, running uncapped" >&2; return 1; }
-    mkdir -p "$SLOT_DIR" 2>/dev/null
-    if [ "$caller" != post-review ] || take_post_review_lane; then
-        take_slot 8>&- && return
+go_uncapped() {
+    echo ">> local-ci: $1, running uncapped" >&2
+    capped=false
+}
+
+# queue <take function> — nothing once the run goes uncapped. `waited` tells
+# whether this one had to wait, `queued` whether any did.
+queue() {
+    local since=${EPOCHREALTIME/[^0-9]/}
+    waited=false
+    "$capped" || return
+    "$1" || go_uncapped "can't lock in $SLOT_DIR"
+    if "$waited"; then
+        queued=true
+        wait_ms=$((wait_ms + (${EPOCHREALTIME/[^0-9]/} - since) / 1000))
     fi
-    echo ">> local-ci: can't lock in $SLOT_DIR, running uncapped" >&2
-    return 1
+}
+
+# say_got <what> — after the last wait, if there was one.
+say_got() {
+    local waited_for=$((wait_ms / 1000))
+    "$queued" && "$capped" || return
+    if [ "$waited_for" -lt 60 ]; then waited_for+=s; else waited_for=$((waited_for / 60))m$((waited_for % 60))s; fi
+    echo ">> local-ci: got $1 after $waited_for" >&2
 }
 
 # The tree a commit of everything unignored would get, from an index of its own
@@ -246,16 +268,20 @@ read_checked() {
     dirty=$([ -n "$(git status --porcelain)" ] && echo true || echo false)
 }
 
-# The caller-scoped hooks this caller skips, as prek's JSON in `skipped`; fails
-# when prek doesn't say. It warns on a group no hook carries, i.e. in most
-# repos. exec, because a forked subshell inherits bash's own copies of the
+# list_hooks <variable> <group option>... — the hooks in those groups, as prek's
+# JSON; fails when prek doesn't say. It warns on a group no hook carries, i.e. in
+# most repos. exec, because a forked subshell inherits bash's own copies of the
 # locks' descriptors. --refresh, here and in the run: prek caches where the
 # configs are, and misses a newly added nested one until the cache expires.
-read_skipped() {
-    skipped=$(exec uv run --locked prek list --refresh --hook-stage manual --output-format json \
-        --group caller-scoped --no-group "$caller" 2>/dev/null) &&
-        jq -e 'type == "array"' <<< "$skipped" >/dev/null 2>&1
+list_hooks() {
+    local -n list=$1
+    list=$(exec uv run --locked prek list --refresh --hook-stage manual --output-format json \
+        "${@:2}" 2>/dev/null) &&
+        jq -e 'type == "array"' <<< "$list" >/dev/null 2>&1
 }
+
+# The caller-scoped hooks this caller skips.
+read_skipped() { list_hooks skipped --group caller-scoped --no-group "$caller"; }
 
 # log_run <result> <steps> [<ts of the oldest run it stands on> [<full ids handed to prek>]]
 log_run() {
@@ -315,30 +341,47 @@ reuse_source() {
     exit 0
 }
 
-run() {
-    # Before the fixer hooks can touch the tree.
+# Looks for a run to stand on, as things are now: sets `only` to the full ids of
+# the hooks that leaves to run, a JSON array, or to nothing when all have to.
+look_for_source() {
     read_checked
-    # The tree and the log may have changed while the run queued.
-    local only=""
-    if ! read_skipped; then
-        skipped='[]'
-    elif [ "$caller" = post-review ] && find_source; then
-        only=$(missing_hooks)
-        [ "$only" != '[]' ] || reuse_source
-    fi
+    only=""
+    # The log first: with nothing to stand on, prek is asked nothing.
+    if find_source && read_skipped; then only=$(missing_hooks); fi
+}
 
-    # Red keeps its log for the footer; prune those a week old.
-    find "${TMPDIR:-/tmp}" -maxdepth 1 -type f -name 'local-ci-*.out' ! -newermt '7 days ago' -delete 2>/dev/null
-    out=$(mktemp --suffix=.out "${TMPDIR:-/tmp}/local-ci-$project.XXXXXX")
-    # --locked: a uv.lock out of step with pyproject is red, never rewritten mid-run.
-    args=(run --locked prek run --refresh --hook-stage manual --verbose --color=never)
+# Sorts the hooks to run: own_ids has a post-review run's own caller-scoped ones,
+# skip_args keeps them and the ones this caller skips out of the call for the
+# rest. When it can't tell its own apart, they stay in that call, under the slot.
+# Also sets `skipped` for a full run: to [] when prek doesn't say.
+sort_hooks() {
+    local own='[]' lines
     if [ -n "$only" ]; then
-        mapfile -t only_ids < <(jq -r '.[]' <<< "$only")
-        args+=("${only_ids[@]}")
+        own=$only
+    elif ! read_skipped; then
+        skipped='[]'
+    # prek ignores SKIP and PREK_SKIP once it is given a --skip, so with those
+    # set its own hooks aren't split off.
+    elif [ "$caller" = post-review ] && [ -z "${SKIP+set}${PREK_SKIP+set}" ] &&
+        list_hooks own --require-group caller-scoped --require-group post-review; then
+        own=$(jq -c 'map(.full_id)' <<< "$own")
     else
-        mapfile -t skip_ids < <(jq -r '.[].full_id' <<< "$skipped")
-        for id in "${skip_ids[@]}"; do args+=(--skip "$id"); done
+        own='[]'
     fi
+    # Captured for jq's status: a hook lost here would never run, unnoticed.
+    own_ids=()
+    lines=$(jq -r '.[]' <<< "$own") || exit 1
+    [ -z "$lines" ] || mapfile -t own_ids <<< "$lines"
+    skip_args=()
+    lines=$(jq -r --argjson own "$own" '(map(.full_id) + $own)[] | "--skip", .' <<< "$skipped") || exit 1
+    [ -z "$lines" ] || mapfile -t skip_args <<< "$lines"
+}
+
+# run_hooks [<full id>... | --skip <full id>...] — one call of prek, its output
+# added to $out: sets rc, and drops the tree when the files changed meanwhile.
+run_hooks() {
+    # --locked: a uv.lock out of step with pyproject is red, never rewritten mid-run.
+    local args=(run --locked prek run --refresh --hook-stage manual --verbose --color=never "$@")
     if [ "${#files[@]}" -gt 0 ]; then
         args+=(--files "${files[@]}")
     else
@@ -349,14 +392,17 @@ run() {
     fi
 
     if [ -t 1 ]; then
-        uv "${args[@]}" 2>&1 | tee "$out"
+        uv "${args[@]}" 2>&1 | tee -a "$out"
         rc=$?
     else
-        uv "${args[@]}" > "$out" 2>&1
+        uv "${args[@]}" >> "$out" 2>&1
         rc=$?
     fi
     [ "$(tree_hash)" = "$tree" ] || tree=""
+}
 
+# Logs and prints how the run went, and ends it.
+finish() {
     # One step per hook that ran: a status line, then its `- hook id:` and
     # `- duration:`. prek prints no id for a skipped hook, so a skip leaves no
     # step. Requiring the id line right after keeps a hook's own output that
@@ -374,7 +420,7 @@ run() {
         | {step: .[0], result: .[1]} + (if .[2] == "" then {} else {ms: (.[2] | tonumber)} end)]')
 
     # prek reports a hook with no files to check as skipped, so not all of
-    # only_ids need have run.
+    # own_ids need have run.
     ran=$(jq -r 'map(.step) | join(", ")' <<< "$steps")
     steps=$(jq -c --argjson skipped "$skipped" '. + [$skipped[] | {step: .id, result: "skip"}]' <<< "$steps")
     log_run "$([ "$rc" -eq 0 ] && echo pass || echo fail)" "$steps" ${only:+"$source_oldest" "$only"}
@@ -385,7 +431,7 @@ run() {
             if [ -n "$ran" ]; then
                 ran="ran $ran"
             else
-                printf -v ran '%s, ' "${only_ids[@]#*:}"
+                printf -v ran '%s, ' "${own_ids[@]#*:}"
                 ran="no files for ${ran%, }"
             fi
             echo ">> local-ci: green ($ran, reused $source_caller run for the rest, $(source_age) ago)"
@@ -404,27 +450,59 @@ run() {
     exit 1
 }
 
-waited=false
-wait_ms=0
-if [ "$caller" = merge ] || [ "$caller" = post-review ]; then
-    read_checked
-    # The log first: a run with nothing to stand on asks prek nothing outside
-    # its locks.
-    if find_source && read_skipped && [ "$(missing_hooks)" = '[]' ]; then reuse_source; fi
-fi
-capped=true
-queued_at=${EPOCHREALTIME/[^0-9]/}
-take_locks || capped=false
-if "$waited"; then
-    wait_ms=$(((${EPOCHREALTIME/[^0-9]/} - queued_at) / 1000))
-fi
-if "$waited" && "$capped"; then
-    wait_s=$((wait_ms / 1000))
-    if [ "$wait_s" -lt 60 ]; then wait_s+=s; else wait_s=$((wait_s / 60))m$((wait_s % 60))s; fi
-    echo ">> local-ci: got a slot after $wait_s" >&2
-fi
+# A function that never returns, so that bash has read this file to the end before
+# the hooks start: an edit to it can't change a run that is under way.
+main() {
+    only=""
+    queued=false
+    wait_ms=0
+    if [ "$caller" = merge ] || [ "$caller" = post-review ]; then
+        look_for_source
+        [ "$only" != '[]' ] || reuse_source
+        # Dropped even when some hooks are left to run: a merge has no partial
+        # run, and post-review decides on one under its lane.
+        only=""
+    fi
 
-# Without the locks' descriptors: a hook's daemon, or hooks that outlive a
-# killed local-ci, would keep them held. This shell still holds both: bash parks
-# the originals on close-on-exec copies while the function runs.
-run 8>&- 9>&-
+    capped=true
+    if command -v flock >/dev/null; then
+        mkdir -p "$SLOT_DIR" 2>/dev/null
+    else
+        go_uncapped "no flock"
+    fi
+
+    # From here on, whatever may start a process that outlives it runs without
+    # the locks' descriptors: a hook's daemon, or hooks that outlive a killed
+    # local-ci, would keep them held. This shell keeps those it holds: bash parks
+    # the originals on close-on-exec copies while such a function runs.
+    if [ "$caller" = post-review ]; then
+        queue take_post_review_lane
+        look_for_source 8>&- 9>&-
+        [ -z "$only" ] || say_got "the post-review lane"
+    fi
+    if [ -z "$only" ]; then
+        queue take_slot 8>&-
+        say_got "a slot"
+        # The tree and the log may have changed while the run queued.
+        if [ "$caller" != post-review ]; then
+            read_checked 8>&- 9>&-
+        elif "$waited"; then
+            look_for_source 8>&- 9>&-
+        fi
+    fi
+    [ "$only" != '[]' ] || reuse_source
+
+    # Red keeps its log for the footer; prune those a week old.
+    find "${TMPDIR:-/tmp}" -maxdepth 1 -type f -name 'local-ci-*.out' ! -newermt '7 days ago' -delete 2>/dev/null
+    out=$(mktemp --suffix=.out "${TMPDIR:-/tmp}/local-ci-$project.XXXXXX")
+    rc=0
+    sort_hooks 8>&- 9>&-
+    [ -n "$only" ] || run_hooks "${skip_args[@]}" 8>&- 9>&-
+    if [ "$rc" -eq 0 ] && [ "${#own_ids[@]}" -gt 0 ]; then
+        # The slot goes here, where no parked copy would keep it.
+        exec 9>&-
+        run_hooks "${own_ids[@]}" 8>&- 9>&-
+    fi
+    finish 8>&- 9>&-
+}
+main

@@ -37,9 +37,15 @@ unset LOCAL_CI_CALLER LOCAL_CI_SLOTS
 # With FAKE_NESTED set, a nested config has just been added: its hook fails and
 # FAKE_LIST is its answer, but prek's cached workspace hides both from a call
 # without --refresh.
+# FAKE_SCOPED is the full id of a post-review run's own caller-scoped hook. The
+# report of a call that names no hook ends with it, and a `prek list` with
+# --require-group answers with it, or with FAKE_SCOPED_LIST, and exits with
+# FAKE_SCOPED_RC. In red-scoped mode it is the one hook that fails.
 # park and daemon write local-ci's pid and their own to FAKE_STARTED, wait for
 # FAKE_ACK, then go green; daemon leaves a background process behind. park-list
-# parks in `prek list` instead.
+# parks in `prek list` instead, park-scoped in the call that runs FAKE_SCOPED;
+# fixer-scoped edits the file there.
+# FAKE_ARGS has the last run's argv, FAKE_ARGS.calls a line for each.
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/uv" <<'EOF'
 #!/usr/bin/env bash
@@ -63,10 +69,35 @@ fi
 if [ "$4" = list ]; then
     [ "$FAKE_MODE" != park-list ] || park
     printf '%s\n' "$@" > "$FAKE_LIST_ARGS"
+    if [[ " $* " = *" --require-group "* ]]; then
+        scoped_json=${FAKE_SCOPED:+"{\"id\":\"${FAKE_SCOPED#*:}\",\"full_id\":\"$FAKE_SCOPED\"}"}
+        echo "${FAKE_SCOPED_LIST-[$scoped_json]}"
+        exit "${FAKE_SCOPED_RC:-0}"
+    fi
     echo "${FAKE_LIST-[]}"
     exit "${FAKE_LIST_RC:-0}"
 fi
 printf '%s\n' "$@" > "$FAKE_ARGS"
+echo "${*:4}" >> "$FAKE_ARGS.calls"
+selected=()
+skips=" "
+for ((i = 5; i <= $#; i++)); do
+    case ${!i} in
+        --files) break ;;
+        --skip) ((i++)); skips+="${!i} " ;;
+        --hook-stage | --files0-from) ((i++)) ;;
+        -*) ;;
+        *) selected+=("${!i}") ;;
+    esac
+done
+runs_scoped=false
+if [ -n "${FAKE_SCOPED:-}" ]; then
+    if [ "${#selected[@]}" -gt 0 ]; then
+        [[ " ${selected[*]} " != *" $FAKE_SCOPED "* ]] || runs_scoped=true
+    else
+        [[ $skips = *" $FAKE_SCOPED "* ]] || runs_scoped=true
+    fi
+fi
 if [ "$FAKE_MODE" = tty ]; then
     printf 'hook is still running\n'
     for ((attempt = 0; attempt < 100; attempt++)); do
@@ -80,21 +111,21 @@ if [ "$FAKE_MODE" = tty ]; then
 fi
 [ "$FAKE_MODE" != park ] || park
 [ "$FAKE_MODE" != fixer ] || echo fixed >> edited.txt
+if "$runs_scoped"; then
+    case $FAKE_MODE in
+        park-scoped) park ;;
+        fixer-scoped) echo fixed >> edited.txt ;;
+    esac
+fi
 if [ "$FAKE_MODE" = daemon ]; then
     park
     sleep 30 >/dev/null 2>&1 &
     echo $! > "$FAKE_STARTED.daemon"
 fi
-selected=()
-for ((i = 5; i <= $#; i++)); do
-    case ${!i} in
-        --files) break ;;
-        --skip | --hook-stage | --files0-from) ((i++)) ;;
-        -*) ;;
-        *) selected+=("${!i}") ;;
-    esac
-done
+# report <full id> <verdict>
+report() { printf '%s....%s\n- hook id: %s\n- duration: 1.00s\n' "${1#*:}" "$2" "${1#*:}"; }
 if [ "${#selected[@]}" -gt 0 ]; then
+    [ "$FAKE_MODE" != red-scoped ] || FAKE_MODE=red
     for ((i = 1; i <= ${#selected[@]}; i++)); do
         id=${selected[i - 1]#*:}
         if [[ " ${FAKE_NO_FILES:-} " = *" ${selected[i - 1]} "* ]]; then
@@ -103,7 +134,7 @@ if [ "${#selected[@]}" -gt 0 ]; then
         fi
         verdict=Passed
         [ "$FAKE_MODE" != red ] || [ "$i" -lt "${#selected[@]}" ] || verdict=Failed
-        printf '%s....%s\n- hook id: %s\n- duration: 1.00s\n' "$id" "$verdict" "$id"
+        report "${selected[i - 1]}" "$verdict"
     done
     [ "$FAKE_MODE" != red ]
     exit
@@ -149,6 +180,15 @@ cargo test...............................................................Passed
 - hook id: cargo-test
 - duration: 12.30s
 OUT
+if "$runs_scoped"; then
+    if [ "$FAKE_MODE" = red-scoped ]; then
+        report "$FAKE_SCOPED" Failed
+        exit 1
+    fi
+    report "$FAKE_SCOPED" Passed
+elif [ -n "${FAKE_SCOPED:-}" ]; then
+    echo "${FAKE_SCOPED#*:}....Skipped"
+fi
 EOF
 chmod +x "$TMP/bin/uv"
 export FAKE_ARGS="$TMP/args"
@@ -407,6 +447,17 @@ ok "and leaves the hooks' own durations alone" \
     "$(last '[.wait_ms > 0, .steps[].ms] | join(" ")')" "true 540 12300"
 rm late.txt
 
+cp "$CI" "$TMP/edited-ci"
+hold 1 "$(record other fix agent 250)"
+CI="$TMP/edited-ci" start queued LOCAL_CI_CALLER=agent
+said queued 'waiting for a slot'
+echo 'exit 7' > "$TMP/edited-ci"
+drop 1
+finish queued
+ok "an edit to the script doesn't change a run under way" \
+    "$RC $(cat "$TMP/queued.stdout") $([ -e "$TMP/queued.args" ] && echo ran)" \
+    "0 >> local-ci: green ran"
+
 hold 1 "$(record other fix agent 250)"
 hold 2 "$(record proj main merge 12)"
 hold 3 "$(record other feat manual 7300)"
@@ -542,13 +593,16 @@ finish first
 finish second
 ok "a project's second post-review run waits for its first" "$RC $(messages second)" \
     "0 >> local-ci: waiting for proj's post-review run: task Ns
->> local-ci: got a slot after Ns"
+>> local-ci: got the post-review lane after Ns"
 
 new_tree
 hold post-review-proj "$(record proj task-b post-review 2500)"
 hold 1 "$(record other fix agent 250)"
 start both LOCAL_CI_CALLER=post-review
 said both 'post-review run'
+waiting=$(now_ms)
+sleep 1
+released=$(now_ms)
 drop post-review-proj
 said both 'waiting for a slot'
 drop 1
@@ -557,6 +611,8 @@ ok "a post-review run can wait for its lane, then for a slot" "$RC $(messages bo
     "0 >> local-ci: waiting for proj's post-review run: task-b 41m
 >> local-ci: waiting for a slot (1/1 busy): other fix agent 4m
 >> local-ci: got a slot after Ns"
+ok "and logs both waits as one" \
+    "$([ "$(last .wait_ms)" -ge $((released - waiting)) ] && echo yes)" yes
 
 for count in 0 -1 x 1.5; do
     start bad LOCAL_CI_SLOTS="$count"
@@ -619,7 +675,7 @@ ok "or whose flock fails" "$RC $(cat "$TMP/uncapped.stderr")" \
 run_as() {
     local who=$1
     shift
-    rm -f "$FAKE_ARGS"
+    rm -f "$FAKE_ARGS" "$FAKE_ARGS.calls"
     env ${who:+LOCAL_CI_CALLER=$who} FAKE_MODE=green "$@" "$CI"
 }
 # first_run <caller> [VAR=value ...] — the log's only run.
@@ -995,6 +1051,7 @@ for change in none edited green; do
     decided+="$change: $RC $(sed -E 's/[0-9]+s ago/Ns ago/' "$TMP/waiter.stdout")
   ran $([ -e "$TMP/waiter.args" ] && selectors "$TMP/waiter.args" || echo none), $(last \
         '"waited \(.wait_ms > 0), reused \(has("reused")), only \(.only), \(.steps | length) steps"')
+  $(messages waiter | tail -n +2)
 "
     [ "$change" != edited ] ||
         decided+="  late.txt checked $(grep -c -x late.txt "$TMP/waiter.args"), tree $(last .tree)
@@ -1003,11 +1060,14 @@ done
 ok "a post-review run decides on the tree and the log as they are after its wait" "$decided" \
     "none: 0 >> local-ci: green (ran slow, reused agent run for the rest, Ns ago)
   ran .:slow, waited true, reused true, only [\".:slow\"], 1 steps
+  >> local-ci: got the post-review lane after Ns
 edited: 0 >> local-ci: green
   ran the hooks, waited true, reused false, only null, 2 steps
+  >> local-ci: got a slot after Ns
   late.txt checked 1, tree $(real_tree)
 green: 0 >> local-ci: green (reused manual run, Ns ago)
   ran none, waited true, reused true, only null, 0 steps
+  >> local-ci: got the post-review lane after Ns
 "
 
 asked=""
@@ -1025,6 +1085,187 @@ for who in merge post-review; do
 done
 ok "on a new tree neither asks prek what it skips before it has its locks" "$asked" \
     "merge: waiting no, after 0 yes. post-review: waiting no, after 0 yes. "
+
+# --- a post-review run's own caller-scoped hook ---
+
+mutants='{"id":"mutants","full_id":".:mutants"}'
+# own_run [VAR=value ...] — a post-review run with nothing to stand on, in a repo
+# with such a hook and one it skips: its exit status, what it prints and logs.
+own_run() {
+    rm -f "$LOG"
+    run_as post-review FAKE_SCOPED=.:mutants FAKE_LIST="[$merge_only]" "$@" > "$TMP/stdout" 2> "$TMP/stderr"
+    echo "exit $?"
+    cat "$TMP/stdout"
+    sed "s@$TMPDIR/local-ci-proj\..*@<log>@" "$TMP/stderr"
+    jq -r '"\(.result), skips \(.skips | join(" ")), tree \(has("tree")): \([.steps[] | "\(.step) \(.result)"] | join(", "))"' "$LOG"
+}
+# red_log — the statuses in the log a red own_run named.
+red_log() { grep -oE 'Passed$|Failed$' "$(sed -n 's/^>> local-ci: RED log: //p' "$TMP/stderr")" | paste -sd' '; }
+# calls [run] — its `prek run` calls, with only what they select or skip.
+calls() {
+    local file=$FAKE_ARGS.calls
+    [ $# -eq 0 ] || file=$TMP/$1.args.calls
+    sed -E 's/^run --refresh --hook-stage manual --verbose --color=never ?//; s/ ?--files.*//; s/^$/every hook/' "$file"
+}
+
+ok "a post-review run with a hook of its own: green" "$(own_run)" \
+    "exit 0
+>> local-ci: green
+pass, skips .:land, tree true: fmt pass, cargo-test pass, mutants pass, land skip"
+logs=$(find "$TMPDIR" -type f | wc -l)
+ok "red in another hook, which prek stops at" "$(own_run FAKE_MODE=red)" \
+    "exit 1
+cargo test...............................................................Failed
+- hook id: cargo-test
+- duration: 12.30s
+- exit code: 101
+  boom
+>> local-ci: RED log: <log>
+fail, skips .:land, tree true: fmt pass, cargo-test fail, land skip"
+ok "red in its own, with every hook's output in one log" \
+    "$(own_run FAKE_MODE=red-scoped)
+$(red_log), $(($(find "$TMPDIR" -type f | wc -l) - logs)) logs of 2 runs" \
+    "exit 1
+mutants....Failed
+- hook id: mutants
+- duration: 1.00s
+>> local-ci: RED log: <log>
+fail, skips .:land, tree true: fmt pass, cargo-test pass, mutants fail, land skip
+Passed Passed Passed Failed, 2 logs of 2 runs"
+new_tree
+start tty FAKE_MODE=red-scoped FAKE_SCOPED=.:mutants LOCAL_CI_CALLER=post-review -- python3 "$TMP/on-tty.py"
+finish tty
+cp "$TMP/tty.stderr" "$TMP/stderr"
+ok "on a terminal too" "$RC $(red_log)" "1 Passed Passed Passed Failed"
+for mode in fixer fixer-scoped; do
+    ok "a $mode's change leaves the tree out of its log line" "$(own_run FAKE_MODE=$mode | tail -n 1)" \
+        "pass, skips .:land, tree false: fmt pass, cargo-test pass, mutants pass, land skip"
+done
+
+new_tree
+start holder FAKE_MODE=park FAKE_SCOPED=.:mutants LOCAL_CI_CALLER=post-review
+started holder
+start queued LOCAL_CI_CALLER=agent
+said queued 'waiting for'
+ok "it holds a slot in the other hooks" "$(state post-review-proj) $(messages queued)" \
+    "held >> local-ci: waiting for a slot (1/1 busy): proj task post-review Ns"
+touch "$TMP/holder.ack"
+finish holder
+finish queued
+
+# one_call <caller> [VAR=value ...] — how a run that holds its slot throughout
+# goes: the slot while it is in prek, its exit status and its calls.
+one_call() {
+    local who=$1 held
+    shift
+    rm -f "$LOG"
+    start holder FAKE_MODE=park ${who:+LOCAL_CI_CALLER=$who} "$@"
+    started holder
+    held=$(state 1)
+    touch "$TMP/holder.ack"
+    finish holder
+    echo "$held $RC $(calls holder)"
+}
+for who in agent merge ''; do
+    ok "${who:-a bare} run holds its slot through its one call of prek" \
+        "$(one_call "$who" FAKE_SCOPED=.:mutants FAKE_LIST="[$mutants]")" "held 0 --skip .:mutants"
+done
+ok "so does a post-review run without a hook of its own" \
+    "$(one_call post-review FAKE_LIST="[$merge_only]")" "held 0 --skip .:land"
+for failure in FAKE_SCOPED_RC=1 FAKE_SCOPED_LIST= FAKE_SCOPED_LIST=garbage; do
+    ok "or one that can't tell whether it has ($failure)" \
+        "$(one_call post-review FAKE_SCOPED=.:mutants FAKE_LIST="[$merge_only]" $failure)" "held 0 --skip .:land"
+done
+ok "or what it skips" \
+    "$(one_call post-review FAKE_SCOPED=.:mutants FAKE_LIST=garbage)" "held 0 every hook"
+# prek ignores both variables once it is given a --skip.
+for var in SKIP PREK_SKIP; do
+    ok "or with $var set, which skipping a hook by name would undo" \
+        "$(one_call post-review FAKE_SCOPED=.:mutants $var=fmt)" "held 0 every hook"
+done
+
+own_run > /dev/null
+ok "prek runs a post-review run's own hook last, in a call of its own" "$(calls)" \
+    "--skip .:land --skip .:mutants
+.:mutants"
+ok "having told which it is" "$(sed -n '4,$p' "$FAKE_LIST_ARGS" | paste -sd' ')" \
+    "list --refresh --hook-stage manual --output-format json --require-group caller-scoped --require-group post-review"
+own_run FAKE_MODE=red > /dev/null
+ok "but not after a red one" "$(calls)" "--skip .:land --skip .:mutants"
+
+# locks — the state of the slot and the lane.
+locks() { echo "slot $(state 1), lane $(state post-review-proj)"; }
+
+new_tree
+start holder FAKE_MODE=park-scoped FAKE_SCOPED=.:mutants LOCAL_CI_CALLER=post-review
+started holder
+during=$(locks)
+start other LOCAL_CI_CALLER=agent
+finish other
+during+=", other $RC $(cat "$TMP/other.stderr")"
+touch "$TMP/holder.ack"
+finish holder
+ok "it runs its own hook holding just the lane, so another caller's run waits for nothing" \
+    "$during, $RC $(cat "$TMP/holder.stdout" "$TMP/holder.stderr")" \
+    "slot free, lane held, other 0 , 0 >> local-ci: green"
+
+new_tree
+start holder FAKE_MODE=park-scoped FAKE_SCOPED=.:mutants LOCAL_CI_CALLER=post-review
+started holder
+read -r _ survivor < "$TMP/holder.started"
+during=$(locks)
+kill "${PIDS[holder]}"
+finish holder
+ok "killed there, it frees the lane under a live child" \
+    "$during, then $(locks), child $(kill -0 "$survivor" && echo alive)" \
+    "slot free, lane held, then slot free, lane free, child alive"
+touch "$TMP/holder.ack"
+
+new_tree
+first_run agent FAKE_LIST="[$mutants]"
+hold 1 "$(record other fix agent 250)"
+start holder FAKE_MODE=park LOCAL_CI_CALLER=post-review
+started holder
+drop 1
+ok "a partial run waits for no slot, and holds just the lane" \
+    "$(calls holder), $(locks)$(cat "$TMP/holder.stderr")" ".:mutants, slot free, lane held"
+touch "$TMP/holder.ack"
+finish holder
+
+# wait_past_green [VAR=value ...] — a post-review run, `waiter`, gets a slot after
+# waiting while such an agent run of its tree went green.
+wait_past_green() {
+    new_tree
+    hold 1 "$(record other fix agent 250)"
+    start waiter FAKE_MODE=park LOCAL_CI_CALLER=post-review
+    said waiter 'waiting for'
+    run_as agent "$@" > /dev/null 2>&1
+    drop 1
+}
+waited=">> local-ci: waiting for a slot (1/1 busy): other fix agent 4m
+>> local-ci: got a slot after Ns"
+wait_past_green FAKE_LIST="[$mutants]"
+started waiter
+during="$(calls waiter), $(locks)"
+touch "$TMP/waiter.ack"
+finish waiter
+ok "a run that turns partial once it has a slot lets that go" "$during, $RC
+$(messages waiter)" ".:mutants, slot free, lane held, 0
+$waited"
+wait_past_green
+finish waiter
+ok "one that turns reused runs nothing" \
+    "$([ -e "$TMP/waiter.args" ] && echo ran) $RC $(sed -E 's/[0-9]+s ago/Ns ago/' "$TMP/waiter.stdout")
+$(messages waiter)" " 0 $(reused agent | head -n 1)
+$waited"
+
+new_tree
+start uncapped PATH="$TMP/no-flock" FAKE_SCOPED=.:mutants LOCAL_CI_CALLER=post-review
+finish uncapped
+ok "without flock too its own hook comes last" "$RC $(cat "$TMP/uncapped.stderr")
+$(calls uncapped)" "0 >> local-ci: no flock, running uncapped
+--skip .:mutants
+.:mutants"
 
 # On the base branch with a clean tree nothing is changed, yet CI still runs.
 git_q stash -u
