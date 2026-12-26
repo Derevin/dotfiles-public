@@ -18,4 +18,4 @@ Take a task from `todo/` to an `/implement-task` handoff. The planner uses the s
    - On `Bail:`, show the reason and stop. The task stays in `planning/`.
    - On `Parked:`, carry the S headlines and docs into the handoff.
 
-5. **Implement.** Invoke `/implement-task <filename>`, passing on `--claude` if this command's arguments carry it, and follow it through. At its **Hand off**, after **Verified behaviour** and before **Rulings** and the numbered list, put the planner's S headlines with their `S<n>` labels under **Decided for you**. Omit the heading when there are no S headlines. List the docs under **Docs written**, one line each, for the user to veto. In **Revise**, revert a vetoed doc via `context-commit.sh`.
+5. **Implement.** Invoke `/implement-task <filename>`, passing on `--claude` if this command's arguments carry it, and follow it through. At its **Hand off**, put the planner's S headlines with their `S<n>` labels first under **Decided for you**. Put the docs on the `Docs written:` pointer line by name only — the glossary term or the ADR file — for the user to veto. In **Revise**, revert a vetoed doc via `context-commit.sh`.

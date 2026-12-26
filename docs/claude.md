@@ -40,12 +40,14 @@ dead one, and `started` is rewritten on resume.
 The `/fork-exercise` command runs the branch's change the way its user would —
 the command, script or service call, not the tests — and returns what it showed,
 what broke and what it couldn't show. It is the step after Local CI in
-`/implement-task`, whose handoff carries its **Verified behaviour**. Each run
-that serves as evidence goes through `exercise-run.sh <file> -- <command>`,
-which appends the command, its verbatim output and exit code as a numbered
-entry; the transcript is `evidence.md` in the fork's scratchpad, pruned with
+`/implement-task`, whose handoff counts what was shown, broken and unverified,
+names the transcript, and lists what is unverified or still broken as needing
+the user, except the pre-existing bugs it filed as tasks. Each run that serves as evidence goes through
+`exercise-run.sh <file> -- <command>`, which appends the command, its verbatim
+output and exit code as a numbered entry; the transcript is `evidence.md` in the fork's scratchpad, pruned with
 it by the registry once closed past its retention period. Each project's entry points and off-limits runs live in `EXERCISE.md`
-in its context store dir.
+in its context store dir. At the handoff, `/implement-task` appends to it the
+gaps the exercise reported and shows how many it added, for veto.
 
 ## Return contracts
 
@@ -70,8 +72,10 @@ Every later drop or omit rule must except the marker so it reaches the user.
 
 An implementer returns each choice it settled alone, below the bar for asking, as
 `Ruling: <decision> — <why> — <cost if wrong>` (Codex: the schema's `rulings`
-field). `/implement-task` keeps them across every implement round and shows them
-under **Rulings** at the handoff, costliest if wrong first, for the user to triage.
+field). `/implement-task` keeps them across every implement round. Its handoff counts
+them all and shows at most three, costliest if wrong first: those that change what the
+user can observe or depart from the plan, and take more than a mechanical edit to undo.
+The rest are shown when the user asks.
 
 ## Compound step
 
@@ -84,9 +88,9 @@ the tree and fails on the defect in a throwaway copy; one line in the nearest
 existing project `CLAUDE.md`; a glossary term or ADR in the context store. A
 lesson whose fix lives in the agent harness itself is filed as a dotfiles task
 instead. `/implement-task` runs it between the deep review and Local CI, and
-Revise after a fix round; the handoff lists what it wrote under **Compounded**
-for veto. The deep review names its `triage.md` in its return so the step reads
-only this run's findings: the registry keeps every past review's triage.
+Revise after a fix round; the handoff or report names, for veto, where each check,
+`CLAUDE.md` line or doc went on its `Lessons saved:` line and each filed task on `Filed:`. The deep review names its `triage.md` in its
+return so the step reads only this run's findings: the registry keeps every past review's triage.
 
 ## Sweeps
 
@@ -150,7 +154,7 @@ filed, not fixed: `taskania create --from <id>` writes a `Discovered-from:` line
 the task whose work turned it up. The rule is **Discovered work** in
 `claude/prompts/implement-steps.md`. The implement, review and compound forks file their own;
 `/implement-task` files the exercise's `pre-existing` bugs, since the exercise fork
-writes nothing outward, and its handoff lists every filing under **Filed tasks**.
+writes nothing outward, and its handoff names every filing on its `Filed:` line.
 
 ## Gate guard
 
