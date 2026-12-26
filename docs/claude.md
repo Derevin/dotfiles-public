@@ -110,15 +110,20 @@ branch. Before each run the runner refreshes usage and stops above 80% of the
 all-models weekly limit. It tries each sweep at most once per launch.
 
 A `claude-md` sweep, due seven days after its last run, covers only projects
-that opt in with a tracked `.claudesweep` at the repo root; the file can be
-empty. The sweep needs a clean default branch. It reads every tracked
-`CLAUDE.md` and the tracked files they `@`-import, looking for rules that are
-outdated, duplicated, already enforced by a check or enforceable by one, too
-narrow for an always-loaded file, or vague. A project has at most one open
-"Prune CLAUDE.md" task and, for the rules a check could enforce, one open
-"Enforce CLAUDE.md rules" task: a run adds new findings to it, and files one
-only if none is open. With both open, the sweep waits. The sweep never edits a
-`CLAUDE.md` or adds a check itself.
+that opt in with a tracked `.claudesweep` at the repo root. The sweep needs a
+clean default branch. Every run reads every tracked `CLAUDE.md` and the tracked
+files they `@`-import. The marker lists what else to judge, files read only on
+demand such as skills, commands, agents, prompts and docs: one repo-relative
+path per line, a `.md` file or a directory, with `#` comments. With no path lines
+the run reads only the `CLAUDE.md` files and their imports; a path that matches
+no tracked `.md` file fails it. Of the listed files a run takes a slice of about
+600 lines, whole files, never-read files first, then the least recently read. It
+looks for rules that are outdated, duplicated, already enforced by a check or
+enforceable by one, vague or, in an always-loaded file only, too narrow for it. A
+project has at most one open "Prune agent instructions" task and, for the rules a
+check could enforce, one open "Enforce agent instructions" task: a run adds new
+findings to it, and files one only if none is open. With both open, the sweep
+waits. The sweep never edits what it reads or adds a check itself.
 
 A `test-bloat` sweep, due 14 days after its last run, covers only projects that
 opt in with a tracked `.testsweep` at the repo root. The file's text is the
@@ -139,9 +144,9 @@ missing. It files at most three "Trim build cost" tasks per run and never edits
 code itself.
 
 `~/repos/context/<project>/SWEEPS.md` records finished runs and drives
-quality module rotation, `test-bloat` area ranking and `build-cost` hotspot
-ranking. Findings go to the project's task queue. Run output goes to
-`~/.local/state/sweeps/<project>-<kind>-<date>.log`.
+quality module rotation, `claude-md` file rotation, `test-bloat` area ranking and
+`build-cost` hotspot ranking. Findings go to the project's task queue. Run
+output goes to `~/.local/state/sweeps/<project>-<kind>-<date>.log`.
 The runner records failures and skips in `runner.log` there. Each run's
 verdict, duration and Claude token counts go in `runs.log`.
 

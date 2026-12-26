@@ -721,12 +721,17 @@ ok "one Sweeps paragraph covers test-bloat's opt-in, interval, proof method and 
 ok "one Sweeps paragraph covers build-cost's opt-in, interval, scratch dir, tools and limits" \
     "$(opt_in_terms build-cost .buildsweep 'tracked `.buildsweep`' 'one per line' '28 days' 'Rust only' \
         'clean default branch' '`~/.cache/sweep-build-cost/<project>`' 'installs' 'at most three' 'never edits')" ""
-ok "one Sweeps paragraph covers claude-md's opt-in, interval, files, findings and two open tasks" \
+ok "one Sweeps paragraph covers claude-md's opt-in, interval, files, slice, findings and two open tasks" \
     "$(opt_in_terms claude-md .claudesweep 'tracked `.claudesweep`' 'seven days' 'clean default branch' \
-        'every tracked `CLAUDE.md`' '`@`-import' 'outdated' 'duplicated' 'enforced' \
-        'enforceable by one' 'narrow' 'vague' 'at most one open "Prune CLAUDE.md" task' \
-        'one open "Enforce CLAUDE.md rules" task' 'adds new findings to it' 'With both open, the sweep waits' \
+        'every tracked `CLAUDE.md`' '`@`-import' \
+        'one repo-relative path per line' 'With no path lines the run reads only the `CLAUDE.md` files and their imports' \
+        'about 600 lines' 'never-read files first, then the least recently read' \
+        'outdated' 'duplicated' 'enforced' \
+        'enforceable by one' 'narrow' 'vague' 'at most one open "Prune agent instructions" task' \
+        'one open "Enforce agent instructions" task' 'adds new findings to it' 'With both open, the sweep waits' \
         'never edits')" ""
+ok "the ledger paragraph says claude-md takes its file rotation from it" \
+    "$(grep -Fc '`claude-md` file rotation' <<< "$(tr '\n' ' ' <<< "$logs")")" "1"
 force=$(awk -v RS= '/just sweep <project> <kind>/' <<< "$doc")
 ok "the force paragraph names every opt-in kind and marker, and .nosweep covers every kind" \
     "$(for term in '`claude-md`' '`test-bloat`' '`build-cost`' '`.claudesweep`' '`.testsweep`' '`.buildsweep`'; do
@@ -744,6 +749,10 @@ ok "every sweep kind skips directories marked .nosweep" \
 # The bullet that opens with <head>, as one line.
 skill_bullet() {
     skill_step "$1" "$2" | awk -v head="- $3" '/^   - / { on = index($0, head) } !NF { on = 0 } on' | tr -s ' \n' ' '
+}
+# The paragraph that opens with <head>, as one line.
+skill_paragraph() {
+    skill_step "$1" "$2" | awk -v RS= -v head="$3" '{ sub(/^ +/, "") } index($0, head) == 1' | tr -s ' \n' ' '
 }
 lacks() {
     local text=$1 term
@@ -800,18 +809,20 @@ missing=$(missing_step_terms claude-md-sweep <<'EOF'
 3. **Judge|A rule gets one class, the first that holds in this order: outdated, duplicate, enforced, enforceable, narrow, vague
 4. **File|whatever its status
 4. **File|at most one open task per group
-4. **File|**enforceable** findings go to `Enforce CLAUDE.md rules`
-4. **File|every other class goes to `Prune CLAUDE.md`
+4. **File|**enforceable** findings go to `Enforce agent instructions`
+4. **File|every other class goes to `Prune agent instructions`
 4. **File|whose ID a `claude-md` line in `SWEEPS.md` names after `filed:` and whose findings are of the group's classes
 4. **File|A group with no finding left files nothing and touches no task
-4. **File|`taskania create --project <project> --body-file - "Prune CLAUDE.md"`
-4. **File|`taskania create --project <project> --body-file - "Enforce CLAUDE.md rules"`
+4. **File|`taskania create --project <project> --body-file - "Prune agent instructions"`
+4. **File|`taskania create --project <project> --body-file - "Enforce agent instructions"`
+4. **File|In a new `Enforce agent instructions` body
 4. **File|each check is proven to fail on a seeded violation before the rule's text is deleted or shortened
 4. **File|If filing for either group fails, end with `Sweep failed: <why>` and write no ledger line
 4. **File|`taskania commit
 4. **File|while active
 4. **File|every place by the `file:line` of its first hit
 4. **File|each place's route to the destination
+4. **File|the destination's copy by `file:line` if it already states the rule
 4. **File|each link the moved rule needs: what it leans on, by `file:line`, and where that text ends up
 4. **File|Where that text belongs to a finding dropped as covered, the link names where it is now, and is added if step 3 proposed none and the destination doesn't load that place
 4. **File|where a remaining finding that is not **enforceable** proposes deleting it, the evidence names it instead
@@ -819,10 +830,79 @@ missing=$(missing_step_terms claude-md-sweep <<'EOF'
 5. **Record|`files: none`
 5. **Record|filed: <IDs or none>
 5. **Record|every task this run created or added to
-5. **Record|any open task titled `Prune CLAUDE.md` or `Enforce CLAUDE.md rules` that no `claude-md` line names yet
+5. **Record|any open task with a group's title or older title that no `claude-md` line names yet
+5. **Record|Name every file judged with its size, always-loaded and on-demand alike
+5. **Record|Leave out a file only consulted
 EOF
 )
 ok "the claude-md skill states its marker, files, finding classes, coverage rule and two tasks where each applies" "$missing" ""
+
+ok "the claude-md skill reads every always-loaded file on every run" \
+    "$(lacks "$(skill_paragraph claude-md-sweep '2. **Files' '**Always-loaded**')" \
+        'every tracked file named `CLAUDE.md`' '`@<path>`' 'Read all of them on every run')" ""
+ok "the claude-md skill takes its on-demand files from the marker's path lines and fails on one that matches nothing" \
+    "$(lacks "$(skill_paragraph claude-md-sweep '2. **Files' '**On-demand**')" \
+        '`.claudesweep` lists them, one repo-relative path per line' \
+        'Ignore blank lines and `#` comments' \
+        'a tracked `.md` file, or a directory, meaning every tracked `.md` file below it' \
+        'Leave out a file that is already always-loaded' \
+        'With no path lines there are none, and the run reads only the always-loaded files' \
+        'A path line that matches no tracked `.md` file outside the excluded directories' \
+        'file nothing, leave the ledger untouched and end with `Sweep failed: <why>`')" ""
+if [[ -f $PUBLIC_DIR/../dotfiles_install.py ]]; then
+    # Lines of the superproject's marker that would fail its sweep.
+    unmatched_marker_lines() (
+        cd "$PUBLIC_DIR/.." || { echo "no superproject"; exit; }
+        markers=$(git ls-files -- .nosweep '*/.nosweep') || { echo "git ls-files failed"; exit; }
+        excluded=()
+        while IFS= read -r marker; do
+            [[ -z $marker ]] || excluded+=(":(exclude,literal)$(dirname "$marker")")
+        done <<< "$markers"
+        while IFS= read -r line || [[ -n $line ]]; do
+            [[ -n $line && $line != '#'* ]] || continue
+            files=$(git ls-files -- ":(literal)$line" "${excluded[@]}") || { echo "git ls-files failed"; exit; }
+            grep -q '\.md$' <<< "$files" || echo "no match: $line"
+        done < .claudesweep || echo "unreadable .claudesweep"
+    )
+    ok "every path line of this repo's .claudesweep matches a tracked .md file" "$(unmatched_marker_lines)" ""
+fi
+ok "the claude-md skill rotates through the on-demand files by the ledger, a slice per run" \
+    "$(lacks "$(skill_paragraph claude-md-sweep '2. **Files' '**Slice**')" \
+        'the latest `claude-md` line in `SWEEPS.md` whose `files:` list names its path' \
+        'Rank never-read files first, in the order of the marker line that brought them in, then by path' \
+        'Then the least recently read, ties by path' \
+        'Take whole files in that order while the slice stays within about 600 lines' \
+        'Always take the first, however long' \
+        "Stop at the first that doesn't fit")" ""
+ok "the claude-md skill judges an on-demand body without narrow, and for duplicates only against what loads with it" \
+    "$(lacks "$(skill_bullet claude-md-sweep '3. **Judge' 'The **body**')" \
+        '**outdated**, **enforced**, **enforceable** and **vague** apply unchanged' \
+        '**narrow** never holds' \
+        '**duplicate** holds only against text loaded whenever this file is: an always-loaded file that is loaded wherever this one is used, or a file this one `@`-imports' \
+        'Against an always-loaded file, propose deleting the on-demand copy, unless the other copy is a **narrow** finding whose destination is this file' \
+        "keep the import's copy when any other tracked file imports it or points at it, otherwise the importing file's" \
+        'A file points at it when it sends a reader there by a plain path' \
+        "search the tree for the import's file name" \
+        "A finding against an import outside the run is still filed under the import's path" \
+        'loads with the root `CLAUDE.md`' \
+        'only with the global `CLAUDE.md`, and only where the project tracks it' \
+        'An import by a home path (`@~/<path>`) counts where it resolves to a tracked file' \
+        'where neither imports the other never duplicate each other')" ""
+ok "the claude-md skill's duplicate class yields to a narrow finding headed for the same copy" \
+    "$(lacks "$(skill_bullet claude-md-sweep '3. **Judge' '**duplicate**')" \
+        'unless the wider copy is a **narrow** finding whose destination is the other')" ""
+ok "the claude-md skill judges a description for outdated, and for vague only when the model loads it" \
+    "$(lacks "$(skill_bullet claude-md-sweep '3. **Judge' 'The frontmatter **description**')" \
+        'judged for two classes only' \
+        '**outdated**, for every description' \
+        '**vague**, only for a description the model loads' \
+        'without `disable-model-invocation: true`' \
+        "Don't judge the other frontmatter keys")" ""
+ok "the claude-md skill still finds an open task by its older title or its ledger ID, without renaming it" \
+    "$(lacks "$(skill_paragraph claude-md-sweep '4. **File' 'A project has at most one open task per group')" \
+        "that has the group's title, its older title (\`Enforce CLAUDE.md rules\` for **enforceable** findings, \`Prune CLAUDE.md\` for the rest)" \
+        'or whose ID a `claude-md` line in `SWEEPS.md` names after `filed:`' \
+        'Leave its title as it is')" ""
 
 ok "the claude-md skill lists its classes in the order they apply" \
     "$(skill_step claude-md-sweep '3. **Judge' | sed -nE 's/^   - \*\*([a-z]+)\*\*:.*/\1/p' | paste -sd ' ')" \
@@ -864,6 +944,8 @@ ok "the claude-md skill's narrow class finds every place a rule applies, routes 
         'read each moved rule as someone with only its destination open' \
         'uses a term, table or command explained only in text that is not loaded there' \
         'the finding also proposes a one-line link at the destination to where that text ends up' \
+        'If the destination already states the rule, propose deleting this copy' \
+        "naming the destination's \`file:line\`; that copy is then no **duplicate**" \
         'Text in a file loaded wherever the destination is read needs no link' \
         'neither does text another finding proposes deleting, unless that finding is **enforceable**')" ""
 
