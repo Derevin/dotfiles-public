@@ -25,6 +25,8 @@ chmod +x "$HOME/.local/bin/save-editor.sh"
 python3 - "$TMP" "$SCRIPT_DIR/../tmux/.tmux-popup.conf" <<'PY'
 import os
 from pathlib import Path
+import platform
+import re
 import subprocess
 import sys
 import time
@@ -70,6 +72,18 @@ def open_popup(name):
     return client, env
 
 
+def slice_ns(pid):
+    found = re.search(r"^se\.slice\s*:\s*(\d+)", Path(f"/proc/{pid}/sched").read_text(), re.M)
+    return int(found[1]) if found else None
+
+
+# Per-task slices need Linux 6.12, and .tmux-popup.conf sets one on x86_64 only.
+def has_slices():
+    return (platform.system(), platform.machine()) == ("Linux", "x86_64") and \
+        tuple(map(int, re.findall(r"\d+", platform.release())[:2])) >= (6, 12) and \
+        slice_ns("self") is not None
+
+
 def send(client, command):
     client.stdin.write(command + "\n")
     client.stdin.flush()
@@ -79,6 +93,8 @@ try:
     first, _ = open_popup("first")
     server_pid = query("#{pid}")
     assert server_pid
+    if has_slices():
+        assert slice_ns(query("#{pane_pid}")) == 100000, "the first popup did not get the short time slice"
     send(first, "detach-client")
     assert first.wait(timeout=3) == 0
     wait_for(lambda: query("#{pid} #{server_sessions}") == f"{server_pid} 0",

@@ -18,7 +18,9 @@ and consult no key table. Use `-E` so the command's own quit key closes the popu
 bindings (M-w saves the editor and closes, M-v enters copy mode), no prefix and
 no status bar. It stays running between popups to save startup time. New
 sessions inherit its first-start environment with client updates from
-`update-environment`. Sync restarts it when no popup is open. Use
+`update-environment`. Sync restarts it when no popup is open. On x86_64 Linux it
+runs with a 0.1 ms scheduler slice, which popups inherit, so they stay quicker
+while builds fill the CPU. Use
 `TMUX= tmux ...` inside a popup to reach the main server.
 
 **Hook `$var` expansion.** tmux expands `$var` in hook commands, even
