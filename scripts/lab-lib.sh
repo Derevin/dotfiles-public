@@ -108,12 +108,19 @@ lab_cwd_checkout() {
   lab_here_checkout
 }
 
-# lab_here_checkout — the main checkout of whatever repo the cwd is in.
+# lab_here_checkout [out-var] — the main checkout of whatever repo the cwd is in.
+# Cached per cwd for the process. A command substitution reads the cache but
+# cannot fill it, so loops over labs take the out-var form.
 lab_here_checkout() {
   local common
-  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-  [[ "$common" == */.git ]] || return 1
-  printf '%s' "${common%/.git}"
+  if [ "${LAB_HERE_PWD:-}" != "$PWD" ]; then
+    common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
+    # Not LAB_HERE_CHECKOUT: lab_conf_load would take that for a project.
+    LAB_HERE_PWD=$PWD LAB_HERE_ROOT=""
+    [[ "$common" != */.git ]] || LAB_HERE_ROOT=${common%/.git}
+  fi
+  [ -n "$LAB_HERE_ROOT" ] || return 1
+  if [ "$#" -eq 1 ]; then printf -v "$1" '%s' "$LAB_HERE_ROOT"; else printf '%s' "$LAB_HERE_ROOT"; fi
 }
 
 # --- name derivation --------------------------------------------------------
@@ -269,9 +276,17 @@ lab_current() {
   return 1
 }
 
-# lab_project_from_cwd — the project of $PWD. A launchpad stands in the
-# project's main checkout, so the cwd is the project selector.
-lab_project_from_cwd() { find-project.sh 2>/dev/null; }
+# lab_project_from_cwd [out-var] — the project of $PWD. A launchpad stands in the
+# project's main checkout, so the cwd is the project selector. Cached per cwd like
+# lab_here_checkout.
+lab_project_from_cwd() {
+  if [ "${LAB_CWD_PROJECT_PWD:-}" != "$PWD" ]; then
+    LAB_CWD_PROJECT=$(find-project.sh 2>/dev/null) || LAB_CWD_PROJECT=""
+    LAB_CWD_PROJECT_PWD=$PWD
+  fi
+  [ -n "$LAB_CWD_PROJECT" ] || return 1
+  if [ "$#" -eq 1 ]; then printf -v "$1" '%s' "$LAB_CWD_PROJECT"; else printf '%s' "$LAB_CWD_PROJECT"; fi
+}
 
 # lab_resolve <name> — set every derived path for a lab or legacy fixture:
 #   LAB_PROJECT LAB_PROJECT_KEY LAB_CHECKOUT LAB_PREFIX LAB_PROVISIONER
@@ -300,13 +315,13 @@ lab_resolve() {
   # checkouts, and the one beside the caller's own is the one meant. A declared
   # project is matched by its checkout; an undeclared repo can only have host
   # labs.
-  if [ -z "$key" ] && [ "$LAB_BACKEND" != coder ] && here=$(lab_here_checkout) && [ -d "${here}-${name}" ]; then
+  if [ -z "$key" ] && [ "$LAB_BACKEND" != coder ] && lab_here_checkout here && [ -d "${here}-${name}" ]; then
     for p in "$@"; do
-      checkout=$(lab_conf_key "$p" CHECKOUT)
+      lab_conf_key "$p" CHECKOUT checkout
       [ -n "$checkout" ] && [ "$checkout" -ef "$here" ] && { key=$p; break; }
     done
-    if [ -z "$key" ] && [ "$LAB_BACKEND" = host ] && from_cwd=$(lab_project_from_cwd); then
-      p=$(lab_project_key "$from_cwd")
+    if [ -z "$key" ] && [ "$LAB_BACKEND" = host ] && lab_project_from_cwd from_cwd; then
+      lab_project_key "$from_cwd" p
       if [ -z "$(lab_conf_key "$p" CHECKOUT)" ]; then key=$p; else from_cwd=""; fi
     fi
   fi
@@ -316,8 +331,8 @@ lab_resolve() {
   # the docker daemon about a name that could never name a container.
   if [ -z "$key" ]; then
     for p in "$@"; do
-      checkout=$(lab_conf_key "$p" CHECKOUT)
-      prefix=$(lab_conf_key "$p" CONTAINER_PREFIX)
+      lab_conf_key "$p" CHECKOUT checkout
+      lab_conf_key "$p" CONTAINER_PREFIX prefix
       if { [ "$LAB_BACKEND" != coder ] && [ -n "$checkout" ] && [ -d "${checkout}-${name}" ]; } ||
          { [ "$LAB_BACKEND" = docker ] && [ -n "$prefix" ] && lab_container_exists "${prefix}${name}"; }; then
         key=$p; break
@@ -330,9 +345,9 @@ lab_resolve() {
   # an undeclared repo only for host, the one backend it can have — otherwise
   # this is a shell that happens to be somewhere else.
   if [ -z "$key" ]; then
-    from_cwd=$(lab_project_from_cwd) || from_cwd=""
+    lab_project_from_cwd from_cwd || from_cwd=""
     if [ -n "$from_cwd" ]; then
-      p=$(lab_project_key "$from_cwd")
+      lab_project_key "$from_cwd" p
       if [ -n "$(lab_conf_key "$p" CHECKOUT)" ] || [ "$LAB_BACKEND" = host ]; then
         key=$p
       else
@@ -350,7 +365,7 @@ lab_resolve() {
   # one round-trip, cached for the process.
   if [ -z "$key" ] && [ "$LAB_BACKEND" = coder ]; then
     for p in "$@"; do
-      prefix=$(lab_conf_key "$p" CONTAINER_PREFIX)
+      lab_conf_key "$p" CONTAINER_PREFIX prefix
       [ -n "$prefix" ] && lab_workspace_exists "${prefix}${name}" && { key=$p; break; }
     done
   fi

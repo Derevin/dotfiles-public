@@ -206,6 +206,22 @@ ok "shared name: the cwd's declared project wins" \
     "$(cd "$TMP/two/Two" && lab_resolve dlab-238-x && echo "$LAB_PROJECT_KEY")" TWO
 rmdir "$TMP/one/Proj-hlab-tmp1" "$TMP/two/Two-dlab-238-x"
 
+# A picker resolves every lab from one cwd, so git answers for that cwd once. A cd
+# asks again.
+mkdir -p "$G-hlab-tmp7" "$TMP/two/Two-hlab-tmp7"
+ok "resolving many labs asks git once per cwd" \
+    "$(cd "$G" && git() { echo x >> "$TMP/git-log"; command git "$@"; }
+       lab_resolve hlab-tmp7 && lab_resolve hlab-tmp7 && echo "$LAB_WORKTREE|$(wc -l < "$TMP/git-log")")" \
+    "$G-hlab-tmp7|1"
+ok "and looks up an undeclared project once" \
+    "$(cd "$G" && export PATH="$TMP/bin:$PATH" PROJECT_LOG="$TMP/project-log2"
+       lab_resolve hlab-tmp7 && lab_resolve hlab-tmp7 && echo "$LAB_PROJECT|$(wc -l < "$PROJECT_LOG")")" \
+    "gadget|1"
+ok "a cd resolves beside the new checkout" \
+    "$(cd "$G" && lab_resolve hlab-tmp7 && cd "$TMP/two/Two" && lab_resolve hlab-tmp7 && echo "$LAB_WORKTREE")" \
+    "$TMP/two/Two-hlab-tmp7"
+rmdir "$G-hlab-tmp7" "$TMP/two/Two-hlab-tmp7"
+
 # Host is the only backend an undeclared repo can have, so standing in one says
 # nothing about another project's coder lab.
 fails bash -c 'cd "'"$G"'" && source "'"$SCRIPT_DIR"'/../scripts/lab-lib.sh" && LAB_WORKSPACES= lab_resolve clab-007-y'
