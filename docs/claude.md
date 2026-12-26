@@ -72,6 +72,17 @@ gives every line its callees' return formats allow, partial and failed returns
 included, a place or an explicit drop, and a cap over lines that must all appear
 says how to combine them.
 
+## Light tasks
+
+Most of a yolo run's cost is fixed: planner, cold read, reviewers and exercise cost
+about the same for a 20-line change as for a 500-line one. `/yolo-task` sizes the task
+at the claim, and a light one goes straight to `/implement-task --light`. That run has
+one reviewer in place of the fan-out and the verifier, and no conformance review,
+compound step or change exercise. Local CI and red-green are unchanged. The review
+is the backstop for a misjudged size: a diff over its limit, or one that meets an
+optional reviewer's trigger, gets the full review and the steps after it. The
+handoff's `Light task:` line gives the reason, so a bad call is visible.
+
 ## Rulings
 
 An implementer returns each choice it settled alone, below the bar for asking, as

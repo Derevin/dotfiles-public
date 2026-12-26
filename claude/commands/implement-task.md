@@ -7,6 +7,8 @@ Pick a groomed task from `planned/` and implement it from its snapshotted plan. 
 
 Codex implements by default. With `--claude` in the arguments, Claude does: pass the flag on to every `/forkwc-implement` call below.
 
+`--light` in the arguments means `/yolo-task` judged this a light task: pass the flag on in step 6 and skip steps 7 and 9, recording no marker for either.
+
 1. **List.** Run `taskania list --status planned` to see groomed tasks (highest priority first). Skip when an id was given.
 
 2. **Pick.** An id in the arguments (`039`, `039-some-slug`, or the filename `N039-some-slug`) names the task: resolve it to the filename in `planned/` and go straight to step 3. Otherwise take the first one, or the one the user names.
@@ -17,11 +19,13 @@ Codex implements by default. With `--claude` in the arguments, Claude does: pass
 
 5. **Implement.** Invoke `/forkwc-implement`. The fork it dispatches takes the plan, the orientation above, and any steer the user has given from this conversation, implements the plan, proves the tests red-green, and returns its rulings and what else the diff can't show. The reading and build output stay behind in the fork, so the review and handoff below run on a context that carries no implementation baggage. If it returns a question instead of an implementation (Codex: `blocked`), the plan had a gap — take it to the user, then dispatch again. If it returns local CI red (Codex: `failed`, its gaps saying why), take that to the user too instead of starting review. Keep every `Ruling:`, `Rulings: not reported`, `Filed:`, `Not filed:` and `Filed: not reported` line a fork returns, from here through the fix rounds below, for the handoff, the rulings as one set: drop a ruling a later round overturned. Keep each gap and each claims-check line it relays too, until a later round, review or exercise closes it.
 
-6. **Deep review.** Invoke `/fork-review` with just the task filename: reviewing the diff on its own terms is what makes it an independent check. It reviews the diff cold and returns conformance gaps and the judgment calls that survived Apply/Drop/Ask.
+6. **Deep review.** Invoke `/fork-review` with just the task filename, and `--light` if you carry it: reviewing the diff on its own terms is what makes it an independent check. It reviews the diff cold and returns conformance gaps and the judgment calls that survived Apply/Drop/Ask.
 
    A return without a closing `Triage:` line is `Deep review: no report`. With or without `Triage:`, keep any `Filed:` and `Not filed:` lines with those from step 5. For a no-report return, record the marker and keep any count line that arrived for the handoff's fixed count. Drop the rest, including its `Conformance:` line and criterion items, Ask list and `Gate:` block. In any no-report return, step 7's included, also drop a last line truncated before it names what it reports: the task filename, the fault or the applied number. Do not rerun it. If the first review has no report, skip the conformance fix round and step 7 without recording a `Compound:` line. Continue with local CI and the exercise without indeterminate criterion lines. For each complete return, keep its `Triage:` line for step 7. If it has none of `Filed:`, `Not filed:` or `Filed: none`, keep `Filed: not reported`. A complete return without a `Conformance:` line is `Conformance: indeterminate — not reported`.
 
    If the return opens with `Conformance: rejected`, invoke `/forkwc-implement` once with the rejected criteria as the fix round's input. Handle a question or local CI red in its return as in step 5. Then run `/fork-review` again in full with the task filename. If the second review is `Deep review: no report`, the first review stands as final with its Ask list. Carry its rejected items marked unverified and add any applied count from the second review to the first review's fixed count. With a complete second return, carry its Ask list and conformance lines to handoff and sum the fixed counts. If its verdict is `Conformance: indeterminate — reviewer returned no report` or `Conformance: indeterminate — not reported`, carry the first review's rejected items too, marked unverified. A second rejection goes to handoff, not a second lap. An indeterminate verdict goes straight to the remaining steps.
+
+   `Conformance: not run — light task` is no verdict: it starts no fix round and stays out of the handoff. When a return to `--light` carries a verdict instead, the review found the task too big for a light run: drop `--light` from here on, so steps 7 and 9 run.
 
    The verdict is for the tree the reviewers read. Edits by that review fork or by steps 7 and 8 change no plan item, so they don't reopen it.
 
@@ -49,6 +53,7 @@ Codex implements by default. With `--claude` in the arguments, Claude does: pass
    **Show** these blocks in this order and nothing else. Only the last three carry a heading. Omit an empty block, except **Needs you**.
 
    1. **Pointer lines**, one line per kind, for each kind that has items, for the user to veto:
+      - `Light task: <why>` — only while you still carry `--light`: what made `/yolo-task` judge it light.
       - `Docs written: <name>; …` — only under `/yolo-task`, which says what goes on it.
       - `Recipe gaps added: <n>` — the bullets published above.
       - `Filed: <project>/<filename>; …` — each `Filed:` line kept since step 5 and each task filed in step 9, once per filename, without its fault.
