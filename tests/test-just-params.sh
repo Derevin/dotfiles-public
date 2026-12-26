@@ -41,6 +41,7 @@ unset TMUX
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/just" <<'STUB'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "${JUST_LOG:-/dev/null}"
 GLOBAL=0
 for a in "$@"; do [ "$a" = -g ] && GLOBAL=1; done
 case "$*" in
@@ -58,6 +59,10 @@ case "$*" in
                 "_drop-thing":{"body":[["@# picker"]]},
                 "imp":{"body":[],"parameters":[{"name":"id","default":null}]},
                 "_imp-id":{"body":[]},
+                "bg":{"body":[],"parameters":[{"name":"ids","default":null},{"name":"backend","default":""}]},
+                "_bg-ids":{"body":[["@# picker"]]},
+                "_bg-backend":{"body":[["@slow-backends.sh"]]},
+                "gone":{"body":[["@# requires-repo no-such-repo-here"]],"parameters":[]},
                 "note":{"body":[["@# inline"]],"parameters":[]},
                 "notefail":{"body":[["@# inline"]],"parameters":[]}}}' ||
             echo '{"source":"p","recipes":{}}'
@@ -76,6 +81,9 @@ case "$*" in
             "imp id             # An implement recipe" \
             "note               # An inline recipe" \
             "notefail           # An inline recipe that fails"
+        [ "$GLOBAL" = 1 ] && [ -n "${BG_DIR:-}" ] && printf '%s\n' \
+            "bg ids backend=''  # A recipe whose default is slower than its picker" \
+            "gone               # A recipe for a repo that is not checked out"
         exit 0 ;;
     *--show*)
         if [ -n "${SLOW_DIR:-}" ] && [ "${SLOW_CASE:-}" != escape ]; then
@@ -87,6 +95,7 @@ case "$*" in
             solo) printf "solo model='haiku':\n    @# host_only\n" ;;
             drop) printf "drop thing:\n" ;;
             imp) printf "imp id:\n" ;;
+            bg) printf "bg ids backend='':\n    @# host_only\n" ;;
             note) printf "note:\n    @# inline\n" ;;
             notefail) printf "notefail:\n    @# inline\n" ;;
         esac
@@ -121,6 +130,22 @@ case "${*: -1}" in
             sleep 1
             : > "$UNRELATED_DIR/done"
         fi
+        printf '%s\n' docker host
+        exit 0 ;;
+esac
+# _bg-backend answers only once the ids picker has opened, or after a second.
+case "${*: -1}" in
+    _bg-ids)
+        [ -e "$BG_DIR/filled" ] && echo late > "$BG_DIR/opened" || echo early > "$BG_DIR/opened"
+        : > "$BG_DIR/release"
+        printf '7 9\n'
+        exit 0 ;;
+    _bg-backend)
+        for ((i = 0; i < 100; i++)); do
+            [ ! -e "$BG_DIR/release" ] || break
+            sleep 0.01
+        done
+        : > "$BG_DIR/filled"
         printf '%s\n' docker host
         exit 0 ;;
 esac
@@ -315,6 +340,16 @@ ok "--pick names a recipe it cannot find and runs nothing" \
     "$(grep -c 'No global recipe dro' <<< "$out")|$(grep -c RUN <<< "$out")" "1|0"
 pick global >/dev/null 2>&1
 ok "--pick without a recipe is a usage error" "$?" 2
+: > "$TMP/pick-just"
+JUST_LOG="$TMP/pick-just" pick global drop >/dev/null
+ok "--pick global lists nothing and reads only the global justfile" \
+    "$(grep -c -- --list "$TMP/pick-just")|$(grep -vc '^-g ' "$TMP/pick-just")" "0|0"
+mkdir "$TMP/bg"
+out=$(BG_DIR="$TMP/bg" pick global bg)
+ok "--pick opens the first chooser before a slow default, then passes that default" \
+    "$(cat "$TMP/bg/opened")|$(grep -o 'RUN.*' <<< "$out")" "early|RUN [-g] [bg] [7 9] [docker]"
+ok "--pick refuses a recipe whose repo is not checked out" \
+    "$(BG_DIR="$TMP/bg" pick global gone | grep -c 'No global recipe gone')" 1
 
 # `@# inline` runs in the popup itself even with a caller pane to dispatch to: a
 # split for a one-shot would only flash open and shut over the caller. A caller

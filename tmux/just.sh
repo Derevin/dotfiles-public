@@ -257,6 +257,9 @@ pane_busy() {
 # make the listing visibly slow. Without jq, fall back to per-recipe shows.
 HAVE_JQ=0
 command -v jq >/dev/null 2>&1 && HAVE_JQ=1
+# A preselected recipe needs no rows: with jq, the dump answers for it.
+PICK_DIRECT=0
+[ -n "$PICK_SCOPE" ] && [ "$HAVE_JQ" -eq 1 ] && PICK_DIRECT=1
 declare -A recipe_req recipe_body recipe_json recipe_pick recipe_defaults recipe_source recipe_alias
 
 # The listing passes skip empty lines. Split on newlines with globbing disabled.
@@ -434,7 +437,16 @@ list_recipes() {
 dump_recipes() { run_just "$1" --dump --dump-format json 2>/dev/null; }
 
 [ "$PROFILE" -eq 0 ] || profile_stage startup
-if make_fill_dir 2>/dev/null; then
+project="" global="" show_pid=""
+if [ "$PICK_DIRECT" -eq 1 ]; then
+    if make_fill_dir 2>/dev/null; then
+        run_just "$PICK_SCOPE" --show "$PICK_RECIPE" > "$FILL_DIR/show" 2>/dev/null & show_pid=$!
+    fi
+    # The project scope needs both: it can turn out to be ~/.justfile itself.
+    pdump=""
+    [ "$PICK_SCOPE" = global ] || pdump=$(dump_recipes project)
+    gdump=$(dump_recipes global)
+elif make_fill_dir 2>/dev/null; then
     list_recipes project > "$FILL_DIR/project.list" & project_list_pid=$!
     list_recipes global > "$FILL_DIR/global.list" & global_list_pid=$!
     if [ "$HAVE_JQ" -eq 1 ]; then
@@ -450,7 +462,7 @@ else
 fi
 [ "$PROFILE" -eq 0 ] || profile_stage lists
 
-if [ "$HAVE_JQ" -eq 1 ]; then
+if [ "$HAVE_JQ" -eq 1 ] && [ "$PICK_DIRECT" -eq 0 ]; then
     if [ -n "$FILL_DIR" ]; then
         wait "$project_dump_pid" "$global_dump_pid"
         pdump=$(< "$FILL_DIR/project.json")
@@ -465,7 +477,9 @@ fi
 if [ "$HAVE_JQ" -eq 1 ]; then
     dump_meta='def meta($scope):
         (.aliases // {} | keys[] | [$scope, "alias", .] | @tsv),
-        (.recipes // {} | to_entries[] | [$scope, "recipe", .key,
+        (.recipes // {} | to_entries[]
+            | select($pick == "" or .key == $pick or (.key | startswith("_\($pick)-")))
+            | [$scope, "recipe", .key,
             ([.value.body[][]? | strings
               | capture("^\\s*@?#\\s*requires-repo\\s+(?<r>\\S+)").r] | first // "-"),
             (.value | del(.name, .namepath, .doc) | tojson),
@@ -480,7 +494,7 @@ if [ "$HAVE_JQ" -eq 1 ]; then
             (if ($project.source // "") == "" or $project.source != $global.source
              then $project | meta("project") else empty end),
             ($global | meta("global"))'
-    dump_metadata() { printf '%s\0%s' "$pdump" "$gdump" | jq -Rsr "$dump_meta" 2>/dev/null; }
+    dump_metadata() { printf '%s\0%s' "$pdump" "$gdump" | jq -Rsr --arg pick "$PICK_RECIPE" "$dump_meta" 2>/dev/null; }
     # Bash reads pipes byte by byte. A regular file lets it buffer each line.
     if make_fill_dir 2>/dev/null && dump_metadata > "$FILL_DIR/metadata.tsv"; then
         exec {metadata_fd}< "$FILL_DIR/metadata.tsv"
@@ -506,6 +520,9 @@ if [ "$HAVE_JQ" -eq 1 ]; then
         recipe_defaults[$key]=$defaults
     done <&"$metadata_fd"
     exec {metadata_fd}<&-
+    if [ "$PICK_DIRECT" -eq 1 ] && [ -n "${recipe_req[$PICK_SCOPE|$PICK_RECIPE]:-}" ]; then
+        printf -v "$PICK_SCOPE" '%s' "$PICK_RECIPE"
+    fi
 
     # A dir without its own justfile resolves the project scope to ~/.justfile
     # itself — drop the whole project side up front rather than discovering
@@ -522,7 +539,11 @@ drop_missing_repos global
 
 # Narrowed before the fills, so no other recipe's choosers start.
 if [ -n "$PICK_SCOPE" ]; then
-    picked=$(awk -v r="$PICK_RECIPE" '$1 == r' <<< "${!PICK_SCOPE}")
+    picked=""
+    split_listing "${!PICK_SCOPE}"
+    for line in "${rows[@]}"; do
+        [ "${line%%[[:space:]]*}" != "$PICK_RECIPE" ] || picked=$line
+    done
     if [ -z "$picked" ]; then
         echo "No $PICK_SCOPE recipe $PICK_RECIPE"
         read -n1
@@ -571,7 +592,7 @@ fi
 
 # Align descriptions across scopes, counting ellipses as one column even in
 # byte-oriented awk.
-recipes=$(printf '%s\n' "$recipes" | awk '
+[ -n "$PICK_SCOPE" ] || recipes=$(printf '%s\n' "$recipes" | awk '
     { head = $0; desc[NR] = ""
       if (match(head, / +# /)) {
           desc[NR] = substr(head, RSTART + RLENGTH)
@@ -585,7 +606,7 @@ recipes=$(printf '%s\n' "$recipes" | awk '
               if (desc[i] != "") printf "%s%*s # %s\n", col[i], w - width[i], "", desc[i]
               else print col[i] }')
 
-if [ "${#fill_file[@]}" -ne 0 ] && make_fill_dir; then
+if [ -z "$PICK_SCOPE" ] && [ "${#fill_file[@]}" -ne 0 ] && make_fill_dir; then
     JUST_FILL_INDEX="$FILL_DIR/preview.tsv"
     for key in "${!fill_file[@]}"; do
         file=${fill_file[$key]}
@@ -613,8 +634,9 @@ fi
 # (alphabetical), never on line length: names are padded to one width, so length
 # only compares doc comments, which would rank `target-mock` above `mock` for
 # "mock" or flip `x`/`x-codex` from one pair to the next.
+ASK_OPTIONAL=0
 if [ -n "$PICK_SCOPE" ]; then
-    selection=$'\n'$recipes
+    source=$PICK_SCOPE recipe=$PICK_RECIPE
 else
     selection=$(echo "$recipes" | fzf \
         --prompt "recipe> " \
@@ -623,20 +645,22 @@ else
         --tiebreak=begin,index \
         --preview "\"$SCRIPT_DIR/just.sh\" --preview {1} {2}" \
         --preview-window=right:50%:wrap)
+
+    # --expect puts the accepting key on a line of its own above the selection,
+    # empty for a plain Enter.
+    [ "$(head -1 <<< "$selection")" = ctrl-o ] && ASK_OPTIONAL=1
+    selection=$(sed -n 2p <<< "$selection")
+    [ -z "$selection" ] && exit 0
+
+    source=$(echo "$selection" | awk '{print $1}')
+    recipe=$(echo "$selection" | awk '{print $2}')
 fi
 
-# --expect puts the accepting key on a line of its own above the selection,
-# empty for a plain Enter.
-ASK_OPTIONAL=0
-[ "$(head -1 <<< "$selection")" = ctrl-o ] && ASK_OPTIONAL=1
-selection=$(sed -n 2p <<< "$selection")
-[ -z "$selection" ] && exit 0
-
-source=$(echo "$selection" | awk '{print $1}')
-recipe=$(echo "$selection" | awk '{print $2}')
-
 # Get recipe parameters from `just --show`
-if [ "$source" = "global" ]; then
+if [ -n "$show_pid" ]; then
+    wait "$show_pid"
+    show=$(< "$FILL_DIR/show")
+elif [ "$source" = "global" ]; then
     show=$(just -g --show "$recipe" 2>/dev/null)
 else
     show=$(just --show "$recipe" 2>/dev/null)
@@ -644,13 +668,17 @@ fi
 
 params=$(recipe_params "$recipe" "$show")
 
-# Wait only for this recipe's defaults. Ctrl-o then runs its usual choosers.
-defaults=${recipe_defaults[$source|$recipe]:-}
-for name in ${defaults//,/ }; do
-    file=${fill_file[$source|_${recipe}-${name}]:-}
-    [ -z "$file" ] || wait_for_fill "$file"
-done
-stop_fills
+# Ctrl-o runs this recipe's choosers again, so its fills finish first. Otherwise
+# param_fill waits for each default as it is passed, and a chooser ahead of it
+# opens meanwhile.
+if [ "$ASK_OPTIONAL" -eq 1 ]; then
+    defaults=${recipe_defaults[$source|$recipe]:-}
+    for name in ${defaults//,/ }; do
+        file=${fill_file[$source|_${recipe}-${name}]:-}
+        [ -z "$file" ] || wait_for_fill "$file"
+    done
+    stop_fills
+fi
 
 args=()
 if [ -n "$params" ]; then
@@ -767,6 +795,7 @@ if [ -n "$params" ]; then
         args+=("$val")
     done
 fi
+stop_fills
 
 # Build the command string
 if [ "$source" = "global" ]; then
