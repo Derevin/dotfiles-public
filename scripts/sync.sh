@@ -105,10 +105,10 @@ prefetch_repo() {
 }
 
 # Fetch each subtree's remote tip into a private ref (refs/sync/<prefix>) so the
-# apply pass can compare trees without a fetch. Best-effort: on failure the ref
-# is simply absent and apply fetches it itself. A
-# dedicated ref (not FETCH_HEAD) makes this safe to run concurrently with the
-# repo's own prefetch in the same working copy.
+# apply pass can compare trees without a fetch. Best-effort: a failure removes
+# the ref, so apply fetches it itself instead of comparing against the tip an
+# earlier sync left there. A dedicated ref (not FETCH_HEAD) makes this safe to
+# run concurrently with the repo's own prefetch in the same working copy.
 prefetch_subtrees() {
   local repo=$1
   local subtrees_file="$repo/.subtrees"
@@ -117,10 +117,11 @@ prefetch_subtrees() {
   if ! git diff --quiet || ! git diff --cached --quiet; then
     return 0
   fi
-  local prefix remote branch _
+  local prefix remote branch ref _
   while read -r prefix remote branch _; do
     case "$prefix" in '#'*|'') continue ;; esac
-    git fetch --quiet "$remote" "+$branch:refs/sync/${prefix//\//-}" 2>/dev/null || true
+    ref="refs/sync/${prefix//\//-}"
+    git fetch --quiet "$remote" "+$branch:$ref" 2>/dev/null || git update-ref -d "$ref" || true
   done < "$subtrees_file"
   return 0
 }
