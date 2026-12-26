@@ -12,3 +12,7 @@ working in.
 A test that greps command prose matches inside the paragraph or bullet that
 carries the rule; a section-wide match still passes when the wording sits in the
 wrong one.
+
+When a script calls a command inside a `while read` loop, the command's stand-in
+drains its stdin (`cat >/dev/null`). One that ignores stdin keeps the test green
+when the call loses its `</dev/null` and the real command eats the loop's list.

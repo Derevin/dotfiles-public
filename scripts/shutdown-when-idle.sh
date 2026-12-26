@@ -45,7 +45,6 @@ DELAY_SECS=60
 # The status line respawns every 5 s under each session on screen.
 CHILD_SECS=10
 FORK_SECS=300
-QUERY_SECS=20
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/shutdown-when-idle"
 LOCK="$STATE_DIR/lock"
@@ -55,22 +54,6 @@ LOG="$STATE_DIR/log"
 ERRORS="$STATE_DIR/errors"
 
 # --- what is working ----------------------------------------------------------
-
-# ask <cmd...> — run a command or a lab-lib function, for QUERY_SECS at most. In
-# a new shell, since timeout cannot run a function. Without the watch's lock: a
-# timeout leads its own process group, so it outlives a cancelled watcher.
-ask() {
-    timeout -k 5 "$QUERY_SECS" bash -c 'source "$1" && shift && "$@"' _ "$SELF_DIR/lab-lib.sh" "$@" </dev/null 9>&-
-}
-
-# sessions <lab-or-empty> [--all] — its sessions as a JSON array, or a failure.
-sessions() {
-    local lab=$1 json
-    shift
-    json=$(ask lab_session_claude "$lab" agents --json "$@") || return 1
-    jq -cs 'if length == 1 and (.[0] | type == "array" and all(.[]; type == "object")) then .[0]
-        else error("claude agents --json did not print a list of sessions") end' <<<"$json"
-}
 
 # Prints "<parent> <child>" for each live child, $1 seconds old or more, of the
 # pids after it. Bash and /proc only: a container need not have ps.
@@ -110,7 +93,7 @@ check_sessions() {
     local lab=$1 where=$2 rows pid id status name child children
     local pids=()
     local -A ids=()
-    rows=$(sessions "$lab" | jq -r '.[] | select(.pid != null)
+    rows=$(lab_ask lab_session_list "$lab" | jq -r '.[] | select(.pid != null)
         | [.pid, .sessionId // "pid \(.pid)", .status // "missing", .name // (.cwd // "?" | split("/") | last)]
         | map(tostring | gsub("[[:cntrl:]]+"; " ")) | join("\u001f")') \
         || { unreadable "$where" "cannot list its Claude sessions"; return; }
@@ -125,7 +108,7 @@ check_sessions() {
             *) working "$id" "$name" "unknown status $status" ;;
         esac
     done <<<"$rows"
-    children=$(ask lab_session_run "$lab" bash -c "$OLD_CHILDREN" _ "$CHILD_SECS" "${pids[@]}") \
+    children=$(lab_ask lab_session_run "$lab" bash -c "$OLD_CHILDREN" _ "$CHILD_SECS" "${pids[@]}") \
         || { unreadable "$where" "cannot list its processes"; return; }
     while read -r pid child; do
         [ -n "$pid" ] || continue
@@ -160,21 +143,15 @@ check_forks() {
 
 # Asks docker itself: lab-list.sh hides a docker failure and calls coder.
 check_docker() {
-    local names container key prefix lab
+    local names container key lab
     command -v docker >/dev/null 2>&1 || return 0
-    names=$(timeout -k 5 "$QUERY_SECS" docker ps --format '{{.Names}}' </dev/null 9>&-) \
+    names=$(lab_ask docker ps --format '{{.Names}}') \
         || { unreadable docker "cannot list its containers"; return; }
-    lab_conf_load
     for container in $names; do
-        for key in $LAB_PROJECTS; do
-            prefix=$(lab_conf_key "$key" CONTAINER_PREFIX)
-            [ -n "$prefix" ] && [[ $container == "$prefix"* ]] || continue
-            lab=${container#"$prefix"}
-            lab_is_lab "$lab" && [ "$(lab_backend "$lab")" = docker ] || continue
-            export LAB_PROJECT_KEY=$key
-            check_sessions "$lab" "$container"
-            break
-        done
+        read -r key lab <<<"$(lab_of_container "$container")"
+        [ -n "$lab" ] && [ "$(lab_backend "$lab")" = docker ] || continue
+        export LAB_PROJECT_KEY=$key
+        check_sessions "$lab" "$container"
     done
 }
 
@@ -192,28 +169,25 @@ check() {
 
 # --- stalled labs -------------------------------------------------------------
 
-# find_stalled — fill STALLED with the host labs whose session ended or went
-# quiet mid-work. Only a report: none of them holds the shutdown back. Reads the
-# last check, so that a session counted as working is not called stalled too.
+# find_stalled — fill STALLED with a line per stalled host or docker lab. Only a
+# report: none of them holds the shutdown back. Reads the last check, so that a
+# session counted as working is not called stalled too.
 find_stalled() {
-    local rows kind dir id sid lab detail line
+    local rows kind dir detail line
     STALLED=()
-    # A working session without a process was cut off as surely as a failed one.
-    rows=$(sessions "" --all | jq -r 'group_by(.cwd)[]
-        | map(select(.pid != null)) as $live
-        | if $live != [] then $live[] | select(.status == "idle" and .state == "working") | ["idle", .]
-          else max_by(.startedAt) | select(.state == "failed" or .state == "working") | ["died", .] end
-        | [.[0], .[1].cwd, .[1].id // "", .[1].sessionId // ""] | join("\u001f")') \
-        || { STALLED=("cannot tell: past sessions cannot be listed"); return; }
-    [ -n "$rows" ] || return 0
-    while IFS=$'\x1f' read -r kind dir id sid; do
-        [ -d "$dir" ] && [ -z "${REASONS[$sid]:-}" ] || continue
-        [[ ${dir##*/} =~ -(hlab-.+)$ ]] && lab_is_lab "${BASH_REMATCH[1]}" || continue
-        line="${dir##*/}: died mid-work"
-        [ "$kind" = died ] || line="${dir##*/}: idle mid-work, it may have stopped or be between steps of a loop"
-        detail=$(jq -r '.detail // "" | gsub("[[:cntrl:]]+"; " ")' \
-            "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/jobs/$id/state.json" 2>/dev/null)
-        STALLED+=("$line${detail:+: $detail}")
+    rows=$(lab_ask lab_stalled "${KEYS[@]}") \
+        || { rows="" STALLED=("cannot tell: past sessions cannot be listed"); }
+    rows+=$'\n'$(lab_stalled_docker "${KEYS[@]}")
+    while IFS=$'\t' read -r kind dir _ _ _ detail; do
+        case "$kind" in
+            "") continue ;;
+            died) line="died mid-work" ;;
+            unknown) line="died, cannot tell whether mid-work" ;;
+            reopened) line="idle mid-work, reopened and not continued" ;;
+            failed) line="cannot tell" ;;
+            *) line="idle mid-work, it may have stopped or be between steps of a loop" ;;
+        esac
+        STALLED+=("${dir##*/}: $line${detail:+: $detail}")
     done <<<"$rows"
 }
 

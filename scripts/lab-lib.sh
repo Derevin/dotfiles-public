@@ -157,6 +157,14 @@ lab_head() {
 # fixture (dwt1, hwt4, cwt2), which carries no task and so cannot be claimed.
 lab_is_lab() { [[ "$1" =~ ^[hdc]lab-(tmp[0-9]+|[0-9]{3}-.+)$ ]]; }
 
+# lab_host_name <worktree> — the host lab a worktree path is, by its basename.
+lab_host_name() {
+  local name
+  [[ ${1##*/} =~ -(hlab-.+)$ ]] || return 1
+  name=${BASH_REMATCH[1]}
+  lab_is_lab "$name" && printf '%s' "$name"
+}
+
 # lab_is_anonymous <name> — true for <b>lab-tmp<N>.
 lab_is_anonymous() { [[ "$1" =~ ^[hdc]lab-tmp[0-9]+$ ]]; }
 
@@ -211,6 +219,36 @@ lab_strip_prefix() {
     case "$1" in "$prefix"*) printf '%s' "${1#"$prefix"}"; return 0 ;; esac
   done
   printf '%s' "$1"
+}
+
+# lab_of_container <container-or-workspace-name> / lab_of_dir <worktree-or-its-basename>
+# — "<PROJECT_KEY> <lab>" for a lab of a declared project, else nothing and non-zero.
+lab_of_container() {
+  local p
+  lab_conf_load
+  for p in $LAB_PROJECTS; do lab_of_prefix "$p" "$(lab_conf_key "$p" CONTAINER_PREFIX)" "$1" && return 0; done
+  return 1
+}
+lab_of_dir() {
+  local p checkout
+  lab_conf_load
+  for p in $LAB_PROJECTS; do
+    checkout=$(lab_conf_key "$p" CHECKOUT)
+    [[ $1 == */* ]] || checkout=${checkout##*/}
+    lab_of_prefix "$p" "${checkout:+$checkout-}" "$1" && return 0
+  done
+  return 1
+}
+lab_of_prefix() {
+  [ -n "$2" ] && [[ $3 == "$2"* ]] && lab_is_lab "${3#"$2"}" && printf '%s %s' "$1" "${3#"$2"}"
+}
+
+# lab_has_prefix — whether a declared project can have docker or Coder labs.
+lab_has_prefix() {
+  local p
+  lab_conf_load
+  for p in $LAB_PROJECTS; do [ -z "$(lab_conf_key "$p" CONTAINER_PREFIX)" ] || return 0; done
+  return 1
 }
 
 # lab_current — the lab the caller is standing in, or nothing: the whole name,
@@ -628,6 +666,20 @@ lab_session_run() {
   fi
 }
 
+# Seconds one lab_ask may take.
+LAB_QUERY_SECS="${LAB_QUERY_SECS:-20}"
+
+# lab_ask <cmd...> — run a command or a function of this library, for
+# LAB_QUERY_SECS at most. In a new shell, since timeout cannot run a function.
+# Without a caller's lock on descriptor 9: a timeout leads its own process group,
+# so it outlives a killed caller.
+lab_ask() {
+  local rc=0
+  timeout -k 5 "$LAB_QUERY_SECS" bash -c 'source "$1" && shift && "$@"' _ "${BASH_SOURCE[0]}" "$@" </dev/null 9>&- || rc=$?
+  case "$rc" in 124 | 137) echo "no answer within $LAB_QUERY_SECS s" >&2 ;; esac
+  return "$rc"
+}
+
 lab_session_claude() {
   local lab=$1
   shift
@@ -657,6 +709,16 @@ lab_session_settings() {
         + (if $lab == "" then {} else {CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"} end))}'
 }
 
+# lab_session_list <lab-or-empty> [--all] — the sessions of one Claude daemon as
+# a JSON array. Anything else Claude prints is a failure, never an empty list.
+lab_session_list() {
+  local lab=$1 json
+  shift
+  json=$(lab_session_claude "$lab" agents --json "$@") || return 1
+  jq -cs 'if length == 1 and (.[0] | type == "array" and all(.[]; type == "object")) then .[0]
+    else error("claude agents --json did not print a list of sessions") end' <<<"$json"
+}
+
 # lab_session_rows <cwd> <lab-or-empty> [--all] — background sessions as JSON
 # lines, newest first. A session belongs to a lab by exact cwd: `--cwd` matches
 # a prefix, and a pane's own Claude is listed as well.
@@ -664,7 +726,7 @@ lab_session_rows() {
   local wt=$1 lab=$2 phys=$1 json
   shift 2
   if [ -z "$lab" ]; then phys=$(cd "$wt" 2>/dev/null && pwd -P) || phys=$wt; fi
-  json=$(lab_session_claude "$lab" agents --json "$@" 2>/dev/null) || return 1
+  json=$(lab_session_list "$lab" "$@" 2>/dev/null) || return 1
   jq -c --arg a "$wt" --arg b "$phys" \
     '[.[] | select(.kind == "background" and (.cwd == $a or .cwd == $b))] | sort_by(-.startedAt) | .[]' <<<"$json"
 }
@@ -736,6 +798,11 @@ lab_session_inside() {
 # a copy of the latest conversation there; else a clean start. --continue only
 # reaches claude for the copy: with no conversation the session crash-loops.
 # Without it: stop what runs and start a new session with the args.
+#
+# With --tell <session-id> first and a prompt in the args: that conversation goes
+# on with the prompt. Its session is stopped first if it sits idle; with none in
+# the roster a copy takes the prompt. Fails when that session is not idle or
+# another one of the lab runs, so a zero exit means the prompt was delivered.
 lab_session_settle() {
   local wt=$1 label=$2
   shift 2
@@ -771,6 +838,27 @@ lab_session_open() {
   fi
 }
 
+# lab_session_tell <PROJECT_KEY> <lab> <session-id> <prompt> — continue a docker
+# or Coder lab's conversation with a prompt, its container started if need be,
+# and print the short id of the session that runs it.
+lab_session_tell() {
+  local rc=0
+  LAB_PROJECT_OVERRIDE=$1 lab_resolve "$2" || return 1
+  lab_session_open "$2" --tell "$3" "$4" || rc=$?
+  [ "$rc" != 3 ] || echo "lab: its container has no private session mounts, so its Claude needs a pane: attach to it by hand" >&2
+  return "$rc"
+}
+
+# lab_session_status <PROJECT_KEY> <lab> — the status of a docker or Coder lab's
+# running session, `gone` without one.
+lab_session_status() {
+  local wt rows
+  LAB_PROJECT_OVERRIDE=$1 lab_resolve "$2" || return 1
+  wt=$(lab_session_run "$2" bash -c 'pwd -P') || return 1
+  rows=$(lab_session_rows "$wt" "$2") || { echo "lab: cannot list Claude sessions" >&2; return 1; }
+  jq -rs 'map(select(.pid != null))[0] | if . then .status // "unknown" else "gone" end' <<<"$rows"
+}
+
 lab_session_lock() {
   local key=$1 lock
   shift
@@ -795,13 +883,25 @@ lab_session_history() {
 
 lab_session_settle_locked() {
   local wt=$1 label=$2 name=$3 lab=$4
-  local a resume=0 args=() id="" rows candidates reopen_name="" cmd settings out deadline opts=()
+  local a resume=0 tell="" args=() id="" rows candidates reopen_name="" cmd settings out deadline opts=()
   shift 4
+  if [ "${1:-}" = --tell ]; then tell=$2; shift 2; fi
   if [ -n "$lab" ]; then wt=$(lab_session_run "$lab" bash -c 'pwd -P') || return 1; fi
   for a in "$@"; do
     if [ "$a" = --continue ]; then resume=1; else args+=("$a"); fi
   done
-  if [ "$resume" = 1 ]; then
+  if [ -n "$tell" ]; then
+    rows=$(lab_session_rows "$wt" "$lab" --all) || { echo "lab: cannot list Claude sessions" >&2; return 1; }
+    a=$(jq -r --arg sid "$tell" 'select(.pid != null and (.sessionId != $sid or .status != "idle")) | .id' <<<"$rows") || return 1
+    [ -z "$a" ] || { echo "lab: Claude session ${a//$'\n'/ } runs in it by now, so nothing was sent" >&2; return 1; }
+    out=$(lab_session_run "$lab" bash -c "$(declare -f lab_claude_project_dir)"'
+      [ ! -f "$(lab_claude_project_dir "$PWD")/$1.jsonl" ] || echo found' _ "$tell") || return 1
+    [ -n "$out" ] || { echo "lab: conversation $tell is gone" >&2; return 1; }
+    lab_session_stop "$wt" "$lab" || return 1
+    opts=(--recorded-effort)
+    a=$(jq -r --arg sid "$tell" 'select(.sessionId == $sid) | .id' <<<"$rows") || return 1
+    if [ -n "$a" ]; then args=(--resume "$tell" "${args[@]}"); else args=(--continue "${args[@]}"); fi
+  elif [ "$resume" = 1 ]; then
     id=$(lab_session_running "$wt" "$lab") || { echo "lab: cannot list Claude sessions" >&2; return 1; }
     id=${id%%$'\n'*}
     [ -z "$id" ] || { printf '%s' "$id"; return 0; }
@@ -846,6 +946,280 @@ lab_session_settle_locked() {
   done
   echo "lab: no Claude session for $wt ${LAB_SESSION_WAIT}s after starting it${out:+: $out}" >&2
   return 1
+}
+
+# --- stalled labs -------------------------------------------------------------
+# lab_stalled, lab_stalled_docker and lab_stalled_coder list the labs whose
+# session was cut off or went quiet mid-work, without those whose session id is
+# given. Nor is a lab whose turn the user stopped a stalled one: it waits for
+# their next prompt. One line per lab, tab-separated, only the detail ever empty,
+# `-` for a session the roster no longer has:
+#   <kind> <worktree> <session name> <short id> <session id> <detail>
+#
+#   died      no process, and mid-work before it went
+#   unknown   no process, and no record of what it was doing
+#   reopened  idle, its last turn mid-work and older than both the session's own
+#             start and that of the machine, container or workspace
+#   idle      any other idle one Claude lists as `working`: it may be between
+#             steps of a loop
+#
+# Docker and Coder have two more, the reason in the detail:
+#   unchecked  a workspace that is not running, which this never starts
+#   failed     a backend or a lab that did not answer; <worktree> can be the
+#              bare word docker or coder
+
+# When the machine booted, in epoch seconds. Empty: the kernel's answer.
+LAB_BOOT_SECS="${LAB_BOOT_SECS:-}"
+
+# lab_stalled [session-id...] — host labs, of any project. Non-zero when Claude
+# cannot be asked.
+lab_stalled() {
+  local boot=$LAB_BOOT_SECS sessions rows row dir
+  [ -n "$boot" ] || boot=$(sed -n 's/^btime //p' /proc/stat)
+  sessions=$(lab_session_list "" --all) || return 1
+  rows=$(lab_stalled_rows "" <<<"$sessions") || return 1
+  while IFS= read -r row; do
+    dir=${row%%$'\x1f'*}
+    [ -d "$dir" ] && lab_host_name "$dir" >/dev/null || continue
+    lab_stalled_session "" "$dir" "${boot:-0}" "$row" "$@" || return 1
+  done <<<"$rows"
+}
+
+# lab_stalled_docker [session-id...] — docker labs of declared projects. Starts
+# no container. Nothing when docker is not installed.
+lab_stalled_docker() {
+  local names container state key lab
+  command -v docker >/dev/null 2>&1 && lab_has_prefix || return 0
+  names=$(lab_stalled_ask docker docker ps -a --format '{{.Names}} {{.State}}') \
+    || { printf '%s\n' "${names##*$'\n'}"; return 0; }
+  while read -r container state; do
+    read -r key lab <<<"$(lab_of_container "$container")"
+    [ -n "$lab" ] && [ "$(lab_backend "$lab")" = docker ] || continue
+    [ "$state" = running ] || state=""
+    lab_stalled_ask "$(lab_conf_key "$key" CHECKOUT)-$lab" lab_stalled_backend "$key" "$lab" "$state" "$@" || true
+  done <<<"$names"
+}
+
+# lab_stalled_coder [session-id...] — Coder labs of declared projects. Nothing
+# when coder is not installed.
+lab_stalled_coder() {
+  local json rows name state started key lab dir
+  command -v coder >/dev/null 2>&1 && lab_has_prefix || return 0
+  json=$(lab_stalled_ask coder coder list --output json) || { printf '%s\n' "${json##*$'\n'}"; return 0; }
+  rows=$(jq -rs 'if length == 1 then .[0] // [] else error("no list") end
+    | .[] | [.name, .latest_build.status, .latest_build.created_at] | map(. // "?") | join(" ")' <<<"$json" 2>/dev/null) \
+    || { lab_stalled_failed coder "coder list did not print a list of workspaces"; return 0; }
+  while read -r name state started; do
+    read -r key lab <<<"$(lab_of_container "$name")"
+    [ -n "$lab" ] && [ "$(lab_backend "$lab")" = coder ] || continue
+    dir="$(lab_conf_key "$key" CHECKOUT)-$lab"
+    # Connecting to a stopped workspace can start it.
+    if [ "$state" = running ]; then
+      lab_stalled_ask "$dir" lab_stalled_backend "$key" "$lab" "$started" "$@" || true
+    else
+      printf 'unchecked\t%s\t-\t-\t-\tits workspace is %s\n' "$dir" "$state"
+    fi
+  done <<<"$rows"
+}
+
+lab_stalled_failed() { printf 'failed\t%s\t-\t-\t-\t%s\n' "$1" "$2"; }
+
+# lab_stalled_ask <worktree-or-backend> <cmd...> — lab_ask, whose failure becomes
+# a `failed` line with what it wrote to stderr, and a non-zero return.
+lab_stalled_ask() {
+  local name=$1 reason rc=0
+  shift
+  { reason=$(lab_ask "$@" 2>&1 >&3 3>&-) || rc=$?; } 3>&1
+  [ "$rc" != 0 ] || return 0
+  reason=$(tr -s '[:cntrl:]' ' ' <<<"$reason")
+  reason=${reason% }
+  lab_stalled_failed "$name" "${reason:-it failed without a reason}"
+  return 1
+}
+
+# lab_stalled_backend <PROJECT_KEY> <lab> <started> [session-id...] — the line of
+# one docker or Coder lab, if it is stalled. <started> is when its workspace did,
+# `running` for a container, empty for one that is not running.
+#
+# Restarting a container clears its roster, so a lab without a session in it is
+# judged by its conversation. A pane's own Claude that runs there is no stalled
+# lab: the conversation is still being written.
+lab_stalled_backend() {
+  local key=$1 lab=$2 started=$3 cwd sessions row
+  shift 3
+  LAB_PROJECT_OVERRIDE=$key lab_resolve "$lab" || return 1
+  [ "$LAB_BACKEND" = coder ] || [ -d "$LAB_WORKTREE" ] || return 0
+  if [ -n "$started" ]; then
+    if [ "$LAB_BACKEND" = docker ]; then
+      started=$(docker container inspect -f '{{.State.StartedAt}}' "$LAB_CONTAINER") || return 1
+    fi
+    started=$(date -d "$started" +%s) || return 1
+    cwd=$(lab_session_run "$lab" bash -c 'pwd -P') || return 1
+    sessions=$(lab_session_list "$lab" --all) || return 1
+    if jq -e --arg cwd "$cwd" 'any(.[]; .cwd == $cwd and (.kind == "background" or .pid != null))' <<<"$sessions" >/dev/null; then
+      row=$(lab_stalled_rows "$cwd" <<<"$sessions") || return 1
+      [ -z "$row" ] || lab_stalled_session "$lab" "$LAB_WORKTREE" "$started" "$row" "$@"
+      return
+    fi
+  fi
+  if [ "$LAB_BACKEND" = coder ]; then
+    lab_stalled_transcript "$lab" "$cwd" "$@"
+  else
+    # On the host, which shares its project dirs with the containers.
+    lab_stalled_transcript "" "$LAB_WORKTREE" "$@"
+  fi
+}
+
+# lab_stalled_rows <cwd-or-empty> — of the session list on stdin, the session
+# that decides for each cwd, or for the one given: the newest live one, else the
+# newest. Only where it can be stalled. Fields as lab_stalled_session reads them.
+lab_stalled_rows() {
+  jq -r --arg cwd "$1" 'map(select(.kind == "background" and .cwd != null and ($cwd == "" or .cwd == $cwd)))
+    | group_by(.cwd)[]
+    | (map(select(.pid != null)) | max_by(.startedAt)) as $live
+    | if $live then $live | select(.status == "idle") | ["live", .]
+      else max_by(.startedAt) | select(.state == "failed" or .state == "working") | ["dead", .] end
+    | .[0] as $life | .[1]
+    | [.cwd, $life, .id // "?", .sessionId // "?", .name // "" | tostring | gsub("[[:cntrl:]]+"; " ")]
+      + [.state // "", .startedAt // 0 | tostring] | join("\u001f")'
+}
+
+# lab_stalled_session <lab-or-empty> <worktree> <started> <row> [session-id...] —
+# the line of a lab whose session is <row>, if it is stalled. <started> is when
+# its machine, container or workspace did, in epoch seconds.
+#
+# A dead session still listed as `working` was cut off. One listed as `failed`
+# may have been doing anything, so its job's timeline decides: a turn appends to
+# it, a death or a reopen does not. One that died waiting for the user is not
+# stalled. A turn the user stopped leaves no mark there, only in the conversation,
+# which changes nothing where it cannot be read.
+lab_stalled_session() (
+  lab=$1 dir=$2 boot=$3
+  IFS=$'\x1f' read -r cwd life id sid name state started <<<"$4"
+  shift 4
+  [[ " $* " != *" $sid "* ]] || return 0
+  set -o pipefail
+  # `running` is a prompt that came in and has no answer yet. A power cut can
+  # leave the last line torn or NUL: no record either. After a /clear only the job
+  # names the conversation a dead session was in.
+  line=$(lab_session_run "$lab" bash -c '
+      cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/jobs/$1" 2>/dev/null || exit 0
+      printf "%s\n" "$({ tail -n 1 timeline.jsonl | tr -d "\0"; } 2>/dev/null)"
+      cat state.json 2>/dev/null || true' _ "$id" </dev/null \
+    | jq -Rrs --arg life "$life" --arg state "$state" --argjson started "$started" --argjson boot "$boot" \
+      --arg dir "$dir" --arg name "${name:-${dir##*/}}" --arg id "$id" --arg sid "$sid" '
+      def object: (fromjson? // null) | if type == "object" then . else {} end;
+      (split("\n") | [.[0] // "", (.[1:] | join("\n"))] | map(object)) as [$last, $job]
+      | ($last.state == "working" or $last.state == "running") as $midwork
+      | ((try ($last.at | capture("^(?<s>[^.]+)(?<ms>\\.[0-9]+)?Z$")
+          | (.s + "Z" | fromdateiso8601) + ("0" + (.ms // "") | tonumber)) catch null) // null) as $at
+      | if $life == "dead" then
+          if $state == "working" or $midwork then "died"
+          elif $last.state == "blocked" or $last.state == "done" then empty
+          else "unknown" end
+        elif $midwork and $at != null and $at < $boot and $at * 1000 < $started then "reopened"
+        elif $state == "working" then "idle"
+        else empty end
+      | [($job.resumeSessionId // $sid | tostring), ., $dir, $name, $id, $sid,
+          ($job.detail // "" | tostring | gsub("[[:cntrl:]]+"; " "))] | join("\t")') || return 1
+  [ -n "$line" ] || return 0
+  [ "$(lab_transcript_state "$lab" "$cwd" "${line%%$'\t'*}" 2>/dev/null | jq .interrupted)" != true ] || return 0
+  printf '%s\n' "${line#*$'\t'}"
+)
+
+# lab_stalled_transcript <lab-or-empty> <cwd> [session-id...] — after
+# lab_resolve: the lab's line by the latest conversation of <cwd>, read inside
+# <lab> or here. It died when its last turn has no end, or when work it sent to
+# the background since the last prompt never reported back.
+lab_stalled_transcript() (
+  lab=$1 cwd=$2
+  shift 2
+  set -o pipefail
+  lab_transcript_state "$lab" "$cwd" | jq -r --arg dir "$LAB_WORKTREE" --arg skip " $* " '
+      .sid as $sid
+      | select(($skip | contains(" " + $sid + " ") | not) and (.interrupted | not))
+      | if .last == null then select(.lines and (.entries | not)) | ["unknown", ""]
+        elif .last != "end_turn" then ["died", ""]
+        elif .background != {} then ["died", "its background work never reported back"]
+        else empty end
+      | [.[0], $dir, ($dir | split("/") | last), "-", $sid, .[1]] | join("\t")'
+)
+
+# lab_transcript_state <lab-or-empty> <cwd> [session-id] — where a conversation
+# of <cwd> stands, the latest unless one is given, read inside <lab> or here. One
+# JSON object:
+#   sid          its session id, `-` without a conversation
+#   lines, entries
+#                whether it has any lines, and any that can be read
+#   last         the stop reason of the last answer, or `user` with none since
+#   background   what was sent to the background since the last prompt and never
+#                reported back
+#   interrupted  the user stopped a turn, or took a prompt back before its answer
+#                began, and has not prompted since. A session that is killed or
+#                stopped mid-turn writes no such mark.
+lab_transcript_state() (
+  set -o pipefail
+  lab_session_run "$1" bash -c "$(declare -f lab_claude_project_dir lab_transcript_print)"'
+      lab_transcript_print "$@"' _ "${@:2}" </dev/null \
+    | jq -Rnc '
+      def text: if type == "array" then map(.text? // "") | join("\n") else tostring end;
+      input as $sid
+      | reduce (inputs | [., ((fromjson? | objects) // null)]) as [$line, $e] ({sid: $sid, background: {}};
+          .lines = true
+          | ($e.message.content? // "") as $content
+          | ($content | strings // "") as $said
+          | if $e == null then . else .entries = true end
+          | if $e == null or $e.isSidechain or $e.isCompactSummary then .
+            elif $e.type == "assistant" then .last = ($e.message.stop_reason // "none")
+            elif $e.type == "last-prompt" then if $e.rewound == true then .interrupted = true else . end
+            # A report that comes in mid-turn is no user entry, nor is a prompt.
+            elif $e.type == "queue-operation" or $e.type == "attachment" or $e.origin.kind? == "task-notification"
+                or ($said | startswith("<task-notification>")) then
+              .background |= delpaths([$line | scan("<tool-use-id>([^<]+)")])
+              | if $e.type == "user" and ($e.queueTranscriptOnly | not) then .last = "user" else . end
+              | if $e.attachment.origin.kind? == "human" then .interrupted = false else . end
+            # An entry only for the record starts no turn, a late report included.
+            elif $e.type != "user" or $e.queueTranscriptOnly then .
+            # A command that runs without the model, as /model does, starts no turn.
+            # Its entries share the prompt id of the caveat, where they have one.
+            elif $said | startswith("<local-command-caveat>") then .command = $e.promptId
+            elif (.command != null and $e.promptId == .command)
+                or ($said | test("^<(command-name|local-command-)")) then .
+            else
+              .last = "user"
+              | [$content | arrays[] | objects | select(.type == "tool_result")] as $results
+              | if $results != [] then
+                  .background += ([$results[]
+                    | select($e.toolUseResult.backgroundTaskId? != null or $e.toolUseResult.isAsync? == true
+                        or (.content | text | test("^(Command running in background with ID|Async agent launched)")))
+                    | {(.tool_use_id | tostring): true}] | add // {})
+                # A prompt can quote these words, but the harness did not write it.
+                elif $e.rowSource == "harness" and ($content | text | startswith("[Request interrupted by user")) then
+                  .interrupted = true
+                elif $e.isMeta or ($content | text | startswith("<bash-")) then .
+                else .background = {} | .interrupted = false end
+            end)'
+)
+
+# lab_transcript_print <cwd> [session-id] — the session id of that conversation,
+# or of the latest one, `-` without one, and then the conversation. Headless runs
+# write theirs to the same place, so the latest passes them over.
+lab_transcript_print() {
+  local dir f latest=""
+  dir=$(lab_claude_project_dir "$1")
+  if [ -n "${2:-}" ]; then
+    [ ! -f "$dir/$2.jsonl" ] || latest="$dir/$2.jsonl"
+  else
+    for f in "$dir"/*.jsonl; do
+      [ -f "$f" ] && { [ -z "$latest" ] || [ "$f" -nt "$latest" ]; } || continue
+      case "$(grep -aom1 '"entrypoint":"[^"]*"' "$f")" in *'"sdk'*) continue ;; esac
+      latest=$f
+    done
+  fi
+  [ -n "$latest" ] || { echo -; return 0; }
+  f=${latest##*/}
+  echo "${f%.jsonl}"
+  cat "$latest"
 }
 
 # --- tasks ------------------------------------------------------------------

@@ -72,8 +72,27 @@ outliving any pane that shows it.
   copies the latest conversation from the shared transcript directory.
 - `/shutdown-when-idle` runs `shutdown-when-idle.sh`, a detached watcher that
   powers the machine off once no Claude session on it is working, on the host or
-  in a docker lab. Its `--status` also names host labs whose session stopped
-  mid-work; those don't hold the shutdown back. Coder labs aren't watched.
+  in a docker lab. Its `--status` also names the host and docker labs
+  `lab-stalled.sh` lists; those don't hold the shutdown back. Coder labs aren't
+  watched.
+- `/continue-labs` gets labs working again after the PC was off, without opening
+  a pane. `lab-stalled.sh --reopen` reopens each session that died mid-work, and
+  those continue, along with the ones already reopened that had no turn since. It
+  only names a lab that sits idle mid-work, which may be between steps of a loop,
+  and one that died with no record of what it was doing. A session that waits for
+  you is not listed: one that died that way, or one whose turn you stopped, until
+  you prompt it again.
+  - The skill tells a host lab to continue with `SendMessage`, which reaches only
+    the host's daemon. A docker or Coder lab gets the message as the prompt of its
+    reopen. One already reopened and idle is stopped for that, so a view on it has
+    to be attached again.
+  - A docker lab whose roster is gone is judged by its conversation: it died if
+    its last turn has no end, or if background work started since the last prompt
+    never reported back. Listing starts no container; `--reopen` starts those of
+    stalled labs only.
+  - A Coder workspace that isn't running is named as not checked, never started.
+  - Docker and Coder labs come from the projects in `lab.conf`. A backend that is
+    installed but doesn't answer is reported, and the other labs go on.
 - What to expect from a lab session:
   - It takes the daemon's environment, not the attaching pane's, so the label,
     the lab's `.envrc` and blanked pane variables go in through `--settings`.

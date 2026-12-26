@@ -23,7 +23,7 @@ SCRIPT="$SCRIPT_DIR/../scripts/shutdown-when-idle.sh"
 TMP=$(mktemp -d)
 export FIXTURE=$TMP CLAUDE_STUB="$SCRIPT_DIR/claude-stub.sh" HOST_PATH=$PATH
 export HOME="$TMP/home" XDG_STATE_HOME="$TMP/state" FORK_REGISTRY_ROOT="$TMP/forks"
-export LAB_CONF="$TMP/lab.conf"
+export LAB_CONF="$TMP/lab.conf" LAB_BOOT_SECS=1000
 unset CLAUDE_CONFIG_DIR LAB_PROJECT_OVERRIDE
 mkdir -p "$TMP"/{bin,sys,box-bin,home,host,box,forks,repos}
 LOG="$XDG_STATE_HOME/shutdown-when-idle/log"
@@ -101,13 +101,21 @@ PATH=$HOST_PATH
 case "$1" in
     ps)
         [ ! -e "$FIXTURE/docker-ps-fails" ] || { echo "cannot connect" >&2; exit 1; }
-        printf 'postgres\nwidget-notalab\nwidget-dlab-007-boxed\n'
+        if [ "$2" = -a ]; then
+            printf 'postgres running\nwidget-dlab-007-boxed running\nwidget-dlab-008-cut exited\nwidget-dlab-009-halted exited\n'
+        else
+            printf 'postgres\nwidget-notalab\nwidget-dlab-007-boxed\n'
+        fi
         ;;
+    container) echo 1970-01-01T00:16:40Z ;;
     exec)
         [ ! -e "$FIXTURE/docker-exec-fails" ] || exit 1
         [ ! -e "$FIXTURE/docker-exec-hangs" ] || { touch "$FIXTURE/hanging"; exec sleep 30; }
         [ ! -e "$FIXTURE/docker-children-fail" ] || [[ " $* " == *" agents "* ]] || exit 1
-        while [ "$1" != widget-dlab-007-boxed ]; do shift; done
+        while [ "$1" != widget-dlab-007-boxed ]; do
+            [ "$1" != -w ] || cd "$2" 2>/dev/null
+            shift
+        done
         shift
         PATH="$FIXTURE/box-bin" exec "$@"
         ;;
@@ -117,7 +125,7 @@ cat > "$TMP/box-bin/claude" <<'STUB'
 #!/usr/bin/env bash
 PATH=$HOST_PATH CLAUDE_STUB_DIR=$FIXTURE/box exec "$CLAUDE_STUB" "$@"
 STUB
-for cmd in bash cat env; do ln -s "$(command -v "$cmd")" "$TMP/box-bin/$cmd"; done
+for cmd in bash cat env tail tr; do ln -s "$(command -v "$cmd")" "$TMP/box-bin/$cmd"; done
 chmod +x "$TMP/bin/"* "$TMP/box-bin/claude" "$TMP/docker"
 cat > "$LAB_CONF" <<CONF
 LAB_WIDGET_CHECKOUT=$TMP/repos/widget
@@ -520,28 +528,65 @@ fails swi --nonsense
 reset
 lab() { mkdir -p "$TMP/repos/widget-hlab-$1"; printf '%s' "$TMP/repos/widget-hlab-$1"; }
 job() { mkdir -p "$HOME/.claude/jobs/id-$1"; jq -n --arg d "$2" '{detail: $d}' > "$HOME/.claude/jobs/id-$1/state.json"; }
+# turn <name> <state> [epoch seconds] — the last line of its job's timeline.
+turn() {
+    mkdir -p "$HOME/.claude/jobs/id-$1"
+    jq -cn --argjson t "${3:-500}" --arg s "$2" '{at: ($t | todate), state: $s}' > "$HOME/.claude/jobs/id-$1/timeline.jsonl"
+}
 job died 'local CI running;
 compound next'
+job unrecorded 'compound next'
+job reopened 'compound next'
+turn died working
+turn nodetail working
+turn asked blocked
+turn reopened working
+turn revived working 1500
+turn halted working
+turn paused working
+# talk <worktree> <session> <entry...> — its conversation.
+PROMPT='{"type": "user", "message": {"content": "do it"}, "origin": {"kind": "human"}}'
+QUOTE='{"type": "user", "message": {"content": "[Request interrupted by user] is what it says"}, "origin": {"kind": "human"}}'
+STOPPED='{"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}, "rowSource": "harness"}'
+talk() {
+    local dir="$HOME/.claude/projects/${1//[^a-zA-Z0-9]/-}"
+    mkdir -p "$dir"
+    printf '%s\n' "${@:3}" > "$dir/$2.jsonl"
+}
+talk "$(lab 001-died)" sid-died "$PROMPT" "$STOPPED" "$PROMPT"
+talk "$(lab 002-no-detail)" sid-nodetail "$QUOTE"
+talk "$(lab 014-halted)" sid-halted "$PROMPT" "$STOPPED"
+talk "$(lab 015-halted-and-reopened)" sid-paused "$PROMPT" "$STOPPED"
 lab 009-no-record >/dev/null
 sessions host "[
     $(session null "" failed died "$(lab 001-died)"),
     $(session null "" failed nodetail "$(lab 002-no-detail)"),
     $(session null "" working reaped "$(lab 003-reaped)"),
     $(session null "" failed old "$(lab 004-revived)" 1),
-    $(session "$CHILDLESS" idle working revived "$(lab 004-revived)" 2),
+    $(session "$CHILDLESS" idle working revived "$(lab 004-revived)" 2000000),
     $(session null "" failed failed1 "$(lab 005-finished-since)" 1),
     $(session null "" "done" done2 "$(lab 005-finished-since)" 2),
     $(session null "" failed dropped "$TMP/repos/widget-hlab-006-dropped"),
     $(session null "" failed main "$(mkdir -p "$TMP/repos/widget"; echo "$TMP/repos/widget")"),
     $(session "$CHILDLESS" idle blocked waiting "$(lab 007-waiting)"),
-    $(session null "" stopped stopped "$(lab 008-stopped)")]"
+    $(session null "" stopped stopped "$(lab 008-stopped)"),
+    $(session null "" failed asked "$(lab 010-asked)"),
+    $(session null "" failed unrecorded "$(lab 011-unrecorded)"),
+    $(session "$CHILDLESS" idle working reopened "$(lab 012-reopened)" 2000000),
+    $(session null "" failed halted "$(lab 014-halted)"),
+    $(session "$CHILDLESS" idle working paused "$(lab 015-halted-and-reopened)" 2000000)]"
 report=$(swi --status | sed -n '/^Stalled labs/,$p' | tail -n +2)
 ok "died: with its job's detail on one line" \
     "$(grep -c '^  widget-hlab-001-died: died mid-work: local CI running; compound next$' <<<"$report")" 1
 ok "died: the name alone without a detail" "$(grep -c '^  widget-hlab-002-no-detail: died mid-work$' <<<"$report")" 1
 ok "died: a working session whose process is gone" "$(grep -c '^  widget-hlab-003-reaped: died mid-work$' <<<"$report")" 1
-ok "idle mid-work: worded as a guess" "$(grep -c '^  widget-hlab-004-revived: idle mid-work.*may' <<<"$report")" 1
-ok "no other lab is listed" "$(wc -l <<<"$report")" 4
+ok "idle mid-work: worded as a guess" \
+    "$(grep -c '^  widget-hlab-004-revived: idle mid-work, it may have stopped or be between steps of a loop$' <<<"$report")" 1
+ok "died without a record of what it did: says so" \
+    "$(grep -c '^  widget-hlab-011-unrecorded: died, cannot tell whether mid-work: compound next$' <<<"$report")" 1
+ok "reopened since the boot and idle: says so" \
+    "$(grep -c '^  widget-hlab-012-reopened: idle mid-work, reopened and not continued: compound next$' <<<"$report")" 1
+ok "no other lab is listed, one waiting for the user or stopped by them included" "$(wc -l <<<"$report")" 6
 shuts_down "stalled labs hold nothing back"
 ok "the watch logs the report once" "$(grep -c 'stalled: widget-hlab-001-died' "$LOG")" 1
 
@@ -550,10 +595,40 @@ touch "$TMP/all-fails"
 swi --dry-run >/dev/null
 until_ok logged 'would shut down'
 ok "a failed stalled-lab query is logged with its cause" "$(grep -c 'stalled: cannot tell\|roster gone' "$LOG")" 2
+ok "a failed stalled-lab query is not reported as no stalled labs" \
+    "$(swi --status 2>/dev/null | tail -n 2)" "Stalled labs, which hold nothing back:
+  cannot tell: past sessions cannot be listed"
+
+# Docker labs are reported by their own daemon, or by what was last said in one
+# that is off. Coder labs are not asked for.
+with_docker
+printf '#!/usr/bin/env bash\ntouch "$FIXTURE/coder-asked"\nexit 1\n' > "$TMP/bin/coder"
+chmod +x "$TMP/bin/coder"
+box_lab() { mkdir -p "$TMP/repos/widget-dlab-$1"; printf '%s' "$TMP/repos/widget-dlab-$1"; }
+talk "$(box_lab 008-cut)" sid-cut "$PROMPT"
+talk "$(box_lab 009-halted)" sid-over "$PROMPT" "$STOPPED"
+sessions box "[$(session "$CHILDLESS" idle working boxed "$(box_lab 007-boxed)")]"
+ok "docker labs: stalled ones are named like the host's" "$(swi --status 2>&1 | tail -n 3)" \
+    "Stalled labs, which hold nothing back:
+  widget-dlab-007-boxed: idle mid-work, it may have stopped or be between steps of a loop
+  widget-dlab-008-cut: died mid-work"
+ok "Coder is not asked" "$([ -e "$TMP/coder-asked" ] || echo silent)" silent
+talk "$(box_lab 007-boxed)" sid-boxed "$PROMPT" "$STOPPED"
+ok "docker labs: not one the user stopped" "$(swi --status 2>&1 | tail -n 2)" \
+    "Stalled labs, which hold nothing back:
+  widget-dlab-008-cut: died mid-work"
+sessions box "[$(session "$OLD" idle working boxed "$(box_lab 007-boxed)")]"
+ok "docker labs: not one that counts as working" "$(swi --status 2>&1 | tail -n 2)" \
+    "Stalled labs, which hold nothing back:
+  widget-dlab-008-cut: died mid-work"
+touch "$TMP/docker-ps-fails"
+ok "docker labs: a docker that does not answer is not reported as no stalled labs" \
+    "$(swi --status 2>/dev/null | tail -n 1)" "  docker: cannot tell: cannot connect"
+rm "$TMP/bin/coder"
 
 # One that counts as working is not also reported as stalled.
 reset
-sessions host "[$(session "$OLD" idle working waits "$(lab 010-waits)")]"
+sessions host "[$(session "$OLD" idle working waits "$(lab 013-waits)")]"
 ok "idle mid-work: not while it has a child process" "$(swi --status | tail -1)" "No stalled labs."
 
 report

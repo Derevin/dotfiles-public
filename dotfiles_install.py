@@ -142,6 +142,7 @@ LINUX_ONLY = [
     ("tmux/lab-release.sh", ".local/bin/lab-release.sh"),
     ("tmux/lab-inflight.sh", ".local/bin/lab-inflight.sh"),
     ("tmux/lab-start.sh", ".local/bin/lab-start.sh"),
+    ("tmux/lab-stalled.sh", ".local/bin/lab-stalled.sh"),
     ("tmux/lab-reconstruct.sh", ".local/bin/lab-reconstruct.sh"),
     ("tmux/lab-claim.sh", ".local/bin/lab-claim.sh"),
     ("tmux/lab-drop.sh", ".local/bin/lab-drop.sh"),
@@ -161,6 +162,7 @@ LINUX_ONLY = [
     ("scripts/cpu-usage.sh", ".local/bin/cpu-usage.sh"),
     ("scripts/shutdown-when-idle.sh", ".local/bin/shutdown-when-idle.sh"),
     ("claude/skills/shutdown-when-idle", ".claude/skills/shutdown-when-idle"),
+    ("claude/skills/continue-labs", ".claude/skills/continue-labs"),
     ("scripts/apply-gnome-keybindings.sh", ".local/bin/apply-gnome-keybindings.sh"),
     # cargo wrapper: heavy builds run in a low-priority systemd scope.
     ("scripts/cargo", ".local/bin/cargo"),

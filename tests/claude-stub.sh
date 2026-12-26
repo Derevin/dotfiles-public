@@ -83,8 +83,14 @@ case "${1:-}" in
         fi
         log "$(jq -r '.env.CLAUDE_LABEL // ""' <<<"$settings")|${args[*]}"
         [ -z "${CLAUDE_STUB_BG_DIES:-}" ] || exit 0
+        # A resumed conversation goes on in its own session, or in a copy when
+        # that one still runs.
+        resumed=""
+        for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" != --resume ] || resumed=${args[i + 1]}; done
+        ! jq -e --arg s "$resumed" 'any(.[]; .sessionId == $s and .pid != null)' "$ROSTER" >/dev/null || resumed=""
         t=$(now)
-        id=$(printf '%08x' "$((0x5e55100 + t))")
+        id=$(jq -r --arg s "$resumed" '.[] | select(.sessionId == $s) | .id' "$ROSTER")
+        [ -n "$id" ] || id=$(printf '%08x' "$((0x5e55100 + t))")
         # Which pane variables reached the launch itself, set or not.
         leaked=""
         for v in TMUX TMUX_PANE LAB_PANE_ID CLAUDE_LABEL; do
@@ -93,8 +99,9 @@ case "${1:-}" in
         argv=$(for a in ${args[@]+"${args[@]}"}; do printf '%s' "$a" | jq -Rs .; done | jq -cs .)
         update --arg id "$id" --arg cwd "$PWD" --arg name "$name" --argjson t "$t" \
             --argjson pid $$ --argjson settings "$settings" --arg leaked "${leaked% }" \
-            --argjson argv "$argv" \
-            '. + [{id: $id, sessionId: ($id + "-0000-4000-8000-000000000000"),
+            --argjson argv "$argv" --arg resumed "$resumed" \
+            'map(select(.id != $id)) + [{id: $id,
+                sessionId: (if $resumed != "" then $resumed else $id + "-0000-4000-8000-000000000000" end),
                 cwd: $cwd, kind: "background", pid: $pid, startedAt: $t, name: $name,
                 status: "idle", state: "working", settings: $settings,
                 args: $argv, leaked: $leaked}]'
