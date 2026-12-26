@@ -727,9 +727,12 @@ ok "one Sweeps paragraph covers claude-md's opt-in, interval, files, slice, find
         'one repo-relative path per line' 'With no path lines the run reads only the `CLAUDE.md` files and their imports' \
         'about 600 lines' 'never-read files first, then the least recently read' \
         'outdated' 'duplicated' 'enforced' \
-        'enforceable by one' 'narrow' 'vague' 'at most one open "Prune agent instructions" task' \
+        'enforceable by one' 'narrow' 'vague' \
+        'names at most three rules per run, in files named `CLAUDE.md` only, that no trial has measured' \
+        'whoever works the "Prune agent instructions" task runs them through a with/without trial' \
+        'at most one open "Prune agent instructions" task' \
         'one open "Enforce agent instructions" task' 'adds new findings to it' 'With both open, the sweep waits' \
-        'never edits')" ""
+        'never edits what it reads, adds a check or runs a trial itself')" ""
 ok "the ledger paragraph says claude-md takes its file rotation from it" \
     "$(grep -Fc '`claude-md` file rotation' <<< "$(tr '\n' ' ' <<< "$logs")")" "1"
 force=$(awk -v RS= '/just sweep <project> <kind>/' <<< "$doc")
@@ -806,7 +809,8 @@ missing=$(missing_step_terms claude-md-sweep <<'EOF'
 3. **Judge|**narrow**
 3. **Judge|**vague**
 3. **Judge|When in doubt, no finding
-3. **Judge|A rule gets one class, the first that holds in this order: outdated, duplicate, enforced, enforceable, narrow, vague
+3. **Judge|**unmeasured**
+3. **Judge|A rule gets one class, the first that holds in this order: outdated, duplicate, enforced, enforceable, narrow, vague, unmeasured.
 4. **File|whatever its status
 4. **File|at most one open task per group
 4. **File|**enforceable** findings go to `Enforce agent instructions`
@@ -878,6 +882,7 @@ ok "the claude-md skill judges an on-demand body without narrow, and for duplica
     "$(lacks "$(skill_bullet claude-md-sweep '3. **Judge' 'The **body**')" \
         '**outdated**, **enforced**, **enforceable** and **vague** apply unchanged' \
         '**narrow** never holds' \
+        '**unmeasured** never holds: a trial loads and cuts only files named `CLAUDE.md`' \
         '**duplicate** holds only against text loaded whenever this file is: an always-loaded file that is loaded wherever this one is used, or a file this one `@`-imports' \
         'Against an always-loaded file, propose deleting the on-demand copy, unless the other copy is a **narrow** finding whose destination is this file' \
         "keep the import's copy when any other tracked file imports it or points at it, otherwise the importing file's" \
@@ -906,7 +911,7 @@ ok "the claude-md skill still finds an open task by its older title or its ledge
 
 ok "the claude-md skill lists its classes in the order they apply" \
     "$(skill_step claude-md-sweep '3. **Judge' | sed -nE 's/^   - \*\*([a-z]+)\*\*:.*/\1/p' | paste -sd ' ')" \
-    "outdated duplicate enforced enforceable narrow vague"
+    "outdated duplicate enforced enforceable narrow vague unmeasured"
 
 ok "the claude-md skill's enforceable class sets its bar, its search-only evidence and what the proposal names" \
     "$(lacks "$(skill_bullet claude-md-sweep '3. **Judge' '**enforceable**')" \
@@ -928,6 +933,37 @@ ok "the claude-md skill's coverage exception for enforceable findings works both
         'is covered only by a task that holds an enforceable finding for that rule, or plans a check for it' \
         'for another reason does not cover it, not even as a doubtful match' \
         "A task's enforceable finding covers only enforceable findings")" ""
+
+ok "the claude-md skill's unmeasured class takes only rules a trial can measure, and never a rare but costly one" \
+    "$(lacks "$(skill_bullet claude-md-sweep '3. **Judge' '**unmeasured**')" \
+        'which command to run, or what something it writes holds or looks like' \
+        'one prompt could trigger it without naming it' \
+        'Only in a file named `CLAUDE.md`, not in one it imports' \
+        'Never a rule against a mistake that is rare and costly (publishing, pushing, deleting, leaking a secret)' \
+        'Never a rule about wording in comments or chat' \
+        'Propose a trial, with one line naming the situation a prompt would set up')" ""
+ok "the claude-md skill's coverage exception for unmeasured findings works both ways" \
+    "$(lacks "$(skill_bullet claude-md-sweep '4. **File' 'An **unmeasured**')" \
+        'is covered only by a task that holds an unmeasured finding for that rule or records a with/without trial of it' \
+        'quotes the rule for another reason does not cover it, not even as a doubtful match' \
+        "A task's unmeasured finding covers only unmeasured findings")" ""
+ok "the claude-md skill caps unmeasured findings after dropping the covered ones" \
+    "$(lacks "$(skill_paragraph claude-md-sweep '4. **File' 'Of the **unmeasured** findings')" \
+        'Of the **unmeasured** findings no task covers, keep at most 3' \
+        'rules about which command to run first, then in file order' \
+        'a later run finds the rest again')" ""
+ok "the claude-md skill's task tells its worker to run the trials and delete nothing on the result" \
+    "$(lacks "$(skill_paragraph claude-md-sweep '4. **File' 'The body or section holds')" \
+        'In a new `Prune agent instructions` body or an added section that holds an **unmeasured** finding' \
+        '`~/repos/dotfiles/evals/claude-md-trial/README.md`' \
+        "from this project's checkout" \
+        'record the passes per arm and the verdict' \
+        'delete or reword nothing on the result' \
+        'list each `no difference` rule at hand-off for the user to decide'):$(lacks \
+        "$(skill_paragraph claude-md-sweep '4. **File' 'The evidence is')" \
+        'For an unmeasured rule it is which of the two kinds it is, and that no task records a trial of it')" ":"
+ok "the claude-md skill's description says it names rules to trial" \
+    "$(sed -n 's/^description: //p' "$PUBLIC_DIR/claude/skills/claude-md-sweep/SKILL.md" | grep -c 'name rules to trial')" 1
 
 ok "the claude-md skill's narrow class finds every place a rule applies, routes each one and links what a moved rule relies on" \
     "$(lacks "$(skill_bullet claude-md-sweep '3. **Judge' '**narrow**')" \

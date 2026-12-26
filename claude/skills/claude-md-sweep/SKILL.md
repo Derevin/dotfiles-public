@@ -1,6 +1,6 @@
 ---
 name: claude-md-sweep
-description: Read a project's CLAUDE.md files and a rotating slice of the on-demand files its marker lists (skills, commands, agents, prompts, docs), file one task to prune or relocate rules that don't earn their place and another to turn rules a check could hold into checks
+description: Read a project's CLAUDE.md files and a rotating slice of the on-demand files its marker lists (skills, commands, agents, prompts, docs), file one task to prune or relocate rules that don't earn their place and name rules to trial, and another to turn rules a check could hold into checks
 disable-model-invocation: true
 argument-hint: "<project>"
 ---
@@ -57,9 +57,9 @@ end with `Sweep failed: <why>`.
 
    A rule is a finding when one of these holds, checked against the tree and not
    assumed. A rule gets one class, the first that holds in this order:
-   outdated, duplicate, enforced, enforceable, narrow, vague. The classes are
-   written for always-loaded files; what differs for an on-demand file follows
-   them.
+   outdated, duplicate, enforced, enforceable, narrow, vague, unmeasured. The
+   classes are written for always-loaded files; what differs for an on-demand
+   file follows them.
 
    - **outdated**: it names a path, command, script, flag or tool the tree no
      longer has, or states behaviour the code contradicts. Propose deleting or
@@ -124,12 +124,22 @@ end with `Sweep failed: <why>`.
    - **vague**: it names no action a reader could take or check. The evidence is
      what a reader still can't tell after reading it. Propose deleting it, or
      sharpening it with the sharper wording written out.
+   - **unmeasured**: no trial has shown whether it changes what the agent does,
+     and one could. It tells the agent which command to run, or what something it
+     writes holds or looks like, and one prompt could trigger it without naming
+     it. Only in a file named `CLAUDE.md`, not in one it imports: a trial cuts a
+     rule from no other file. Never a rule against a mistake that is rare and
+     costly (publishing, pushing, deleting, leaking a secret): clean runs say
+     nothing about it. Never a rule about wording in comments or chat: trials of
+     those told nothing. Propose a trial, with one line naming the situation a
+     prompt would set up.
 
    An on-demand file is judged in two parts:
 
    - The **body**: **outdated**, **enforced**, **enforceable** and **vague** apply
      unchanged. **narrow** never holds: the body loads only when used, so there is
-     no always-loaded cost to move. **duplicate** holds only against text loaded
+     no always-loaded cost to move. **unmeasured** never holds: a trial loads and
+     cuts only files named `CLAUDE.md`. **duplicate** holds only against text loaded
      whenever this file is: an always-loaded file that is loaded wherever this one
      is used, or a file this one `@`-imports. Against an always-loaded file,
      propose deleting the on-demand copy, unless the other copy is a **narrow**
@@ -156,9 +166,10 @@ end with `Sweep failed: <why>`.
 
    A rule that fits no class stays. When in doubt, no finding.
 
-   For each finding, find the commit that first added the rule: the first hit of
-   `git log --reverse -S '<distinctive phrase>' --format='%h %s'`, with a phrase
-   from one line of the rule. Give no pathspec: a path-limited search stops at
+   For each finding (an **unmeasured** one only once step 4 keeps it), find the
+   commit that first added the rule: the first hit of
+   `git log --reverse -S '<distinctive phrase>' --format='%h %s'`,
+   with a phrase from one line of the rule. Give no pathspec: a path-limited search stops at
    the commit that moved the file. Check that the hit's diff adds the rule to
    this file, or to the path it was moved from; otherwise take the next hit that
    does. Keep that commit with the finding. A rule that looks arbitrary often
@@ -169,7 +180,7 @@ end with `Sweep failed: <why>`.
    `active/`, `stale/`, `done/` and `canceled/`). A task covers a finding if it
    quotes the same rule from the same file, whatever its status and however far
    the rule's line number has shifted. A rule edited since is the same rule while
-   its claim is the same. Treat doubtful matches as covered. Three exceptions:
+   its claim is the same. Treat doubtful matches as covered. Four exceptions:
 
    - An **outdated** finding is covered only if the task reports the same missing
      path or contradiction: a rule kept on purpose can still go stale later.
@@ -179,8 +190,16 @@ end with `Sweep failed: <why>`.
      a doubtful match, whatever it decided. A task's enforceable finding covers
      only enforceable findings: its check may have landed with the rule's text
      never cut.
+   - An **unmeasured** finding is covered only by a task that holds an unmeasured
+     finding for that rule or records a with/without trial of it. A task that
+     quotes the rule for another reason does not cover it, not even as a doubtful
+     match. A task's unmeasured finding covers only unmeasured findings.
    - A section headed `while active` covers its findings only while its task is
      open: whoever was working on the task may never have seen it.
+
+   Of the **unmeasured** findings no task covers, keep at most 3: rules about
+   which command to run first, then in file order. Drop the others; a later run
+   finds the rest again.
 
    With no finding left, go to step 5. Otherwise split them into two groups by
    class: **enforceable** findings go to `Enforce agent instructions`, every other
@@ -217,7 +236,13 @@ end with `Sweep failed: <why>`.
    `Enforce agent instructions` body, one line for whoever does the work follows:
    each check is proven to fail on a seeded violation before the rule's text is
    deleted or shortened, and current violations are fixed or exempted in the
-   same change. Then comes, for each file with findings, a heading with its path
+   same change. In a new `Prune agent instructions` body or an added section that
+   holds an **unmeasured** finding, the line is: run each unmeasured rule through
+   the with/without trial described in
+   `~/repos/dotfiles/evals/claude-md-trial/README.md`, from this project's
+   checkout; record the passes per arm and the verdict; delete or reword nothing
+   on the result, and list each `no difference` rule at hand-off for the user to
+   decide. Then comes, for each file with findings, a heading with its path
    and size in lines, and under it per finding: the rule quoted verbatim with
    its line number, its class, the evidence, the origin commit, and the proposal
    with its destination.
@@ -226,9 +251,10 @@ end with `Sweep failed: <why>`.
    `file:line`, the check that enforces the rule, or what a vague one leaves
    open. For an enforceable rule it is where you looked for an existing check
    and found none, and each current violation by `file:line`, or that there are
-   none, or that they can't be told without running the check. For a narrow rule
-   it is the directory, tool or kind of task the rule is confined to, the
-   destination's copy by `file:line` if it already states the rule, every place
+   none, or that they can't be told without running the check. For an unmeasured
+   rule it is which of the two kinds it is, and that no task records a trial of
+   it. For a narrow rule it is the directory, tool or kind of task the rule is
+   confined to, the destination's copy by `file:line` if it already states the rule, every place
    by the `file:line` of its first hit, each place's route to the destination,
    existing or proposed, and each link the moved rule needs: what it leans on,
    by `file:line`, and where that text ends up. Where that text belongs to a

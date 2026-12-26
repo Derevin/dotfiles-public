@@ -119,11 +119,14 @@ the run reads only the `CLAUDE.md` files and their imports; a path that matches
 no tracked `.md` file fails it. Of the listed files a run takes a slice of about
 600 lines, whole files, never-read files first, then the least recently read. It
 looks for rules that are outdated, duplicated, already enforced by a check or
-enforceable by one, vague or, in an always-loaded file only, too narrow for it. A
-project has at most one open "Prune agent instructions" task and, for the rules a
-check could enforce, one open "Enforce agent instructions" task: a run adds new
-findings to it, and files one only if none is open. With both open, the sweep
-waits. The sweep never edits what it reads or adds a check itself.
+enforceable by one, vague or, in an always-loaded file only, too narrow for it. It
+also names at most three rules per run, in files named `CLAUDE.md` only, that no
+trial has measured; whoever works the "Prune agent instructions" task runs them
+through a with/without trial. A project has at most one open "Prune agent
+instructions" task and, for the rules a check could enforce, one open "Enforce
+agent instructions" task: a run adds new findings to it, and files one only if
+none is open. With both open, the sweep waits. The sweep never edits what it
+reads, adds a check or runs a trial itself.
 
 A `test-bloat` sweep, due 14 days after its last run, covers only projects that
 opt in with a tracked `.testsweep` at the repo root. The file's text is the
