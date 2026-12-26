@@ -21,7 +21,7 @@ Review the current branch's diff against its merge base. Works offline — no PR
    - **test-reviewer** — changed behaviour that could regress with no test failing: missing, weak, and stale tests, flaky patterns
    - **silent-failure-reviewer** — swallowed errors, broad catches, unjustified fallbacks; its report is `reports/silent-failure.md`
    - **security-reviewer** — injection, secrets, validation at entry, unsafe file and process handling
-   - **comment-reviewer** — added comments and prose: private-ADR references, narration, bloat, history-relative phrasing, claims the code contradicts; plus existing comments the change made false
+   - **comment-reviewer** — added comments and prose: private-ADR references, narration, bloat, history-relative phrasing, claims the code contradicts; plus existing comments and docs the change made false
    - **codex-reviewer** — correctness, read by Codex (GPT) instead of Claude: a second vendor's opinion. Its report may say Codex was unavailable; that's no findings, not a failure
 
    Hand each reviewer these rules — except **codex-reviewer**, whose prompt in `codex-review.sh` carries its own copy:
