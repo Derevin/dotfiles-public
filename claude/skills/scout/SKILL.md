@@ -1,11 +1,16 @@
 ---
 name: scout
-description: Scout external sources (repos, essays, docs) for ideas worth adopting into the agentic flow, then file the user's picks as tasks
+description: Scout external sources (repos, essays, docs) for ideas worth adopting into the agentic flow, or for evidence on one question, then file the user's picks as tasks
 disable-model-invocation: true
-argument-hint: "[focus] [--sources N]"
+argument-hint: "[focus | question] [--sources N]"
 ---
 
-Run a **scouting** pass: one cheap scout per external source, each returning the few ideas worth adapting into the user's agentic flow. You coordinate — pick sources, brief, dispatch, verify, synthesize — then turn the user's picks into tasks. The arguments may narrow the focus or set the source count (default 50).
+Run a **scouting** pass: one cheap scout per external source. You coordinate — pick sources, brief, dispatch, verify, synthesize — then turn the user's picks into tasks. The arguments make it one of two kinds:
+
+- **Question** — they ask something sources can answer with evidence, such as which of two designs finds more bugs. 6–10 sources, scouts on Haiku: they only report what a page says, and step 5 catches a wrong figure.
+- **Idea hunt** — a focus to look for ideas in, or no arguments. 50 sources, scouts on Opus: each judges what is worth adapting to this setup, and no later step notices an idea it passed over.
+
+A source count in the arguments wins. Say in one line which kind you picked before dispatching.
 
 The memory between runs is the **scouting records** in `~/repos/context/scouting/`, one per run, used like ADRs. `~/.claude/skills/grill-me-with-docs/ADR-FORMAT.md`, section **Scouting records**, has their format, numbering and supersede rule. Run `context-sync.sh` before reading the context store. A rejected offer comes back only with a reason its rejection doesn't cover. No `scouting/` yet: nothing to read, step 9 creates it.
 
@@ -21,15 +26,22 @@ The memory between runs is the **scouting records** in `~/repos/context/scouting
    - one targeted search per project stack
    - two **sweepers**, over an awesome list and a skills registry, each told in its focus note to skip this list's other sources and any that a grep of `~/repos/context/scouting/` finds
 
+   That list is for an idea hunt. A question needs the sources that measured it, controlled comparisons first, with at least one arguing each answer. When local data bears on it too, such as transcripts, review reports or run logs, measure that yourself.
+
    Search queries stay generic: no project names, employer or personal details. Done when you have a numbered list: `NN`, name, URL, slug, one-line focus note.
 
-3. **Brief.** Fill [BRIEF.md](BRIEF.md) into `/tmp/scout-<date>/BRIEF.md`. Done when no `{{…}}` placeholder remains.
+3. **Brief.** For an idea hunt, fill [BRIEF.md](BRIEF.md) into `/tmp/scout-<date>/BRIEF.md`. For a question, fill [QUESTION-BRIEF.md](QUESTION-BRIEF.md) once per scout, as its whole prompt. Done when no `{{…}}` placeholder remains.
 
-4. **Dispatch.** All scouts in one message: `Agent` with `subagent_type: general-purpose`, `model: opus`, `effort: low` — the user's chosen trade of depth for breadth. The prompt is three lines: read the brief and follow it exactly; scout `NN` and its slug; the source URL and focus note. Then wait for completion notifications, with a one-line tally as batches land. Mark a report **weak** when it admits writing from memory or skimming only an index.
+4. **Dispatch.** All scouts in one message:
 
-5. **Verify.** Scouts skim, so their overlap and feature claims are guesses until checked. For every candidate you might offer, confirm what it rests on: a built-in against `claude --version` and the changelog or docs page; "the user has no X" against the files; a project claim against the project repo; a package version against its registry. Done when each surviving candidate's load-bearing claim is confirmed or carries a stated caveat.
+   - **Question**: `subagent_type: web-fetch`, `model: haiku`. It can't read or write files, so the prompt carries the brief and the report comes back as the result. In a session without that agent type, use `general-purpose` with `model: haiku`.
+   - **Idea hunt**: `subagent_type: general-purpose`, `model: opus`, `effort: low` — the user's chosen trade of depth for breadth. The prompt is three lines: read the brief and follow it exactly; scout `NN` and its slug; the source URL and focus note.
 
-6. **Synthesize.** Cluster candidates by mechanism across reports — independent scouts converging on one mechanism is the strongest signal. Grep all records and the in-play projects' `adr/` for each candidate's mechanism, under its other names too: a rejection in a record you didn't open counts as much. Drop what the setup already does, and what was rejected or decided against, unless there is a reason that decision doesn't cover. Number the **offers** globally, grouped by theme, each as:
+   Then wait for completion notifications, with a one-line tally as batches land. Mark a report **weak** when it admits writing from memory or skimming only an index.
+
+5. **Verify.** Scouts skim, so their overlap and feature claims are guesses until checked. For every candidate you might offer, confirm what it rests on: a built-in against `claude --version` and the changelog or docs page; "the user has no X" against the files; a project claim against the project repo; a package version against its registry. For a question, fetch the page yourself and find every figure the answer rests on, and what it was measured on. Done when each surviving candidate's load-bearing claim is confirmed or carries a stated caveat.
+
+6. **Synthesize.** For a question, give the answer first: which way the evidence leans, the figures behind it, and what they don't cover in this setup. Its offers are what to do about it, often just a trial on the user's own data; the rest of this step then applies to those. Cluster candidates by mechanism across reports — independent scouts converging on one mechanism is the strongest signal. Grep all records and the in-play projects' `adr/` for each candidate's mechanism, under its other names too: a rejection in a record you didn't open counts as much. Drop what the setup already does, and what was rejected or decided against, unless there is a reason that decision doesn't cover. Number the **offers** globally, grouped by theme, each as:
    - **N. Short title** — sources · cost S/M/L · projects
    - **What:** the mechanism and how it's used
    - **Solves:** the concrete gap in this setup
