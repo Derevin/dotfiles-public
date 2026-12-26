@@ -55,7 +55,7 @@ Codex implements by default. With `--claude` in the arguments, Claude does: pass
       - `Lessons saved: <where>; …` — the target of each `C` line step 7 returned: its `file:line`, or its doc's term or ADR file.
 
    2. **Count lines**:
-      - `Deep review: <n> items fixed.` — omitted when no review return carried a count.
+      - `Deep review: <n> items fixed. Skipped: <names>.` — the optional reviewers the last review that reported left out, without the `Skipped:` part when it returned `Skipped: none`, and with `Skipped: not reported` when it returned neither. The line is omitted when no review return carried a count.
       - `Exercise: <n> bug fixed.` — only when the exercise's fix round ran and the second exercise reported: the `B` lines of the first exercise absent from the second.
       - `Exercise: <v> shown, <b> broken, <u> unverified — <path>` — the final exercise's `V`, `B` and `U` lines counted, zeros included so a missing kind isn't read as none, with the path from its `Transcript:` line. The `V` lines themselves stay out. A return of `Exercise: nothing to exercise — …` shows verbatim instead. With no exercise that reported, omit the line.
       - `Rulings: <n>, <m> shown` — only when a round returned a ruling: all kept rulings, then those shown under **Decided for you**.

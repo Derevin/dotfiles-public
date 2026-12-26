@@ -52,11 +52,11 @@ gaps the exercise reported and shows how many it added, for veto.
 ## Return contracts
 
 A required field has three states, so an omission is never read as none. The
-callee writes entries or an explicit none: `Rulings: none`, `Filed: none`, or
+callee writes entries or an explicit none: `Rulings: none`, `Filed: none`, `Skipped: none`, or
 `Conformance: accepted` for an accepted verdict. Only the relay marks what is missing:
 
 - `<Field>: not reported` when the return omits the field: `Rulings: not reported`,
-  `Filed: not reported`, `Conformance: indeterminate — not reported`.
+  `Filed: not reported`, `Skipped: not reported`, `Conformance: indeterminate — not reported`.
 - `<Step>: no report` when the fork died, returned nothing or omitted the closing
   line it owes: `Compound: no report`, `Exercise: no report`, `Deep review: no report`.
   The marker means the return is incomplete. Beside it, keep only the side-effect
