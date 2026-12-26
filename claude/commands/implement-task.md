@@ -44,7 +44,7 @@ Codex implements by default. With `--claude` in the arguments, Claude does: pass
    - Add the recipe gaps. Append the text of each `Recipe gap:` line of the final exercise as one bullet to `~/repos/context/<p>/EXERCISE.md`, `<p>` from `find-project.sh`, skipping one the file already says. Publish with `context-commit.sh "<p>: exercise — recipe gaps"`.
      - The directory has no `EXERCISE.md`: create it with the heading `# Exercise recipe — <p>` above the bullets.
      - The store has no `<p>` directory: add nothing. The gaps become one **Needs you** item.
-     - `context-commit.sh` exits non-zero: edit the file back, or delete it if you created it, and run `context-commit.sh` once more, so no local commit carries the bullets to a later sync. Whatever the retry returns, the gaps and the first error become one **Needs you** item; when the retry fails too, add its error and that the store still holds the bullets or their undo unpublished.
+     - `context-commit.sh` exits non-zero: edit the file back, or delete it if you created it, and run `context-commit.sh` once more, so no local commit carries the bullets to a later sync. Whatever the retry returns, the gaps and the first error become one **Needs you** item; when the retry fails too, add its error and that the store may still hold the bullets or their undo unpublished.
 
    **Show** these blocks in this order and nothing else. Only the last three carry a heading. Omit an empty block, except **Needs you**.
 
