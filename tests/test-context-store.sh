@@ -264,6 +264,52 @@ invoke context-sync.sh
 ok "Both entry points respect the same store lock" \
     "$before|$status|$(contains 'cannot lock')" '1|yes| M alpha/GLOSSARY.md|1|yes'
 
+lock_held_by() {
+    mkdir -p "$store/.git/context-sync.lock"
+    printf '%s\n' "$1" > "$store/.git/context-sync.lock/holder"
+}
+locks() { (cd "$store/.git" && compgen -G 'context-sync.lock*'); }
+dead_pid=$(bash -c 'echo $$')
+
+fixture stale
+lock_held_by "$dead_pid $HOSTNAME"
+echo local > "$store/alpha/GLOSSARY.md"
+invoke context-commit.sh Local
+before="$status|$(published log -1 --format=%s)|$(locks)"
+lock_held_by "$dead_pid $HOSTNAME"
+invoke context-sync.sh
+ok "Both entry points take over a lock whose holder is gone" "$before|$status|$(locks)" '0|Local||0|'
+
+mkdir "$store/.git/context-sync.lock"
+touch -d '2 minutes ago' "$store/.git/context-sync.lock"
+invoke context-sync.sh
+ok "An old lock that records no holder is taken over" "$status|$(locks)" '0|'
+
+lock_held_by "$$ $HOSTNAME"
+touch -d '2 days ago' "$store/.git/context-sync.lock"
+invoke context-sync.sh
+before="$status|$(contains "cannot lock $store/.git/context-sync.lock")"
+lock_held_by "$dead_pid elsewhere"
+invoke context-sync.sh
+ok "A lock is kept while its holder runs, or may run on another host" \
+    "$before|$status|$(contains 'cannot lock')|$(locks)" '1|yes|1|yes|context-sync.lock'
+
+fixture killed
+cat > "$remote/hooks/pre-receive" <<HOOK
+#!/bin/sh
+read -r pid _ < "$store/.git/context-sync.lock/holder"
+kill -KILL "\$pid"
+exit 1
+HOOK
+chmod +x "$remote/hooks/pre-receive"
+echo local > "$store/alpha/GLOSSARY.md"
+invoke context-commit.sh Local
+before="$status|$(locks)"
+rm "$remote/hooks/pre-receive"
+invoke context-sync.sh
+ok "A sync killed midway holds up no later one" \
+    "$before|$status|$(published log -1 --format=%s)|$(locks)" '137|context-sync.lock|0|Local|'
+
 fixture missing
 fixture_home="$peer"
 mkdir -p "$fixture_home/repos/context/alpha"
