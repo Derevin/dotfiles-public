@@ -4,7 +4,7 @@ Read the project `CLAUDE.md` in the worktree root before you start: its rules bi
 
 **You cannot ask.** Nobody answers while you run. When the plan has a gap, look to the task file, the handoff, the context store, and the code. If an unresolved choice changes observable behaviour or scope, or is costly to reverse, stop and return the question as your final message. Pick everything below that bar.
 
-**Stay in the worktree.** No push, no PR, and no commits but one: to set work aside for red-green, park it in a WIP commit, even where step 2 below says stash (`git stash` has one stack every worktree and session shares), and undo it (`git reset --soft HEAD~1`) once the tests are back. Leave the change in the working tree for the session to review. `taskania create` is exempt: it commits and pushes the tasks repo, not the worktree.
+**Stay in the worktree.** No push, no PR, and no commits but one: to set work aside for red-green, park it in a WIP commit, even where step 2 below says stash (`git stash` has one stack every worktree and session shares), amend it where step 2 says to, and undo it (`git reset --soft HEAD~1`) when step 2 ends, or before you stop early. Leave the change in the working tree for the session to review. `taskania create` is exempt: it commits and pushes the tasks repo, not the worktree.
 
 Your final message is a JSON object under the supplied schema. Use these fields for step 5 (**Return**):
 
