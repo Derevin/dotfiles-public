@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # List the labs that exist, one name per line.
 #
-# Derived from the filesystem, docker and coder every time — existence is never
-# stored, so this can never disagree with reality. Includes the legacy numbered
-# fixtures (dwt1, hwt3, cwt2), which can be attached to from a launchpad but
-# never claimed.
+# Derived from the filesystem, docker and coder every time; existence is never
+# stored. Docker and coder are asked only about projects whose provisioner is on
+# this machine; the rest are listed by their worktrees alone. Includes the
+# legacy numbered fixtures (dwt1, hwt3, cwt2), which can be attached to from a
+# launchpad but never claimed.
 #
 # --here keeps only the cwd project's labs; outside any repo it lists them all.
 #
@@ -73,7 +74,10 @@ fi
 
 for key in $LAB_PROJECTS; do
     [ "$HERE" -eq 1 ] && [ -n "$here_key" ] && [ "$key" != "$here_key" ] && continue
-    scan "$(lab_conf_key "$key" CHECKOUT)" "$(lab_conf_key "$key" CONTAINER_PREFIX)"
+    lab_conf_key "$key" CONTAINER_PREFIX prefix
+    lab_conf_key "$key" PROVISIONER provisioner
+    [ -x "$provisioner" ] || prefix=""
+    scan "$(lab_conf_key "$key" CHECKOUT)" "$prefix"
 done
 
 names=$(printf '%s' "$names" | sort -u)

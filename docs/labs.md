@@ -38,6 +38,8 @@ outliving any pane that shows it.
   ask, and the picker's preview names what they will use (ctrl-o there to pick
   another). Without a provisioner host is the only backend, so it is the default;
   a project with one that declares none is asked every time — nothing is guessed.
+- `lab-list.sh` asks docker and Coder only about projects whose `PROVISIONER` is
+  an executable on this machine. Other labs are listed by their worktrees alone.
 - Legacy fixtures can be attached to and dropped but never claimed — no task.
 - Alt+Home opens the M-j popup on the `attach` recipe's lab picker, which tags
   each claimed lab with its task's status.

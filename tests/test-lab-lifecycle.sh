@@ -450,6 +450,18 @@ ok "backends lead with the project's" "$(lab-backends.sh | tr '\n' ' ')" "host d
 grep -v '_PROVISIONER=' "$TMP/lab.conf" > "$TMP/lab-hostonly.conf"
 ok "no provisioner leaves only host" \
     "$(LAB_CONF="$TMP/lab-hostonly.conf" lab-backends.sh)" host
+# Nor does listing ask for labs that cannot exist: a missing docker or coder
+# costs a search of the whole PATH, which on WSL includes slow Windows dirs.
+backends_asked() {
+    local log="$TMP/stub.log" before
+    before=$(wc -l < "$log")
+    LAB_CONF=$1 lab-list.sh >/dev/null
+    tail -n "+$((before + 1))" "$log" | awk '{print $1}' | tr '\n' ' '
+}
+sed "s|^LAB_WIDGET_PROVISIONER=.*|LAB_WIDGET_PROVISIONER=$TMP/absent.sh|" "$TMP/lab.conf" > "$TMP/lab-absent.conf"
+ok "list asks docker and coder where they can be provisioned" "$(backends_asked "$TMP/lab.conf")" "docker coder "
+ok "list asks neither without a provisioner" "$(backends_asked "$TMP/lab-hostonly.conf")" ""
+ok "list asks neither when the provisioner is not on this machine" "$(backends_asked "$TMP/lab-absent.conf")" ""
 # And with nothing declared either, host is still the one answer there is — so it
 # is taken without asking.
 grep -v '_PROVISIONER=\|_BACKEND=' "$TMP/lab.conf" > "$TMP/lab-bare.conf"
