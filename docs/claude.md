@@ -109,10 +109,12 @@ A `claude-md` sweep, due seven days after its last run, covers only projects
 that opt in with a tracked `.claudesweep` at the repo root; the file can be
 empty. The sweep needs a clean default branch. It reads every tracked
 `CLAUDE.md` and the tracked files they `@`-import, looking for rules that are
-outdated, duplicated, already enforced by a check, too narrow for an
-always-loaded file, or vague. A project has at most one open "Prune CLAUDE.md"
-task: a run adds new findings to it, and files one only if none is open. The
-sweep never edits a `CLAUDE.md` itself.
+outdated, duplicated, already enforced by a check or enforceable by one, too
+narrow for an always-loaded file, or vague. A project has at most one open
+"Prune CLAUDE.md" task and, for the rules a check could enforce, one open
+"Enforce CLAUDE.md rules" task: a run adds new findings to it, and files one
+only if none is open. With both open, the sweep waits. The sweep never edits a
+`CLAUDE.md` or adds a check itself.
 
 A `test-bloat` sweep, due 14 days after its last run, covers only projects that
 opt in with a tracked `.testsweep` at the repo root. The file's text is the

@@ -721,10 +721,12 @@ ok "one Sweeps paragraph covers test-bloat's opt-in, interval, proof method and 
 ok "one Sweeps paragraph covers build-cost's opt-in, interval, scratch dir, tools and limits" \
     "$(opt_in_terms build-cost .buildsweep 'tracked `.buildsweep`' 'one per line' '28 days' 'Rust only' \
         'clean default branch' '`~/.cache/sweep-build-cost/<project>`' 'installs' 'at most three' 'never edits')" ""
-ok "one Sweeps paragraph covers claude-md's opt-in, interval, files, findings and single open task" \
+ok "one Sweeps paragraph covers claude-md's opt-in, interval, files, findings and two open tasks" \
     "$(opt_in_terms claude-md .claudesweep 'tracked `.claudesweep`' 'seven days' 'clean default branch' \
-        'every tracked `CLAUDE.md`' '`@`-import' 'outdated' 'duplicated' 'enforced' 'narrow' 'vague' \
-        'at most one open "Prune CLAUDE.md" task' 'adds new findings to it' 'never edits')" ""
+        'every tracked `CLAUDE.md`' '`@`-import' 'outdated' 'duplicated' 'enforced' \
+        'enforceable by one' 'narrow' 'vague' 'at most one open "Prune CLAUDE.md" task' \
+        'one open "Enforce CLAUDE.md rules" task' 'adds new findings to it' 'With both open, the sweep waits' \
+        'never edits')" ""
 force=$(awk -v RS= '/just sweep <project> <kind>/' <<< "$doc")
 ok "the force paragraph names every opt-in kind and marker, and .nosweep covers every kind" \
     "$(for term in '`claude-md`' '`test-bloat`' '`build-cost`' '`.claudesweep`' '`.testsweep`' '`.buildsweep`'; do
@@ -739,6 +741,17 @@ ok "every sweep kind skips directories marked .nosweep" \
     "$(skill_step quality-sweep '2. **Pick' | grep -Fc '`.nosweep`'):$(skill_step qa-context '6. **Code contradictions' | grep -Fc '`.nosweep`'):$(skill_step test-bloat-sweep '2. **Areas' | grep -Fc '`.nosweep`'):$(skill_step build-cost-sweep '4. **Rank' | grep -Fc '`.nosweep`'):$(skill_step claude-md-sweep '2. **Files' | grep -Fc '`.nosweep`')" \
     "1:1:1:1:1"
 
+# The bullet that opens with <head>, as one line.
+skill_bullet() {
+    skill_step "$1" "$2" | awk -v head="- $3" '/^   - / { on = index($0, head) } !NF { on = 0 } on' | tr -s ' \n' ' '
+}
+lacks() {
+    local text=$1 term
+    shift
+    for term; do
+        [[ $text == *"$term"* ]] || echo "lacks: $term"
+    done
+}
 # Reads `<step head>|<term>` lines.
 missing_step_terms() {
     local head term
@@ -784,43 +797,75 @@ missing=$(missing_step_terms claude-md-sweep <<'EOF'
 3. **Judge|**narrow**
 3. **Judge|**vague**
 3. **Judge|When in doubt, no finding
+3. **Judge|A rule gets one class, the first that holds in this order: outdated, duplicate, enforced, enforceable, narrow, vague
 4. **File|whatever its status
-4. **File|at most one open task
+4. **File|at most one open task per group
+4. **File|**enforceable** findings go to `Enforce CLAUDE.md rules`
+4. **File|every other class goes to `Prune CLAUDE.md`
+4. **File|whose ID a `claude-md` line in `SWEEPS.md` names after `filed:` and whose findings are of the group's classes
+4. **File|A group with no finding left files nothing and touches no task
 4. **File|`taskania create --project <project> --body-file - "Prune CLAUDE.md"`
+4. **File|`taskania create --project <project> --body-file - "Enforce CLAUDE.md rules"`
+4. **File|each check is proven to fail on a seeded violation before the rule's text is deleted or shortened
+4. **File|If filing for either group fails, end with `Sweep failed: <why>` and write no ledger line
 4. **File|`taskania commit
 4. **File|while active
 4. **File|every place by the `file:line` of its first hit
 4. **File|each place's route to the destination
 4. **File|each link the moved rule needs: what it leans on, by `file:line`, and where that text ends up
 4. **File|Where that text belongs to a finding dropped as covered, the link names where it is now, and is added if step 3 proposed none and the destination doesn't load that place
-4. **File|where a remaining finding proposes deleting it, the evidence names it instead
+4. **File|where a remaining finding that is not **enforceable** proposes deleting it, the evidence names it instead
+4. **File|For an enforceable rule it is where you looked for an existing check and found none, and each current violation by `file:line`, or that there are none, or that they can't be told without running the check
 5. **Record|`files: none`
-5. **Record|created or added to
+5. **Record|filed: <IDs or none>
+5. **Record|every task this run created or added to
+5. **Record|any open task titled `Prune CLAUDE.md` or `Enforce CLAUDE.md rules` that no `claude-md` line names yet
 EOF
 )
-ok "the claude-md skill states its marker, files, finding classes, coverage rule and single task where each applies" "$missing" ""
+ok "the claude-md skill states its marker, files, finding classes, coverage rule and two tasks where each applies" "$missing" ""
 
-missing=
-narrow=$(skill_step claude-md-sweep '3. **Judge' |
-    awk '/^   - / { on = index($0, "- **narrow**") } !NF { on = 0 } on' | tr -s ' \n' ' ')
-for term in '`git grep` the tracked tree with no pathspec' \
-    'every language and subtree' \
-    'A place is a file where that work is done, not a line that only states, quotes or points at the rule' \
-    'Skip places under a directory that holds a tracked `.nosweep`' \
-    'If the search finds no place, or the places share no one directory, tool or kind of task, the rule stays' \
-    'Work in every place needs a route to the destination: the destination is loaded there' \
-    'or a file that work already loads or is sent to has a "read before" pointer to it that names that work' \
-    'For a place with no route, the finding also proposes a pointer' \
-    'If no such file exists, the rule stays' \
-    'once every finding of the run has its proposal' \
-    'read each moved rule as someone with only its destination open' \
-    'uses a term, table or command explained only in text that is not loaded there' \
-    'the finding also proposes a one-line link at the destination to where that text ends up' \
-    'Text in a file loaded wherever the destination is read needs no link' \
-    'neither does text another finding proposes deleting'; do
-    [[ $narrow == *"$term"* ]] || missing+="lacks: $term"$'\n'
-done
-ok "the claude-md skill's narrow class finds every place a rule applies, routes each one and links what a moved rule relies on" "$missing" ""
+ok "the claude-md skill lists its classes in the order they apply" \
+    "$(skill_step claude-md-sweep '3. **Judge' | sed -nE 's/^   - \*\*([a-z]+)\*\*:.*/\1/p' | paste -sd ' ')" \
+    "outdated duplicate enforced enforceable narrow vague"
+
+ok "the claude-md skill's enforceable class sets its bar, its search-only evidence and what the proposal names" \
+    "$(lacks "$(skill_bullet claude-md-sweep '3. **Judge' '**enforceable**')" \
+        'no check holds it, and a deterministic one could' \
+        'before it lands' \
+        'tooling the repo already runs' \
+        'needs a new tool, dependency or lint setup is still a finding, but the proposal says so' \
+        'by reading and searching only' \
+        'Run nothing from the repo' \
+        'Propose the check, where it goes, what it would miss and the rule text left once it lands' \
+        'A judgement call is not enforceable' \
+        'decided to keep as prose after weighing a check for it: judge that rule for the classes after this one' \
+        'Search the task bodies for the rule before giving it this class')" ""
+ok "the claude-md skill's enforced class counts a guard in a script as a check" \
+    "$(lacks "$(skill_bullet claude-md-sweep '3. **Judge' '**enforced**')" \
+        'a test, lint rule, hook, permission rule or guard in a script')" ""
+ok "the claude-md skill's coverage exception for enforceable findings works both ways" \
+    "$(lacks "$(skill_bullet claude-md-sweep '4. **File' 'An **enforceable**')" \
+        'is covered only by a task that holds an enforceable finding for that rule, or plans a check for it' \
+        'for another reason does not cover it, not even as a doubtful match' \
+        "A task's enforceable finding covers only enforceable findings")" ""
+
+ok "the claude-md skill's narrow class finds every place a rule applies, routes each one and links what a moved rule relies on" \
+    "$(lacks "$(skill_bullet claude-md-sweep '3. **Judge' '**narrow**')" \
+        '`git grep` the tracked tree with no pathspec' \
+        'every language and subtree' \
+        'A place is a file where that work is done, not a line that only states, quotes or points at the rule' \
+        'Skip places under a directory that holds a tracked `.nosweep`' \
+        'If the search finds no place, or the places share no one directory, tool or kind of task, the rule stays' \
+        'Work in every place needs a route to the destination: the destination is loaded there' \
+        'or a file that work already loads or is sent to has a "read before" pointer to it that names that work' \
+        'For a place with no route, the finding also proposes a pointer' \
+        'If no such file exists, the rule stays' \
+        'once every finding of the run has its proposal' \
+        'read each moved rule as someone with only its destination open' \
+        'uses a term, table or command explained only in text that is not loaded there' \
+        'the finding also proposes a one-line link at the destination to where that text ends up' \
+        'Text in a file loaded wherever the destination is read needs no link' \
+        'neither does text another finding proposes deleting, unless that finding is **enforceable**')" ""
 
 # Cap cases prove nothing on a line shape no sweep writes.
 ledger_shape() { sed -E 's/^- [^ ]+ //; s/: [^—]*/:/g'; }
