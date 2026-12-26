@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# End-to-end test of the host-backend lab lifecycle: create anonymous, claim it
-# to a task, drop it. Host is the backend with no provisioning unknowns, so it is
-# the one that can be exercised for real; the docker and coder paths differ only
-# in what the provisioner does and what the claim recreates or renames.
+# End-to-end test of the lab lifecycle: create anonymous, claim it to a task,
+# drop it. Host runs for real. Docker and coder run against stubs, for a lost
+# container, a backend that does not answer and a claim that fails partway.
 #
 # Self-contained: a throwaway project with its own origin, a throwaway tasks repo,
 # a stub provisioner, stub docker and coder, and a tmux socket dir of its own.
@@ -13,7 +12,7 @@
 set -uo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-    echo "Run the end-to-end lab lifecycle test (create, claim, drop) on the host backend."
+    echo "Run the end-to-end lab lifecycle test (create, claim, drop)."
     echo "Usage: test-lab-lifecycle.sh"
     exit 0
 fi
@@ -44,17 +43,35 @@ export TMUX_TMPDIR="$TMP/tmux"
 mkdir -p "$TMUX_TMPDIR"
 unset TMUX TMUX_PANE
 
-# Neither backend's labs are under test here, and coder list is a network round
-# trip that can hang with no timeout. Stub both, as backends that cannot be
-# reached, so the run is hermetic either way. uv too: lab creation installs a
-# repo's git hooks through it, and the log is how the undeclared-repo section
-# below tells whether it tried.
-mkdir -p "$TMP/bin"
+# Docker and coder are stubbed so the run is hermetic: coder list is a network
+# round trip that can hang with no timeout. uv too:
+# lab creation installs a repo's git hooks through it, and the log is how the
+# undeclared-repo section below tells whether it tried.
+#
+# A container is a file in $TMP/containers, made by the stub provisioner.
+# DOCKER_DOWN is a daemon that does not answer. `coder list` answers only when
+# CODER_LIST gives it the JSON to print.
+mkdir -p "$TMP/bin" "$TMP/containers"
 for stub in docker coder uv; do
-    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >> "%s/stub.log"\nexit 1\n' \
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >> "%s/stub.log"\n' \
         "$stub" "$TMP" > "$TMP/bin/$stub"
     chmod +x "$TMP/bin/$stub"
 done
+echo 'exit 1' >> "$TMP/bin/uv"
+cat >> "$TMP/bin/docker" <<'STUB'
+cd "$(dirname "$0")/../containers" || exit 1
+[ -z "${DOCKER_DOWN:-}" ] || exit 1
+case "$1 $2" in
+    "ps -a") ls ;;
+    "container inspect") [ -e "$3" ] ;;
+    "rm -f") rm "$3" 2>/dev/null ;;
+    *) exit 1 ;;
+esac
+STUB
+cat >> "$TMP/bin/coder" <<'STUB'
+[ "$1" != list ] || [ -z "${CODER_LIST:-}" ] || { printf '%s\n' "$CODER_LIST"; exit 0; }
+[ "$1" = delete ] && [ -n "${CODER_LIST:-}" ]
+STUB
 export PATH="$TMP/bin:$PATH"
 
 # Claude as well: a host lab's claim and drop stop its session, and the real one
@@ -129,7 +146,9 @@ LAB_WIDGET_BACKEND=host
 CONF
 cat > "$TMP/provision.sh" <<'PROV'
 #!/usr/bin/env bash
-printf '%s %s %s\n' "$1" "$2" "$3" >> "$(dirname "$0")/provision.log"
+cd "$(dirname "$0")" || exit 1
+printf '%s %s %s\n' "$1" "$2" "$3" >> provision.log
+[ "$1" != docker ] || touch "containers/widget-$2"
 [ -z "${PROVISION_FAIL:-}" ] || exit 1
 PROV
 chmod +x "$TMP/provision.sh"
@@ -319,11 +338,10 @@ q -C "$TMP/tasks" push
 fails lab-start.sh 241 '/plan-task 241'      # no caller pane
 fails lab-for-task.sh 777                     # no such task
 ok "refused starts create nothing" "$(lab-list.sh)" ""
-# The stubs fail every call, which is a backend that cannot be reached: it may
-# well hold the task's lab.
+# A backend that cannot be reached may well hold the task's lab.
 PROVISIONED=$(cat "$TMP/provision.log")
 for b in docker coder; do
-    ERR=$(lab-for-task.sh 241 "$b" 2>&1 >/dev/null); RC=$?
+    ERR=$(DOCKER_DOWN=1 lab-for-task.sh 241 "$b" 2>&1 >/dev/null); RC=$?
     ok "for-task stops when $b cannot be reached" "$RC|$ERR" "1|lab: $b could not be reached"
 done
 ok "and creates nothing" "$(lab-list.sh)|$(cat "$TMP/provision.log")" "|$PROVISIONED"
@@ -442,6 +460,113 @@ ok "a failed provision leaves no worktree" "$([ -d "$TMP/Widget-dlab-tmp1" ] && 
 ok "a failed provision destroys the container" \
     "$(grep -c '^docker rm -f widget-dlab-tmp1$' "$TMP/stub.log")" 1
 
+ok "and a later one can take the name" "$(lab-new.sh docker 2>/dev/null)" dlab-tmp1
+lab-drop.sh --force dlab-tmp1 >/dev/null
+ok "a docker drop takes the container and the worktree" \
+    "$(ls "$TMP/containers")$([ -d "$TMP/Widget-dlab-tmp1" ] && echo y)" ""
+
+# A provisioner that cannot run is found out before anything is created.
+sed 's|^LAB_WIDGET_PROVISIONER=.*|LAB_WIDGET_PROVISIONER=|' "$TMP/lab.conf" > "$TMP/lab-noprov.conf"
+sed "s|^LAB_WIDGET_PROVISIONER=.*|LAB_WIDGET_PROVISIONER=$TMP/lab.conf|" "$TMP/lab.conf" > "$TMP/lab-noexec.conf"
+fails env LAB_CONF="$TMP/lab-noprov.conf" lab-new.sh docker
+fails env LAB_CONF="$TMP/lab-noexec.conf" lab-new.sh docker
+fails env LAB_CONF="$TMP/lab-noexec.conf" lab-new.sh host
+ok "a missing or non-executable provisioner leaves no worktree" \
+    "$(git -C "$TMP/Widget" worktree list | wc -l)" 1
+
+# The rollback is for the worktree the call made. One already there under the
+# name fails the call, and the work in it stays.
+q -C "$TMP/Widget" worktree add --detach "$TMP/Widget-dlab-tmp7" origin/main
+echo work > "$TMP/Widget-dlab-tmp7/work"
+provision() { (source "$SCRIPT_DIR/../scripts/lab-lib.sh" && lab_project_paths widget && lab_provision "$@" || exit 1); }
+: > "$TMP/provision.log"
+PROVISION_FAIL=1 fails provision docker dlab-tmp7
+ok "provisioning over an existing worktree leaves it alone" \
+    "$(cat "$TMP/Widget-dlab-tmp7/work" 2>/dev/null)|$(cat "$TMP/provision.log")" "work|"
+q -C "$TMP/Widget" worktree remove --force "$TMP/Widget-dlab-tmp7"
+
+# --- a docker lab whose container is gone ------------------------------------
+# A prune takes the container and leaves the worktree, which holds the work: the
+# lab still exists for its task, and starting that task brings the container back.
+task_file() {
+    printf '# A task\n\nbody\n' > "$TMP/tasks/widget/active/$1.md"
+    q -C "$TMP/tasks" add -A
+    q -C "$TMP/tasks" commit -m "add $1"
+    q -C "$TMP/tasks" push
+}
+labs() { lab-list.sh | tr '\n' ' '; }
+provisioned() { grep -cx "docker $1 $TMP/Widget-$1" "$TMP/provision.log"; }
+task_file N260-prune-me
+D=$(lab-for-task.sh 260 docker 2>/dev/null)
+ok "for-task makes a docker lab" "$D|$(ls "$TMP/containers")" "dlab-260-prune-me|widget-dlab-260-prune-me"
+: > "$TMP/provision.log"
+ok "for-task leaves a lab that has its container alone" \
+    "$(lab-for-task.sh 260 docker 2>/dev/null)|$(provisioned "$D")" "$D|0"
+echo work > "$TMP/Widget-$D/work"
+rm "$TMP/containers/widget-$D"
+mv "$TMP/tasks/widget/active/N260-prune-me.md" "$TMP/tasks/widget/active/N260-retitled.md"
+OUT=$(PROVISION_FAIL=1 lab-for-task.sh 260 docker 2>/dev/null)
+ok "a failed rebuild of the container fails the call" "$?|$OUT" "1|"
+ok "and leaves the worktree and no container" \
+    "$(cat "$TMP/Widget-$D/work")|$(ls "$TMP/containers")|$(labs)" "work||$D "
+fails env DOCKER_DOWN=1 lab-for-task.sh 260 docker
+ok "nothing is provisioned while docker is down" "$(provisioned "$D")" 1
+ok "for-task gives a pruned lab its container back" \
+    "$(lab-for-task.sh 260 docker 2>/dev/null)|$(ls "$TMP/containers")|$(provisioned "$D")" "$D|widget-$D|2"
+ok "over the worktree it had, minting no other lab" "$(cat "$TMP/Widget-$D/work")|$(labs)" "work|$D "
+
+# A rebuild provisions from scratch, so it is not for a lab whose worktree stands.
+rm "$TMP/containers/widget-$D"
+PROJ_D="$HOME/.claude/projects/$(enc "$TMP/Widget-$D")"
+CLEAN_PROJ_DIRS+=("$PROJ_D")
+mkdir -p "$PROJ_D"; echo session > "$PROJ_D/x.jsonl"
+ok "rebuild refuses a lab that lost only its container" \
+    "$(PROVISION_FAIL=1 lab-rebuild.sh 260 docker 2>&1 | grep -c "already has the docker lab $D.*lab-for-task.sh 260 docker")" 1
+ok "and leaves its worktree alone" "$(cat "$TMP/Widget-$D/work" 2>/dev/null)" work
+rm -rf "$PROJ_D"
+
+# --- a backend that cannot be asked -------------------------------------------
+# "No container" and "no answer" are different: dropping on the second would leave
+# a container with no worktree. --force is for the work guards, not for this.
+for mode in "" --force --finished --check "--force --check"; do
+    # shellcheck disable=SC2086
+    OUT=$(DOCKER_DOWN=1 lab-destroy.sh $mode "$D" 2>"$TMP/err")
+    ok "destroy ${mode:-plain} stops when docker is down" "$?|$OUT|$(cat "$TMP/err")" \
+        "3||lab-destroy: $D not dropped: docker could not be reached"
+    # shellcheck disable=SC2086
+    OUT=$(lab-destroy.sh $mode clab-tmp1 2>"$TMP/err")
+    ok "destroy ${mode:-plain} stops when Coder does not answer" "$?|$OUT|$(cat "$TMP/err")" \
+        "3||lab-destroy: clab-tmp1 not dropped: coder could not be reached"
+done
+for mode in "" --force; do
+    # shellcheck disable=SC2086
+    OUT=$(DOCKER_DOWN=1 lab-drop.sh $mode "$D" 2>"$TMP/err")
+    ok "drop ${mode:-plain} says docker is down" "$?|$OUT|$(cat "$TMP/err")" \
+        "3||lab-destroy: $D not dropped: docker could not be reached"
+done
+ok "nothing was dropped" "$(cat "$TMP/Widget-$D/work" 2>/dev/null)" work
+# Asked and absent still drops.
+ok "destroy drops a lab whose container is gone" \
+    "$(lab-destroy.sh --force "$D" 2>/dev/null)|$([ -d "$TMP/Widget-$D" ] && echo y)" "dropped $D|"
+: > "$TMP/stub.log"
+ok "destroy drops a workspace Coder does not list" \
+    "$(CODER_LIST='[]' lab-destroy.sh --force clab-tmp1 2>/dev/null)|$(grep -c '^coder delete' "$TMP/stub.log")" \
+    "dropped clab-tmp1|0"
+ok "and deletes one it does" \
+    "$(CODER_LIST='[{"name":"widget-clab-tmp1"}]' lab-destroy.sh --force clab-tmp1 2>/dev/null)|$(grep -c '^coder delete widget-clab-tmp1 -y$' "$TMP/stub.log")" \
+    "dropped clab-tmp1|1"
+
+# --- a docker claim that fails at the container -------------------------------
+# By then the worktree has moved. The same claim run again picks it up from there.
+task_file N261-try-twice
+L=$(lab-new.sh docker 2>/dev/null)
+OUT=$(PROVISION_FAIL=1 lab-rename.sh "$L" 261 2>/dev/null)
+ok "a docker claim whose provisioner fails fails" "$?|$OUT|$(labs)" "1||dlab-261-try-twice "
+ok "and leaves no container" "$(ls "$TMP/containers")" ""
+ok "the same claim again finishes it" \
+    "$(lab-rename.sh "$L" 261 2>/dev/null)|$(ls "$TMP/containers")" "dlab-261-try-twice|widget-dlab-261-try-twice"
+lab-drop.sh --force dlab-261-try-twice >/dev/null
+
 # --- the backend a project declares ------------------------------------------
 # Creating the lab is the moment the backend is decided, and for a project that
 # only ever uses one, deciding is a step with one answer.
@@ -538,7 +663,7 @@ for b in docker coder; do
     REMOTE="$HOME/.claude/projects/$(enc "$TMP/Widget-${b:0:1}lab-238-remote")"
     CLEAN_PROJ_DIRS+=("$REMOTE")
     mkdir -p "$REMOTE"; echo remote > "$REMOTE/x.jsonl"
-    ERR=$(lab-rebuild.sh 238 "$b" 2>&1 >/dev/null); RC=$?
+    ERR=$(DOCKER_DOWN=1 lab-rebuild.sh 238 "$b" 2>&1 >/dev/null); RC=$?
     ok "rebuild stops when $b cannot be reached" "$RC|$ERR" "1|lab: $b could not be reached"
 done
 rm "$TMP/bin/lab-attach.sh"

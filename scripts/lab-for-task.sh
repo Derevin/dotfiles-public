@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Find or provision the lab for a task and print its name.
+# Find or provision the lab for a task and print its name. A docker lab found
+# without its container gets one, over the worktree it has.
 set -euo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
@@ -32,9 +33,21 @@ lab_task_find "$PROJECT" "$ID" >/dev/null
 # second lab beside the one already holding the work. The lab keeps the name it
 # was claimed under: the slug was never the identity.
 NAME=$(lab_task_lab "$BACKEND" "$ID")
-if [ -n "$NAME" ]; then
-    echo "$NAME"
-else
+if [ -z "$NAME" ]; then
     NEW=$(LAB_PROJECT_OVERRIDE="$PROJECT" lab-new.sh "$BACKEND")
     LAB_PROJECT_OVERRIDE="$PROJECT" lab-rename.sh "$NEW" "$ID"
+    exit
 fi
+
+# A docker prune, or a claim that died partway, leaves the worktree, and the work
+# in it, with no container.
+if [ "$BACKEND" = docker ]; then
+    CONTAINERS=$(lab_containers) || { echo "lab-for-task: $NAME may need its container rebuilt, but docker could not be reached" >&2; exit 1; }
+    if ! grep -qxF "$LAB_PREFIX$NAME" <<< "$CONTAINERS"; then
+        [ -x "$LAB_PROVISIONER" ] || { echo "lab-for-task: provisioner not executable: $LAB_PROVISIONER" >&2; exit 1; }
+        echo "lab-for-task: $NAME has no container — provisioning one" >&2
+        lab_backend_up docker "$NAME" "$LAB_CHECKOUT-$NAME" \
+            || { echo "lab-for-task: provisioning $NAME failed; its worktree is untouched" >&2; exit 1; }
+    fi
+fi
+echo "$NAME"

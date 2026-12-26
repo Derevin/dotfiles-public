@@ -279,12 +279,18 @@ mkdir -p "$TMP/one/Proj-hlab-041-the-old-title"
 ok "lab found by task id alone" "$(lab_task_lab host 041)" hlab-041-the-old-title
 ok "no lab for the task" "$(lab_task_lab host 900)" ""
 
-# Per backend, from the registry lab_exists would ask: worktree dirs for host,
-# the container list for docker, the workspace list for coder. The prefix is one
-# project's, so another project's lab cannot answer for this one.
+# Per backend: worktree dirs for host, those and the container list for docker,
+# the workspace list for coder. The prefix is one project's, so another project's
+# lab cannot answer for this one.
 docker() { [ "$*" = "ps -a --format {{.Names}}" ] && printf 'one-dlab-041-other-slug\ntwo-dlab-041-elsewhere\nunrelated\n'; }
 ok "docker reads the container list" "$(lab_task_lab docker 041)" dlab-041-other-slug
 ok "host reads the worktrees" "$(lab_task_lab host 041)" hlab-041-the-old-title
+mkdir -p "$TMP/one/Proj-dlab-041-other-slug" "$TMP/one/Proj-dlab-042-pruned"
+ok "a container and its worktree are one docker lab" "$(lab_task_lab docker 041)" dlab-041-other-slug
+ok "docker reads a worktree with no container" "$(lab_task_lab docker 042)" dlab-042-pruned
+mkdir -p "$TMP/one/Proj-dlab-041-third"
+fails lab_task_lab docker 041
+rmdir "$TMP/one/Proj-dlab-"*
 unset -f docker
 
 # --- starting a container ---------------------------------------------------

@@ -907,7 +907,8 @@ if [ -n "$CALLER_PANE_ID" ]; then
         # env-based busy check:
         #   - Normalize caller: if caller is itself a child pane, treat its
         #     @just_caller as the "main" pane (so child→child dispatches stay
-        #     anchored to the original claude pane).
+        #     anchored to the original claude pane). The tag outlives that
+        #     pane; once it is closed, the child is its own main pane.
         #   - Reuse an idle tagged child if one exists.
         #   - Else, if main is busy, split a new child anchored to main.
         #   - Else, send-keys directly to main's container bash.
@@ -915,7 +916,9 @@ if [ -n "$CALLER_PANE_ID" ]; then
         # uses /workspace directly (no host-shape symlink there).
         lab_dir=$(lab_backend_dir)
         main_pane=$(tmux show-options -pvt "$CALLER_PANE_ID" @just_caller 2>/dev/null)
-        main_pane="${main_pane:-$CALLER_PANE_ID}"
+        [ -n "$main_pane" ] \
+            && [ "$(tmux display-message -t "$main_pane" -p '#{pane_id}' 2>/dev/null)" = "$main_pane" ] \
+            || main_pane=$CALLER_PANE_ID
 
         caller_target=$(tmux display-message -t "$main_pane" -p '#{session_name}:#{window_index}')
         tagged_pane=""

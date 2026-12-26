@@ -9,6 +9,9 @@
 # --check runs the guards and stops without destroying anything: exit 0 droppable,
 # exit 1 not, the reason on stdout. The picker resolves every lab through it.
 #
+# Exit 3, in every mode: docker or Coder could not be asked whether the lab has a
+# container or workspace. Dropping the rest would strand it, so nothing goes.
+#
 # Usage: lab-destroy.sh [--force | --finished] [--check] <lab>
 set -euo pipefail
 
@@ -47,6 +50,16 @@ refuse() {
     echo "lab-destroy: $NAME $1$hint" >&2
     exit 1
 }
+
+unreachable() {
+    echo "lab-destroy: $NAME not dropped: $LAB_BACKEND could not be reached" >&2
+    exit 3
+}
+case "$LAB_BACKEND" in
+    docker) BACKEND_NAMES=$(lab_containers) || unreachable ;;
+    coder) BACKEND_NAMES=$(lab_workspaces) || unreachable ;;
+    *) BACKEND_NAMES="" ;;
+esac
 
 # Uncommitted or unpushed work. The common case is a detached HEAD with no
 # branch and no upstream, so the guard is on HEAD itself: reachable from some
@@ -115,10 +128,12 @@ if [ "$LAB_BACKEND" = host ]; then
     lab_session_stop "$LAB_WORKTREE" || { echo "lab-destroy: $NAME not dropped" >&2; exit 1; }
 fi
 
-case "$LAB_BACKEND" in
-    docker) lab_container_exists "$LAB_CONTAINER" && docker rm -f "$LAB_CONTAINER" >/dev/null ;;
-    coder) lab_workspace_exists "$LAB_CONTAINER" && coder delete "$LAB_CONTAINER" -y ;;
-esac
+if grep -qxF "$LAB_CONTAINER" <<< "$BACKEND_NAMES"; then
+    case "$LAB_BACKEND" in
+        docker) docker rm -f "$LAB_CONTAINER" >/dev/null ;;
+        coder) coder delete "$LAB_CONTAINER" -y ;;
+    esac
+fi
 
 if [ "$LAB_BACKEND" != coder ] && [ -d "$LAB_WORKTREE" ]; then
     git -C "$LAB_CHECKOUT" worktree remove --force "$LAB_WORKTREE"

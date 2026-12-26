@@ -58,7 +58,8 @@ mkdir -p "$TMP/bin" "$TMP/claude"
 export CLAUDE_STUB_DIR="$TMP/claude" CLAUDE_STUB_LOG="$TMP/claude.log"
 ln -s "$SCRIPT_DIR/claude-stub.sh" "$TMP/bin/claude"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/bin/coder"
-# A container exists when $DOCKER_STUB_DIR names it, and none ever starts.
+# A container exists when $DOCKER_STUB_DIR names it, and none ever starts. An exec
+# answers just.sh's count of the pane's processes: 1 is an idle shell.
 export DOCKER_STUB_DIR="$TMP/docker"
 mkdir -p "$DOCKER_STUB_DIR"
 cat > "$TMP/bin/docker" <<'STUB'
@@ -67,6 +68,7 @@ printf '%s\n' "$*" >> "$DOCKER_STUB_DIR/calls"
 case "$1" in
     container) [ "${2:-}" = inspect ] && [ -e "$DOCKER_STUB_DIR/${@: -1}" ] ;;
     start) echo "Error response from daemon: mountpoint was moved" >&2; exit 1 ;;
+    exec) echo "${DOCKER_STUB_PROCS:-}" ;;
     *) exit 1 ;;
 esac
 STUB
@@ -261,8 +263,10 @@ tmux send-keys -t "$P6" "lab-drop.sh $F" Enter
 wait_for gone "$F"
 ok "drop from inside removes the worktree" "$(yn gone "$F")" y
 ok "drop from inside reverts the pane" "$(yn untagged "$P6")" y
-ok "drop checks once before the detached, forced destroy" \
-    "$(cat "$LAB_DESTROY_LOG" 2>/dev/null)" "$(printf '%s\n' "--check $F" "--force $F")"
+# The detached copy runs forced: the guards have had their say, and what it asks
+# again before releasing the pane is only whether the backend answers.
+ok "drop checks the guards once before the detached, forced destroy" \
+    "$(cat "$LAB_DESTROY_LOG" 2>/dev/null)" "$(printf '%s\n' "--check $F" "--check --force $F" "--force $F")"
 rm "$TMP/bin/lab-destroy.sh"
 
 # --- Alt+End drops the pane's lab once its task is finished -------------------
@@ -379,10 +383,11 @@ cat > "$TMP/bin/just" <<'STUB'
 GLOBAL=0
 for a in "$@"; do [ "$a" = -g ] && GLOBAL=1; done
 case "$*" in
-    *--dump*) [ "$GLOBAL" = 1 ] && echo '{}'; exit 0 ;;
-    *--list*) [ "$GLOBAL" = 1 ] && printf 'boom\nfine\n'; exit 0 ;;
-    *--show*) printf '%s:\n    @# background\n' "${@: -1}"; exit 0 ;;
+    *--dump*) [ "$GLOBAL" = 1 ] && echo '{}' || echo '{"recipes":{"here":{"body":[],"parameters":[]}}}'; exit 0 ;;
+    *--list*) [ "$GLOBAL" = 1 ] && printf 'boom\nfine\n' || echo here; exit 0 ;;
+    *--show*) printf '%s:\n' "${@: -1}"; [ "${@: -1}" = here ] || echo '    @# background'; exit 0 ;;
 esac
+[ "${@: -1}" != here ] || echo "$TMUX_PANE $PWD" >> "$HOME/here.log"
 [ "${@: -1}" = boom ] || exit 0
 echo "recipe blew up" >&2
 exit 3
@@ -534,6 +539,37 @@ ok "attach refuses a lab whose container will not start" "$(yn lab-attach.sh --p
 ok "a refused attach retries the start" "$(grep -c "^start widget-$H$" "$DOCKER_STUB_DIR/calls")" 3
 ok "a refused attach leaves the pane as it was" "$(tmux display-message -pt "$PC" -p '#{pane_pid}')" "$PID"
 ok "a refused attach leaves the pane untagged" "$(yn untagged "$PC")" y
+
+# --- a foreground recipe from a child whose main pane is gone -----------------
+# @just_caller outlives the pane it names. Dispatched at that one, tmux finds no
+# target and the recipe never runs.
+GONE=$(new_pane)
+PJ=$(new_pane)
+tmux set-option -pt "$PJ" @lab "$H"
+tmux set-option -pt "$PJ" @just_caller "$GONE"
+tmux kill-pane -t "$GONE"
+# Another window in front: tmux answers for the current one when a target is gone.
+new_pane >/dev/null
+tmux set-environment -g JUST_CALLER "$PJ"
+DOCKER_STUB_PROCS=1 just.sh --pick project here >/dev/null 2>&1
+ok "an idle child without its main pane runs the recipe itself" \
+    "$(wait_for test -s "$HOME/here.log"; cat "$HOME/here.log" 2>/dev/null)" "$PJ $TMP/Widget-$H"
+DOCKER_STUB_PROCS=2 just.sh --pick project here >/dev/null 2>&1
+SJ=$(split_of "$PJ")
+ok "a busy one gets a split of its own" \
+    "$(is_pane "$SJ" && echo "$(pane_opt "$SJ" @just_caller) $(pane_opt "$SJ" @lab)")" "$PJ $H"
+tmux set-environment -gu JUST_CALLER
+
+# --- a drop that cannot reach docker keeps the lab's panes --------------------
+tmux set-option -pt "$PC" @lab "$H"
+for mode in "" --force; do
+    # shellcheck disable=SC2086
+    ok "drop ${mode:-plain} says docker is down" "$(lab-drop.sh $mode "$H" 2>&1; echo "rc=$?")" \
+        "$(printf 'lab-destroy: %s not dropped: docker could not be reached\nrc=3' "$H")"
+done
+ok "a drop that cannot reach docker releases no pane" \
+    "$(yn tagged "$PC" "$H")|$(tmux display-message -pt "$PC" -p '#{pane_pid}')" "y|$PID"
+ok "nor removes the worktree" "$(yn gone "$H")" n
 
 # --- the dotfiles workspace resumes each pane by default ----------------------
 # workspace-dotfiles.sh appends --continue unless --fresh is passed; in extra-repo

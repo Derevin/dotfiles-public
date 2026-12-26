@@ -414,6 +414,9 @@ lab_backend_fallback() {
 
 # lab_container_exists <container> / lab_workspaces / lab_workspace_exists
 lab_container_exists() { docker container inspect "$1" >/dev/null 2>&1; }
+# lab_containers — every container's name, stopped ones included. Fails when
+# docker cannot be asked, which lab_container_exists cannot tell from absent.
+lab_containers() { docker ps -a --format '{{.Names}}' 2>/dev/null; }
 # lab_container_up <container> — start it unless running. Retried: runc refuses
 # a single-file bind mount whose source is replaced mid-mount, which a host
 # Claude does to ~/.claude.json on every write. Docker's last error goes to
@@ -462,6 +465,9 @@ lab_exists() {
 # and a caller that asks lab_exists about that derived name is told no, and mints
 # a second lab beside the one holding the work.
 #
+# A docker lab counts by its worktree as well as its container, unlike in
+# lab_exists: one whose container was pruned still holds the task's work.
+#
 # Prints the name, or nothing when there is no such lab. Returns 1 when the
 # backend cannot be reached, and says so on stderr: a caller told "no lab" would
 # mint that second one. Returns 2 for more than one and names them on stderr:
@@ -479,24 +485,25 @@ lab_task_lab() {
   # under set -e, where a bare non-zero return ends them with nothing printed.
   [ -n "${LAB_CHECKOUT:-}" ] || { echo "lab: lab_task_lab needs the project resolved first" >&2; return 1; }
 
-  # The registry lab_exists would ask, so the two agree while that registry
-  # answers. When it does not, lab_exists says no and this fails.
-  if [ "$backend" = host ]; then
+  if [ "$backend" != coder ]; then
     local d base="${LAB_CHECKOUT##*/}"
     for d in "$LAB_CHECKOUT-$head" "$LAB_CHECKOUT-$head"-*; do
       [ -d "$d" ] || continue
       n="${d##*/}"
       hits+=("${n#"$base"-}")
     done
-  else
+  fi
+  if [ "$backend" != host ]; then
     local names
     case "$backend" in
       coder) names=$(lab_workspaces) ;;
-      docker) names=$(docker ps -a --format '{{.Names}}' 2>/dev/null) ;;
+      docker) names=$(lab_containers) ;;
     esac || { echo "lab: $backend could not be reached" >&2; return 1; }
     while read -r n; do
       n=${n#"${LAB_PREFIX:-}"}
-      case "$n" in "$head"|"$head"-*) hits+=("$n") ;; esac
+      case "$n" in "$head"|"$head"-*) ;; *) continue ;; esac
+      # A docker lab with both a worktree and a container is one lab.
+      case " ${hits[*]} " in *" $n "*) ;; *) hits+=("$n") ;; esac
     done <<< "$names"
   fi
 
@@ -527,37 +534,50 @@ lab_base_branch() {
   printf '%s' "$base"
 }
 
+# lab_backend_up <backend> <name> <worktree> — run the project's provisioner. A
+# failed one leaves no container or workspace behind: a half-built one would pass
+# for a lab that exists. The worktree is the caller's. Needs the project resolved
+# first (LAB_PREFIX, LAB_PROVISIONER).
+lab_backend_up() {
+  local backend=$1 name=$2 worktree=$3
+  "$LAB_PROVISIONER" "$backend" "$name" "$worktree" >&2 && return 0
+  case "$backend" in
+    docker) docker rm -f "$LAB_PREFIX$name" >/dev/null 2>&1 || true ;;
+    coder)  coder delete "$LAB_PREFIX$name" -y >/dev/null 2>&1 || true ;;
+  esac
+  return 1
+}
+
 # lab_provision <backend> <name> — bring a lab's backing store up under an exact
 # name: a detached worktree off the base branch (host and docker), then the
 # project's provisioner (docker and coder, and host when one is configured).
 # Rolls both back on a provisioner failure, so a half-built lab never holds the
-# name against every retry while being unusable itself. Needs the project resolved
+# name against every retry while being unusable itself. A worktree already at that
+# name fails the call and is left alone. Needs the project resolved
 # first (LAB_CHECKOUT, LAB_PREFIX, LAB_PROVISIONER); the worktree is
 # ${LAB_CHECKOUT}-<name>. Shared by lab-new (anonymous) and lab-reconstruct (a
 # recovered name), so the one definition decides what provisioning means.
 lab_provision() {
   local backend=$1 name=$2 worktree="${LAB_CHECKOUT}-$2" base
+  if [ -n "$LAB_PROVISIONER" ]; then
+    [ -x "$LAB_PROVISIONER" ] || { echo "lab: provisioner not executable: $LAB_PROVISIONER" >&2; return 1; }
+  elif [ "$backend" != host ]; then
+    echo "lab: no provisioner configured — $backend needs one (see $LAB_CONF)" >&2
+    return 1
+  fi
   if [ "$backend" != coder ]; then
     [ -d "$LAB_CHECKOUT" ] || { echo "lab: no checkout at $LAB_CHECKOUT" >&2; return 1; }
     base=$(lab_base_branch "$LAB_CHECKOUT") || return 1
     git -C "$LAB_CHECKOUT" fetch --quiet origin "$base" || { echo "lab: fetch failed" >&2; return 1; }
     # Detached: no script invents a branch name. Branch creation stays with
-    # whoever starts committing.
-    git -C "$LAB_CHECKOUT" worktree add --detach "$worktree" "origin/$base" >&2
+    # whoever starts committing. The return is spelled out because a caller's
+    # `|| exit` turns errexit off in here, and the rollback below must not reach a
+    # worktree this call did not make.
+    git -C "$LAB_CHECKOUT" worktree add --detach "$worktree" "origin/$base" >&2 || return 1
   fi
-  if [ -n "$LAB_PROVISIONER" ]; then
-    [ -x "$LAB_PROVISIONER" ] || { echo "lab: provisioner not executable: $LAB_PROVISIONER" >&2; return 1; }
-    if ! "$LAB_PROVISIONER" "$backend" "$name" "$worktree" >&2; then
-      echo "lab: provisioning failed — rolling back $name" >&2
-      case "$backend" in
-        docker) docker rm -f "$LAB_PREFIX$name" >/dev/null 2>&1 || true ;;
-        coder)  coder delete "$LAB_PREFIX$name" -y >/dev/null 2>&1 || true ;;
-      esac
-      [ "$backend" != coder ] && git -C "$LAB_CHECKOUT" worktree remove --force "$worktree" >/dev/null 2>&1
-      return 1
-    fi
-  elif [ "$backend" != host ]; then
-    echo "lab: no provisioner configured — $backend needs one (see $LAB_CONF)" >&2
+  if [ -n "$LAB_PROVISIONER" ] && ! lab_backend_up "$backend" "$name" "$worktree"; then
+    echo "lab: provisioning failed — rolling back $name" >&2
+    [ "$backend" != coder ] && git -C "$LAB_CHECKOUT" worktree remove --force "$worktree" >/dev/null 2>&1
     return 1
   fi
   # Wire the project's git hooks so commits get checked. Worktrees share the

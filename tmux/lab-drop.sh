@@ -36,19 +36,20 @@ lab_resolve "$NAME"
 if [ "$CHECK" -eq 1 ]; then
     LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" exec lab-destroy.sh "${ARGS[@]}"
 fi
-if [ "$FORCE" -eq 0 ]; then
-    rc=0
-    GUARDS=(--check)
-    HINT=" — use --force to drop anyway"
-    if [ "$FINISHED" -eq 1 ]; then GUARDS+=(--finished); HINT=""; fi
-    reason=$(LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" lab-destroy.sh "${GUARDS[@]}" "$NAME") || rc=$?
-    # Only a guard refusal (exit 1 with a reason) is one --force can override.
-    if [ "$rc" -eq 1 ] && [ -n "$reason" ]; then
-        echo "lab-drop: $NAME $reason$HINT" >&2
-        exit 1
-    fi
-    [ "$rc" -eq 0 ] || exit "$rc"
+# Forced or not, the check comes before any pane is released: --force skips the
+# work guards, but a backend that cannot be reached still refuses.
+rc=0
+GUARDS=(--check)
+HINT=" — use --force to drop anyway"
+if [ "$FORCE" -eq 1 ]; then GUARDS+=(--force); fi
+if [ "$FINISHED" -eq 1 ]; then GUARDS+=(--finished); HINT=""; fi
+reason=$(LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" lab-destroy.sh "${GUARDS[@]}" "$NAME") || rc=$?
+# Only a guard refusal (exit 1 with a reason) is one --force can override.
+if [ "$rc" -eq 1 ] && [ -n "$reason" ]; then
+    echo "lab-drop: $NAME $reason$HINT" >&2
+    exit 1
 fi
+[ "$rc" -eq 0 ] || exit "$rc"
 
 # Typed in the lab's own Claude, the drop would die with the session it stops.
 # A setsid copy is out of the stop's reach; the guards have run, so it forces.

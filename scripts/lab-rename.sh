@@ -102,7 +102,8 @@ fi
 # destroyed and recreated against the moved worktree rather than renamed.
 # Nothing is lost: home is a shared volume, code is a bind mount, ~/.claude is a
 # host bind mount. Removing it first keeps a stale bind mount from outliving the
-# move; if the recreate then fails, re-running the claim resumes from here.
+# move; if the recreate then fails, re-running the claim resumes from here, as
+# does lab-for-task.sh.
 if [ "$BACKEND" = docker ] && lab_container_exists "$OLD_CONTAINER"; then
     docker rm -f "$OLD_CONTAINER" >/dev/null
 fi
@@ -128,7 +129,8 @@ fi
 # 4. Recreate the container / rename the workspace.
 case "$BACKEND" in
     docker)
-        "$LAB_PROVISIONER" docker "$NEW" "$NEW_WORKTREE" >&2
+        lab_backend_up docker "$NEW" "$NEW_WORKTREE" \
+            || { echo "lab-rename: provisioning $NEW failed — run the same claim again to resume it" >&2; exit 1; }
         ;;
     coder)
         coder rename "$OLD_CONTAINER" "$NEW_CONTAINER" -y >&2

@@ -9,8 +9,9 @@
 #
 # The name is recovered from the surviving dir, not from the task, so a rebuild
 # works whatever became of the task — done and canceled included. Refuses when a
-# live lab already holds the task (attach it instead) and when the task left no
-# conversation (nothing to rebuild — plan-task/implement-task make a fresh one).
+# lab already holds the task (attach it instead; a docker lab that lost only its
+# container gets one from lab-for-task.sh) and when the task left no conversation
+# (nothing to rebuild — plan-task/implement-task make a fresh one).
 # Backend: the argument, else the one backend whose history holds the id; an id
 # saved under more than one must name which.
 #
@@ -93,13 +94,21 @@ STRANDED=()
 while IFS= read -r d; do STRANDED+=("$d"); done < <(lab_history_dirs "$LAB_CHECKOUT" "$LETTER" "$ID")
 [ "${#STRANDED[@]}" -gt 0 ] || { echo "lab-rebuild: no saved conversation for $BACKEND task $ID" >&2; exit 1; }
 
-# A live lab already holds the task: two labs for one (backend, task) is the state
-# the naming scheme exists to prevent. Attach it, or drop it to rebuild afresh.
+# A lab already holds the task, if only by its worktree: two labs for one
+# (backend, task) is the state the naming scheme exists to prevent.
 EXISTING=$(lab_task_lab "$BACKEND" "$ID") || {
     [ "$?" -ne 2 ] || echo "lab-rebuild: task $ID already has more than one $BACKEND lab" >&2
     exit 1
 }
-[ -z "$EXISTING" ] || { echo "lab-rebuild: task $ID already has the $BACKEND lab $EXISTING — attach it, or drop it to rebuild from the saved conversation" >&2; exit 1; }
+if [ -n "$EXISTING" ]; then
+    HINT="attach it, or drop it to rebuild from the saved conversation"
+    if [ "$BACKEND" = docker ] && CONTAINERS=$(lab_containers) \
+        && ! grep -qxF "$LAB_PREFIX$EXISTING" <<< "$CONTAINERS"; then
+        HINT="its container is gone; while the task is open, lab-for-task.sh $ID docker makes a new one"
+    fi
+    echo "lab-rebuild: task $ID already has the $BACKEND lab $EXISTING — $HINT" >&2
+    exit 1
+fi
 
 # The newest surviving conversation names the lab: its project dir already sits at
 # the path the name derives, so --continue finds it with nothing moved. Recover

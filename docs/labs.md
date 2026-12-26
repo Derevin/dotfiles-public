@@ -54,6 +54,10 @@ outliving any pane that shows it.
   `lab-reconstruct.sh` rebuilds a dropped lab around that surviving conversation —
   recovery, not undo; the `reconstruct` recipe's chooser (`--list`) offers only ids
   a rebuild can recover.
+- A drop refuses, `--force` included, while docker or Coder can't be asked: it would
+  strand a container or workspace nobody knows is there.
+- A docker lab whose container is gone, after a prune or a failed claim, still
+  holds its task by its worktree. `lab-for-task.sh` provisions a container over it.
 - A lab owns one Claude Code background session, the **lab session**.
   It runs on the host, in the container, or in the Coder workspace. Every view
   runs `claude attach <id>` on that session. Release disconnects the view while
