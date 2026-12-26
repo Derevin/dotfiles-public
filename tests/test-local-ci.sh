@@ -934,6 +934,121 @@ drop merge
 ok "a merge that waits checks the files as they are after the wait" \
     "$RC $(grep -c -x late.txt "$TMP/waiter.args") $(last .tree)" "0 1 $(real_tree)"
 
+# --- a log torn by a power-off ---
+
+# nuls <count> — what a power-off can leave at the end of the log.
+nuls() { head -c "$1" /dev/zero >> "$LOG"; }
+# shape — the log with a record as `<caller> run` and a NUL byte as 0. A blank
+# line shows, and so does a last line without its newline: `end` is glued to it.
+shape() {
+    tr '\0' 0 < "$LOG" | sed -E 's/^\{"ts":.*"caller":"([a-z-]+)".*"steps":\[.*\]\}$/\1 run/'
+    echo end
+}
+
+for count in 1 1096 100000; do
+    first_run agent
+    before=$(cat "$LOG")
+    nuls "$count"
+    ok "a merge reuses a run with $count NUL bytes behind it, and logs itself in their place" "$(merge)
+$(shape)" "$(reused agent)
+agent run
+merge run
+end"
+    ok "with the line before them untouched" "$(last .result) $(head -n 1 "$LOG")" "pass $before"
+done
+
+rm -f "$LOG"
+nuls 3
+echo >> "$LOG"
+run_as agent >/dev/null 2>&1
+ok "NUL bytes on an earlier line stay, and hide no run from a merge" "$(merge)
+$(shape)" "$(reused agent)
+000
+agent run
+merge run
+end"
+
+for count in 0 3; do
+    first_run agent
+    printf '{"torn' >> "$LOG"
+    nuls "$count"
+    run_as agent >/dev/null 2>&1
+    ok "a torn record with $count NUL bytes behind it stays, the next one on a line of its own" "$(shape)" \
+        "agent run
+{\"torn$(printf '%.*s' "$count" 000)
+agent run
+end"
+done
+
+rm -f "$LOG"
+nuls 3
+run_as agent >/dev/null 2>&1
+ok "a log of nothing but NUL bytes ends up with just the record" "$(shape)" "agent run
+end"
+rm -f "$LOG"
+for log in missing empty; do
+    run_as agent >/dev/null 2>&1
+    ok "so does a log that is $log" "$(shape)" "agent run
+end"
+    : > "$LOG"
+done
+
+# keeps_nuls <name> <PATH> <stderr> — a run that can't cut the NUL bytes off logs
+# itself on the next line, and prints nothing about it.
+keeps_nuls() {
+    first_run agent
+    nuls 3
+    run_as agent PATH="$2" >/dev/null 2> "$TMP/stderr"
+    ok "$1" "$(cat "$TMP/stderr")
+$(shape)" "$3
+agent run
+000
+agent run
+end"
+}
+mkdir "$TMP/bad-truncate"
+printf '#!/bin/sh\necho "truncate: failed" >&2\nexit 1\n' > "$TMP/bad-truncate/truncate"
+chmod +x "$TMP/bad-truncate/truncate"
+keeps_nuls "without flock NUL bytes stay, on a line of their own" "$TMP/no-flock" \
+    ">> local-ci: no flock, running uncapped"
+keeps_nuls "or when flock fails" "$TMP/bad-flock:$PATH" ">> local-ci: can't lock in $SLOTS, running uncapped"
+keeps_nuls "or when cutting them off does" "$TMP/bad-truncate:$PATH" ""
+
+first_run agent
+chmod 200 "$LOG"
+run_as agent >/dev/null 2> "$TMP/stderr"
+chmod 600 "$LOG"
+ok "a log that can't be read gets the record all the same, and no blank line" "$(cat "$TMP/stderr")$(shape)" \
+    "agent run
+agent run
+end"
+
+# waits_for_log — a process is waiting for the lock on the log.
+waits_for_log() { grep -qE -- "-> FLOCK .*:$(stat -c %i "$LOG") " /proc/locks; }
+first_run agent
+nuls 3
+(
+    exec 9>>"$LOG"
+    flock 9
+    exec sleep 60
+) &
+PIDS[log]=$!
+until_ok is ../proj.jsonl held
+start waiter LOCAL_CI_CALLER=merge FAKE_LIST=garbage
+until_ok waits_for_log
+during=$(shape)
+printf '\n{"another":"run"}\n' >> "$LOG"
+drop log
+finish waiter
+ok "a run waits for the lock on the log, and cuts nothing off that was added meanwhile" "$during
+$RC $(shape)" "agent run
+000end
+0 agent run
+000
+{\"another\":\"run\"}
+merge run
+end"
+
 # --- post-review reuse ---
 
 for who in agent post-review merge ''; do
