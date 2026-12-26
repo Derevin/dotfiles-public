@@ -67,6 +67,10 @@ callee writes entries or an explicit none: `Rulings: none`, `Filed: none`, or
   findings applied.
 
 Every later drop or omit rule must except the marker so it reaches the user.
+A relay that closes its output ("these blocks and nothing else") or caps a block
+gives every line its callees' return formats allow, partial and failed returns
+included, a place or an explicit drop, and a cap over lines that must all appear
+says how to combine them.
 
 ## Rulings
 

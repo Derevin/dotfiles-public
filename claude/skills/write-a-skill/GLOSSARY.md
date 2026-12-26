@@ -122,6 +122,12 @@ _Failure mode._ Something a **step**, subagent brief or template slot uses that 
 
 _Avoid_: dangling input, stale consumer, missing input
 
+### Orphaned Output
+
+_Failure mode._ Something a **step** or subagent can return that a closed ("nothing else") output downstream has no place for, or a capped one no room for. The closed shape reads complete on its own, so rereading it doesn't show the hole; only holding it beside the producers' return formats does. The returns most often left out are the partial and failed ones: a "done" that still carries gaps or unconfirmed claims, a line cut off before the part the shape displays. The agent running the skill doesn't stop at the gap — it obeys the closure, and the report can say all is well over a problem it was handed. The defence is to list: when closing or capping an output, or adding to what a step returns, go through the producers' return formats and give each return a place or an explicit drop. A cap over content that must all appear also needs an overflow rule. The mirror of **orphaned input**, which is a consumer without a producer. Distinct from **negative space**: there the text is silent and the agent's priors fill the gap, while here explicit text discards the content.
+
+_Avoid_: dropped output, unslotted output, closed report
+
 ## Steering
 
 The levers that shape the agent's runtime behaviour toward **Predictability**.
