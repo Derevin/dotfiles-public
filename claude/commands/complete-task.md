@@ -20,4 +20,4 @@ Complete one active task.
 
 7. **Cleanup.** Detached HEAD: skip — the merge already deleted the branch. Otherwise run `task-cleanup-branch.sh` — detaches to `origin/<base>` and deletes the task branch. Refuses if PR isn't merged.
 
-8. **Offer the drop.** Run `lab-current.sh`. If it prints a name, print `lab-drop.sh <name>` for the user to paste — do NOT run it. Dropping is irreversible and always theirs to trigger.
+8. **Sign off.** In a lab, end the reply with a fresh paragraph: "You can drop this lab."
