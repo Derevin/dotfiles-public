@@ -3,7 +3,7 @@ description: Exercise the branch's change in a fork — run it the way its user 
 context: fork
 background: false
 agent: general-purpose
-model: opus
+model: sonnet
 effort: medium
 argument-hint: [task-filename] [criteria to exercise first]
 ---
