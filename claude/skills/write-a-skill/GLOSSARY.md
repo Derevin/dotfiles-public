@@ -128,6 +128,12 @@ _Failure mode._ Something a **step** or subagent can return that a closed ("noth
 
 _Avoid_: dropped output, unslotted output, closed report
 
+### Cancelled Rule
+
+_Failure mode._ A rule whose target case a scope or exclusion elsewhere in the text rules out. The usual cause is an edit: a new rule nested under an older "never" or "only", or a new exclusion laid over rules already there. Each line reads fine alone, so rereading misses it; the clash shows only when one concrete case is carried through both. The agent running the skill doesn't stop at the clash — it obeys one line and skips the other. The defence is to walk a case: after adding a rule or an exclusion, take one concrete case each affected rule must catch, carry it through every scope line above the rule and every exclusion that shares its cases, and write the exception into the exclusion itself. Distinct from **negative space**: there the text is silent, while here two explicit lines disagree.
+
+_Avoid_: contradiction, conflict, shadowed rule
+
 ## Steering
 
 The levers that shape the agent's runtime behaviour toward **Predictability**.
