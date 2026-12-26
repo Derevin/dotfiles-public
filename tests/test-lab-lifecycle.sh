@@ -262,7 +262,7 @@ lab-drop.sh --force "$N2" >/dev/null
 ok "force drops past the guards" "$([ -d "$TMP/Widget-$N2" ] && echo y)" ""
 
 # --finished wants the task done or canceled, so what a plain drop lets through
-# (no task, a groomed one, a deleted one) is refused.
+# (no task, a todo or groomed one, a deleted one) is refused.
 N3=$(lab-new.sh host 2>/dev/null)
 ok "a plain check passes an anonymous lab" "$(lab-drop.sh --check "$N3" >/dev/null 2>&1 && echo ok)" ok
 ok "finished refuses an anonymous lab" "$(lab-drop.sh --finished "$N3" 2>&1 >/dev/null)" \
@@ -274,7 +274,12 @@ mv "$TASK" "$TMP/tasks/widget/planned/"
 ok "a plain check passes a groomed task" "$(lab-drop.sh --check "$NEW" >/dev/null 2>&1 && echo ok)" ok
 ok "finished refuses a groomed task" "$(lab-drop.sh --finished "$NEW" 2>&1 >/dev/null)" \
     "lab-drop: $NEW is attached to a task in planned/"
-mv "$TMP/tasks/widget/planned/${TASK##*/}" "$TMP/elsewhere.md"
+mkdir -p "$TMP/tasks/widget/todo"
+mv "$TMP/tasks/widget/planned/${TASK##*/}" "$TMP/tasks/widget/todo/"
+ok "a plain check passes a todo task" "$(lab-drop.sh --check "$NEW" >/dev/null 2>&1 && echo ok)" ok
+ok "finished refuses a todo task" "$(lab-drop.sh --finished "$NEW" 2>&1 >/dev/null)" \
+    "lab-drop: $NEW is attached to a task in todo/"
+mv "$TMP/tasks/widget/todo/${TASK##*/}" "$TMP/elsewhere.md"
 ok "finished refuses a deleted task" "$(lab-drop.sh --finished "$NEW" 2>&1 >/dev/null)" \
     "lab-drop: $NEW is attached to task 238, which cannot be found"
 mv "$TMP/elsewhere.md" "$TASK"

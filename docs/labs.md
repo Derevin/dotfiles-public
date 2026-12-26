@@ -45,8 +45,8 @@ outliving any pane that shows it.
 - Alt+i opens the task of the pane's lab in a popup editor. `taskania edit` commits
   and pushes the edit once the popup closes; the status line shows the result.
 - Alt+End drops the lab in the current pane through `lab-drop.sh --finished`,
-  which also refuses a lab whose task isn't done or canceled: anonymous, groomed
-  and deleted-task labs stay. The status line shows the result or the refusal.
+  which also refuses a lab whose task isn't done or canceled: anonymous, todo,
+  groomed and deleted-task labs stay. The status line shows the result or the refusal.
 - A drop destroys the backend but keeps the conversation
   (`~/.claude/projects/<encoded>`, keyed on the worktree path).
   `lab-reconstruct.sh` rebuilds a dropped lab around that surviving conversation —

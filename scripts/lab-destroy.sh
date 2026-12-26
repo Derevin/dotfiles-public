@@ -2,9 +2,9 @@
 # Destroy a lab's backend and worktree, keeping its conversation history.
 #
 # Refuses while the lab still holds work: a dirty worktree, a HEAD no remote ref
-# can reach, or an attached task not groomed, done or canceled. --force
+# can reach, or an attached task in planning, active or stale. --force
 # overrides all three. --finished tightens the last one: only a lab whose task is
-# done or canceled goes, so an anonymous or groomed one is refused too.
+# done or canceled goes, so an anonymous, todo or groomed one is refused too.
 #
 # --check runs the guards and stops without destroying anything: exit 0 droppable,
 # exit 1 not, the reason on stdout. The picker resolves every lab through it.
@@ -76,8 +76,8 @@ if [ "$FORCE" -eq 0 ]; then
         [ "$reachable" -eq 1 ] || refuse "has commits no remote ref can reach"
     fi
 
-    # An attached task still queued or in flight. Groomed (planned), finished
-    # (done) or abandoned (canceled): the states that leave nothing to do.
+    # An attached task somebody started and hasn't finished. In todo and planned
+    # nobody holds it, and the next claim can make a fresh lab.
     id=$(lab_task_id "$NAME") || true
     if [ -z "$id" ]; then
         [ "$FINISHED" -eq 0 ] || refuse "has no task"
@@ -92,7 +92,7 @@ if [ "$FORCE" -eq 0 ]; then
                 dir=$(basename "$(dirname "$task_path")")
                 case "$dir" in
                     done|canceled) ;;
-                    planned) [ "$FINISHED" -eq 0 ] || refuse "is attached to a task in planned/" ;;
+                    todo|planned) [ "$FINISHED" -eq 0 ] || refuse "is attached to a task in $dir/" ;;
                     *) refuse "is attached to a task in $dir/" ;;
                 esac
                 ;;
