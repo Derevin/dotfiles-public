@@ -264,7 +264,7 @@
   "feedbackDrafts": "off",
   "spinnerTipsEnabled": false,
   "terminalTitleFromRename": false,
-  "effortLevel": "xhigh",
+  "effortLevel": "medium",
   "autoCompactWindow": 1000000,
   "promptSuggestionEnabled": false,
   "emojiCompletionEnabled": false,

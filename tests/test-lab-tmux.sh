@@ -352,10 +352,10 @@ record_effort() {
 # Lab names are reused once dropped, so match the resumed launch, not the name,
 # and count fresh launches rather than finding one.
 resumed() { grep "^$1|.*--continue$" "$CLAUDE_STUB_LOG" 2>/dev/null; }
-fresh_count() { grep -c "^$1|--effort xhigh$" "$CLAUDE_STUB_LOG" 2>/dev/null; }
+fresh_count() { grep -c "^$1|--effort medium$" "$CLAUDE_STUB_LOG" 2>/dev/null; }
 fresh_since() { [ "$(fresh_count "$1")" -gt "$2" ]; }
 G=$(lab-new.sh host 2>/dev/null)
-record_effort "$TMP/Widget-$G" medium
+record_effort "$TMP/Widget-$G" high
 N=$(fresh_count "$G")
 lab-attach.sh --pane "$(new_pane)" "$G" >/dev/null 2>&1
 wait_for fresh_since "$G" "$N"
@@ -366,7 +366,7 @@ wait_for attached "$G"
 claude stop "$(session_of "$G")" >/dev/null
 lab-attach.sh --pane "$(new_pane)" "$G" --continue >/dev/null 2>&1
 wait_for resumed "$G"
-ok "relaunch resumes the recorded effort" "$(resumed "$G")" "$G|--effort medium --continue"
+ok "relaunch resumes the recorded effort" "$(resumed "$G")" "$G|--effort high --continue"
 
 # --- what a background split leaves behind ------------------------------------
 # The split is ephemeral, so a recipe that fails would take its own error
@@ -547,16 +547,16 @@ for s in claude-update.sh sync.sh taskania; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/bin/$s"
     chmod +x "$TMP/bin/$s"
 done
-cont() { grep -q "^$1|--effort xhigh --continue$" "$CLAUDE_STUB_LOG" 2>/dev/null; }
-fresh() { grep -q "^$1|--effort xhigh$" "$CLAUDE_STUB_LOG" 2>/dev/null; }
+cont() { grep -q "^$1|--effort medium --continue$" "$CLAUDE_STUB_LOG" 2>/dev/null; }
+fresh() { grep -q "^$1|--effort medium$" "$CLAUDE_STUB_LOG" 2>/dev/null; }
 taskania_waits() {
     tmux capture-pane -p -J -t "$1" 2>/dev/null \
         | grep -E 'claude-update\.sh --wait-host [0-9]+ && taskania --watch --with dotfiles'
 }
 
-# A morning workspace has no chooser to have picked from, so it stays at xhigh
+# A morning workspace has no chooser to have picked from, so it stays at medium
 # even beside a recorded effort.
-record_effort "$HOME/repos/dotfiles" medium
+record_effort "$HOME/repos/dotfiles" high
 WSA=$(new_pane)
 tmux run-shell -t "$WSA" "workspace-dotfiles.sh $TMP/Widget dota widgeta"
 wait_for cont dotfiles

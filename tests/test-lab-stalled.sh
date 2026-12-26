@@ -577,16 +577,16 @@ ok "Coder: each stalled lab is told as part of the reopen" "$RC|$ERR|$(cut -f1,2
     line unchecked Widget-clab-005-off -)"
 ok "Coder: a known session goes on under its own id, with the lab's name and label" \
     "$(box_sessions widget-clab-001-died '.[] | [.id, .name, .settings.env.CLAUDE_LABEL, .args]')" \
-    "$(jq -cn --arg p "$CODER_PROMPT" '["id-died", "Widget-clab-001-died", "clab-001", ["--effort", "xhigh", "--resume", "sid-died", $p]]')"
+    "$(jq -cn --arg p "$CODER_PROMPT" '["id-died", "Widget-clab-001-died", "clab-001", ["--effort", "medium", "--resume", "sid-died", $p]]')"
 ok "Coder: a forgotten session goes on in a copy of its conversation" \
     "$(box_sessions widget-clab-003-forgotten '.[] | [.name, .settings.env.CLAUDE_LABEL, .args]')" \
-    "$(jq -cn --arg p "$CODER_PROMPT" '["Widget-clab-003-forgotten", "clab-003", ["--effort", "xhigh", "--continue", $p]]')"
+    "$(jq -cn --arg p "$CODER_PROMPT" '["Widget-clab-003-forgotten", "clab-003", ["--effort", "medium", "--continue", $p]]')"
 
 # --- reopening docker labs ----------------------------------------------------
 
 reset
 stopped dlab-001-cut prompt tool
-echo medium > "$HOME/.claude/projects/${TMP//[^a-zA-Z0-9]/-}-Widget-dlab-001-cut/.effort"
+echo high > "$HOME/.claude/projects/${TMP//[^a-zA-Z0-9]/-}-Widget-dlab-001-cut/.effort"
 stopped dlab-002-ended prompt end
 stopped dlab-003-unknown nul
 box widget-dlab-004-died running
@@ -618,10 +618,10 @@ ok "docker: a forgotten session goes on in a copy, at the effort it last had" \
     "$(box_sessions widget-dlab-001-cut '.[] | [.cwd, .name, .settings.env, .args]')" \
     "$(jq -cn --arg p "$DOCKER_PROMPT" --arg cwd "$TMP/Widget-dlab-001-cut" '[$cwd, "Widget-dlab-001-cut",
         {CLAUDE_LABEL: "dlab-001", TMUX: "", TMUX_PANE: "", LAB_PANE_ID: "", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"},
-        ["--effort", "medium", "--continue", $p]]')"
+        ["--effort", "high", "--continue", $p]]')"
 ok "docker: a session that died in a running container goes on under its own id" \
     "$(box_sessions widget-dlab-004-died '.[] | [.id, .pid != null, .settings.env.CLAUDE_LABEL, .args]')" \
-    "$(jq -cn --arg p "$DOCKER_PROMPT" '["id-died", true, "dlab-004", ["--effort", "xhigh", "--resume", "sid-died", $p]]')"
+    "$(jq -cn --arg p "$DOCKER_PROMPT" '["id-died", true, "dlab-004", ["--effort", "medium", "--resume", "sid-died", $p]]')"
 ok "docker: an idle reopened one is stopped first, so that it is no copy" \
     "$(box_sessions widget-dlab-005-reopened '.[] | [.id, .sessionId, .args[2:4]]')|$(head -1 "$BOXES/widget-dlab-005-reopened/claude.log")" \
     '["id-reopened","sid-reopened",["--resume","sid-reopened"]]|stop|id-reopened'

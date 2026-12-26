@@ -114,7 +114,7 @@ _plan-task-agent:
 # reviews and hands off.
 # Implement a groomed task in its own lab.
 [linux]
-implement-task id backend='' effort='xhigh' agent='codex':
+implement-task id backend='' effort='medium' agent='codex':
     @# background
     @# host_only
     lab-start.sh {{quote(id)}} {{quote('/implement-task ' + id + (if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) }))}} {{quote(backend)}} --effort {{quote(effort)}}
@@ -132,7 +132,7 @@ _implement-task-backend:
 [private]
 [linux]
 _implement-task-effort:
-    @printf '%s\n' xhigh low medium high max
+    @printf '%s\n' medium low high xhigh max
 
 [private]
 [linux]
@@ -143,7 +143,7 @@ _implement-task-agent:
 # The planner subagent picks its own model; the session is implement-task's,
 # so effort and agent are as for implement-task.
 [linux]
-yolo-task id backend='' effort='xhigh' agent='codex':
+yolo-task id backend='' effort='medium' agent='codex':
     @# background
     @# host_only
     lab-start.sh {{quote(id)}} {{quote('/yolo-task ' + id + (if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) }))}} {{quote(backend)}} --effort {{quote(effort)}}
@@ -161,7 +161,7 @@ _yolo-task-backend:
 [private]
 [linux]
 _yolo-task-effort:
-    @printf '%s\n' xhigh low medium high max
+    @printf '%s\n' medium low high xhigh max
 
 [private]
 [linux]
@@ -207,7 +207,7 @@ _plan-task-bg-agent:
 
 # Implement groomed tasks in their own labs, unshown: implement-task for each.
 [linux]
-implement-task-bg ids backend='' effort='xhigh' agent='codex':
+implement-task-bg ids backend='' effort='medium' agent='codex':
     @# background
     @# host_only
     rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/implement-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
@@ -226,7 +226,7 @@ _implement-task-bg-backend:
 [private]
 [linux]
 _implement-task-bg-effort:
-    @printf '%s\n' xhigh low medium high max
+    @printf '%s\n' medium low high xhigh max
 
 [private]
 [linux]
@@ -235,7 +235,7 @@ _implement-task-bg-agent:
 
 # Yolo todo tasks in their own labs, unshown: yolo-task for each.
 [linux]
-yolo-task-bg ids backend='' effort='xhigh' agent='codex':
+yolo-task-bg ids backend='' effort='medium' agent='codex':
     @# background
     @# host_only
     rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/yolo-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
@@ -254,7 +254,7 @@ _yolo-task-bg-backend:
 [private]
 [linux]
 _yolo-task-bg-effort:
-    @printf '%s\n' xhigh low medium high max
+    @printf '%s\n' medium low high xhigh max
 
 [private]
 [linux]

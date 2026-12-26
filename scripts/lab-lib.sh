@@ -623,22 +623,22 @@ lab_history_scan() {
 # lab_claude_cmd [--bg <session-name> <settings>] [--no-auto-memory] [--recorded-effort]
 # <label> [claude-arg...] — the one definition of how Claude is launched. Every
 # workspace and lab script goes through it, so "the normal command plus
-# --continue" means something. Effort is xhigh unless a claude-arg sets it.
+# --continue" means something. Effort is medium unless a claude-arg sets it.
 # --recorded-effort makes the default the level statusline.sh last recorded in
-# the cwd's project dir, still xhigh without one. The lookup runs where the
+# the cwd's project dir, still medium without one. The lookup runs where the
 # command runs: on a docker or coder lab, that shell is the only one that sees
 # the project dir.
 #
 # --bg launches a lab session with the supplied per-session settings.
 lab_claude_cmd() {
-  local prefix="" effort=" --effort xhigh" args="" label a bg="" memory="" settings
+  local prefix="" effort=" --effort medium" args="" label a bg="" memory="" settings
   while [ $# -gt 0 ]; do
     case "$1" in
       --bg) bg=$2; settings=$3; shift 3 ;;
       --no-auto-memory) memory=1; shift ;;
       # Same encoding as lab_claude_project_dir, spelled inline to run in the pane.
       --recorded-effort)
-        effort=' --effort "$(cat ~/.claude/projects/${PWD//[^a-zA-Z0-9]/-}/.effort 2>/dev/null || echo xhigh)"'
+        effort=' --effort "$(cat ~/.claude/projects/${PWD//[^a-zA-Z0-9]/-}/.effort 2>/dev/null || echo medium)"'
         shift ;;
       *) break ;;
     esac

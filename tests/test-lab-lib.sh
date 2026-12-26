@@ -82,12 +82,12 @@ ok "strip prefix" "$(lab_strip_prefix two-clab-001-x)" clab-001-x
 ok "strip prefix leaves unknown" "$(lab_strip_prefix zz-clab-001-x)" zz-clab-001-x
 
 # --- claude -----------------------------------------------------------------
-ok "claude cmd" "$(lab_claude_cmd dlab-238)" "CLAUDE_LABEL=dlab-238 claude --effort xhigh"
+ok "claude cmd" "$(lab_claude_cmd dlab-238)" "CLAUDE_LABEL=dlab-238 claude --effort medium"
 ok "claude cmd no auto memory" "$(lab_claude_cmd --no-auto-memory dwt1 --continue)" \
-    "CLAUDE_LABEL=dwt1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 claude --effort xhigh --continue"
+    "CLAUDE_LABEL=dwt1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 claude --effort medium --continue"
 ok "claude cmd quotes what needs it" "$(lab_claude_cmd x '/plan-task 039')" \
-    "CLAUDE_LABEL=x claude --effort xhigh '/plan-task 039'"
-ok "claude cmd skips empty args" "$(lab_claude_cmd x '')" "CLAUDE_LABEL=x claude --effort xhigh"
+    "CLAUDE_LABEL=x claude --effort medium '/plan-task 039'"
+ok "claude cmd skips empty args" "$(lab_claude_cmd x '')" "CLAUDE_LABEL=x claude --effort medium"
 ok "claude cmd takes the caller's effort" "$(lab_claude_cmd x --model fable --effort medium)" \
     "CLAUDE_LABEL=x claude --model fable --effort medium"
 ok "caller's effort beats the recorded one" "$(lab_claude_cmd --recorded-effort x --effort high --continue)" \
@@ -96,7 +96,7 @@ ok "caller's effort beats the recorded one" "$(lab_claude_cmd --recorded-effort 
 # label goes in through --settings and the view's pane variables are blanked there.
 ok "claude bg cmd" "$(cd "$TMP" && LAB_SESSION_BLANK_ENV='PA PB' &&
     lab_claude_cmd --bg Proj-hlab-tmp1 "$(lab_session_settings x)" x '/plan-task 039')" \
-    "env -u CLAUDE_LABEL -u PA -u PB claude --bg --name Proj-hlab-tmp1 --settings '{\"env\":{\"CLAUDE_LABEL\":\"x\",\"PA\":\"\",\"PB\":\"\"}}' --effort xhigh '/plan-task 039'"
+    "env -u CLAUDE_LABEL -u PA -u PB claude --bg --name Proj-hlab-tmp1 --settings '{\"env\":{\"CLAUDE_LABEL\":\"x\",\"PA\":\"\",\"PB\":\"\"}}' --effort medium '/plan-task 039'"
 
 # The lookup runs in the command's own shell, so these eval it from the worktree.
 # Writing the record via statusline.sh pins writer and reader to the same file.
@@ -107,16 +107,16 @@ relaunch() {
     (cd "$RW" && export HOME="$RH" && claude() { printf '%s' "$*"; } \
         && eval "$(lab_claude_cmd --recorded-effort x "$@")")
 }
-ok "relaunch without a record stays at xhigh" "$(relaunch --continue)" "--effort xhigh --continue"
+ok "relaunch without a record stays at medium" "$(relaunch --continue)" "--effort medium --continue"
 RP=$(HOME=$RH lab_claude_project_dir "$RW")
 mkdir -p "$RP" && touch "$RP/s.jsonl"
-printf '{"effort":{"level":"medium"},"transcript_path":"%s"}' "$RP/s.jsonl" \
+printf '{"effort":{"level":"high"},"transcript_path":"%s"}' "$RP/s.jsonl" \
     | HOME=$RH "$SCRIPT_DIR/../claude/statusline.sh" >/dev/null
-ok "relaunch resumes the recorded effort" "$(relaunch --continue)" "--effort medium --continue"
+ok "relaunch resumes the recorded effort" "$(relaunch --continue)" "--effort high --continue"
 ok "docker relaunch reads the record with auto memory off" \
     "$(cd "$RW" && HOME=$RH && claude() { printf '%s %s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-}" "$*"; } \
         && eval "$(lab_claude_cmd --recorded-effort --no-auto-memory x --continue)")" \
-    "1 --effort medium --continue"
+    "1 --effort high --continue"
 
 # Claude keys session state on this path, which is why the claim rename carries
 # it. Only separators a checkout path actually contains are pinned here; how
@@ -447,7 +447,7 @@ plant() {
 S1=$(TMUX=/sock,1,0 TMUX_PANE=%3 LAB_PANE_ID=%3 CLAUDE_LABEL=stale settle '/plan-task 238')
 ok "a fresh start launches one session" "$(running_in "$SW")" "${S1:-no session}"
 ok "the session is named after the worktree" "$(row "$S1" .name)" Proj-hlab-tmp4
-ok "a fresh start passes the prompt" "$(tail -1 "$LOGF")" "x|--effort xhigh /plan-task 238"
+ok "a fresh start passes the prompt" "$(tail -1 "$LOGF")" "x|--effort medium /plan-task 238"
 ok "the launch runs without the pane variables" "$(row "$S1" '.leaked | tojson')" '""'
 ok "the session's env carries the label and no pane" "$(row "$S1" '.settings.env | tojson')" \
     '{"CLAUDE_LABEL":"x","TMUX":"","TMUX_PANE":"","LAB_PANE_ID":""}'
@@ -470,7 +470,7 @@ ok "stop leaves the lab's interactive Claude alone" "$(row 0000cafe .pid)" 1
 
 # No transcript anywhere: --continue would crash-loop the session, so none.
 S3=$(settle --continue)
-ok "resume with no conversation starts clean" "$(tail -1 "$LOGF")" "x|--effort xhigh"
+ok "resume with no conversation starts clean" "$(tail -1 "$LOGF")" "x|--effort medium"
 ok "resume takes a background session of its own" "$(row "$S3" .kind)" background
 stop_all
 
@@ -485,9 +485,9 @@ stop_all
 # copy, at the effort it last ran at.
 rm "$SP/$(row "$S3" .sessionId).jsonl"
 touch "$SP/moved.jsonl"
-printf 'medium\n' > "$SP/.effort"
+printf 'high\n' > "$SP/.effort"
 S4=$(settle --continue)
-ok "resume copies a conversation with no session" "$(tail -1 "$LOGF")" "x|--effort medium --continue"
+ok "resume copies a conversation with no session" "$(tail -1 "$LOGF")" "x|--effort high --continue"
 ok "the copy runs under a new id" "$([ -n "$S4" ] && [ "$S4" != "$S3" ] && echo new)" new
 
 ok "a failing claude agents fails the settle" "$(CLAUDE_STUB_AGENTS_FAIL=1 settle 2>&1 >/dev/null || echo "exit $?")" \

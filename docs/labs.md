@@ -112,8 +112,8 @@ outliving any pane that shows it.
 - A relaunch (an attach passing `--continue`) resumes at the session's last
   effort. `claude/statusline.sh` records the live level as `.effort`
   beside the transcript; `lab_claude_cmd --recorded-effort` reads it back in the
-  lab's own shell, falling back to xhigh. A replayed workspace uses that same
-  lookup. Scripted workspace launches default to xhigh. A lab's stopped
+  lab's own shell, falling back to medium. A replayed workspace uses that same
+  lookup. Scripted workspace launches default to medium. A lab's stopped
   session reopens with the options it was launched with.
 
 ## Tests
