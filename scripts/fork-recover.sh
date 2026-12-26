@@ -17,7 +17,7 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
     echo "  --since WHEN   with --tokens: only forks started since WHEN"
     echo "                 (anything date -d takes: 00:00 for today, 2026-11-20;"
     echo "                 bare 'today' means now)"
-    echo "  --prune       drop settled entries"
+    echo "  --prune        drop settled entries, except reviews with a triage"
     echo
     echo "Status: DEAD = owning session gone. STALE = session alive but the fork's"
     echo "transcript has been silent (may be dead, or mid-build). running = active."
@@ -52,7 +52,9 @@ while [ $# -gt 0 ]; do
         [ $# -ge 2 ] || { echo "--idle needs seconds" >&2; exit 2; }
         IDLE_SECS="$2"; shift ;;
     --prune)
+        # /retro reads a review's triage and reports long after it settled.
         find "$ROOT" -maxdepth 1 -mindepth 1 -type d \
+            ! -exec test -e {}/scratch/reports/triage.md \; \
             -exec grep -lq '"status": *"closed"' {}/meta.json \; \
             -exec rm -rf {} + 2>/dev/null
         echo "Pruned settled entries."

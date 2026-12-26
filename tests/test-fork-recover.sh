@@ -69,4 +69,15 @@ ok "since rejects bad date" "$?" 2
 "$FREC" --since today >/dev/null 2>&1
 ok "since needs tokens" "$?" 2
 
+# --prune drops what settled, whatever its age, except a review with a triage:
+# /retro reads it and the reports beside it.
+entry review '{"agent_id":"review","status":"closed"}'
+mkdir -p "$FORK_REGISTRY_ROOT/review/scratch/reports"
+touch "$FORK_REGISTRY_ROOT/review/scratch/reports/"{triage,code}.md
+"$FREC" --prune >/dev/null
+ok "prune keeps open entries and reviews with a triage" \
+    "$(cd "$FORK_REGISTRY_ROOT" && echo *)" "codex-1 codex-2 fork-1 review"
+ok "prune keeps the reports beside the triage" \
+    "$(cd "$FORK_REGISTRY_ROOT/review/scratch/reports" && echo *)" "code.md triage.md"
+
 report
