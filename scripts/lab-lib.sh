@@ -428,9 +428,16 @@ lab_container_up() {
   return 1
 }
 # One round trip, cached for the process — the by-task lookup below reads the
-# same list, and a coder call has no timeout to spend twice.
+# same list, and a coder call has no timeout to spend twice. Returns 1 when coder
+# fails or prints no list, and leaves that uncached. null counts as an empty list.
 lab_workspaces() {
-  [ -n "${LAB_WORKSPACES+x}" ] || LAB_WORKSPACES=$(coder list --output json 2>/dev/null | jq -r '.[].name' 2>/dev/null)
+  local json names
+  if [ -z "${LAB_WORKSPACES+x}" ]; then
+    json=$(coder list --output json 2>/dev/null) || return 1
+    names=$(jq -rs 'if length == 1 and (.[0] | . == null or type == "array")
+      then (.[0] // [])[].name else error("no list") end' <<<"$json" 2>/dev/null) || return 1
+    LAB_WORKSPACES=$names
+  fi
   printf '%s\n' "$LAB_WORKSPACES"
 }
 lab_workspace_exists() { lab_workspaces | grep -qxF "$1"; }
@@ -455,9 +462,11 @@ lab_exists() {
 # and a caller that asks lab_exists about that derived name is told no, and mints
 # a second lab beside the one holding the work.
 #
-# Prints the name, or nothing. Returns 2 for more than one and names them on
-# stderr: that is the state this exists to prevent, and choosing between them is
-# the guess lab_task_find refuses to make in the other direction. Matched against
+# Prints the name, or nothing when there is no such lab. Returns 1 when the
+# backend cannot be reached, and says so on stderr: a caller told "no lab" would
+# mint that second one. Returns 2 for more than one and names them on stderr:
+# that is the state this exists to prevent, and choosing between them is the
+# guess lab_task_find refuses to make in the other direction. Matched against
 # what lab_claimed_name emits — <head>-<slug>, or the bare head where the cap
 # left no room for a slug.
 lab_task_lab() {
@@ -470,8 +479,8 @@ lab_task_lab() {
   # under set -e, where a bare non-zero return ends them with nothing printed.
   [ -n "${LAB_CHECKOUT:-}" ] || { echo "lab: lab_task_lab needs the project resolved first" >&2; return 1; }
 
-  # Whichever registry lab_exists would ask for this backend, so the two can
-  # never disagree about what exists.
+  # The registry lab_exists would ask, so the two agree while that registry
+  # answers. When it does not, lab_exists says no and this fails.
   if [ "$backend" = host ]; then
     local d base="${LAB_CHECKOUT##*/}"
     for d in "$LAB_CHECKOUT-$head" "$LAB_CHECKOUT-$head"-*; do
@@ -484,7 +493,7 @@ lab_task_lab() {
     case "$backend" in
       coder) names=$(lab_workspaces) ;;
       docker) names=$(docker ps -a --format '{{.Names}}' 2>/dev/null) ;;
-    esac
+    esac || { echo "lab: $backend could not be reached" >&2; return 1; }
     while read -r n; do
       n=${n#"${LAB_PREFIX:-}"}
       case "$n" in "$head"|"$head"-*) hits+=("$n") ;; esac

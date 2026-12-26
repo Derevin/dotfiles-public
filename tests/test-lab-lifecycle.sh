@@ -44,10 +44,11 @@ export TMUX_TMPDIR="$TMP/tmux"
 mkdir -p "$TMUX_TMPDIR"
 unset TMUX TMUX_PANE
 
-# Neither backend is under test here, and coder list is a network round trip that
-# can hang with no timeout. Stub both so the run is hermetic either way. uv too:
-# lab creation installs a repo's git hooks through it, and the log is how the
-# undeclared-repo section below tells whether it tried.
+# Neither backend's labs are under test here, and coder list is a network round
+# trip that can hang with no timeout. Stub both, as backends that cannot be
+# reached, so the run is hermetic either way. uv too: lab creation installs a
+# repo's git hooks through it, and the log is how the undeclared-repo section
+# below tells whether it tried.
 mkdir -p "$TMP/bin"
 for stub in docker coder uv; do
     printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >> "%s/stub.log"\nexit 1\n' \
@@ -318,6 +319,16 @@ q -C "$TMP/tasks" push
 fails lab-start.sh 241 '/plan-task 241'      # no caller pane
 fails lab-for-task.sh 777                     # no such task
 ok "refused starts create nothing" "$(lab-list.sh)" ""
+# The stubs fail every call, which is a backend that cannot be reached: it may
+# well hold the task's lab.
+PROVISIONED=$(cat "$TMP/provision.log")
+for b in docker coder; do
+    ERR=$(lab-for-task.sh 241 "$b" 2>&1 >/dev/null); RC=$?
+    ok "for-task stops when $b cannot be reached" "$RC|$ERR" "1|lab: $b could not be reached"
+done
+ok "and creates nothing" "$(lab-list.sh)|$(cat "$TMP/provision.log")" "|$PROVISIONED"
+ERR=$(lab-rename.sh clab-tmp1 241 2>&1 >/dev/null); RC=$?
+ok "nor does a claim skip its duplicate check" "$RC|$ERR" "1|lab: coder could not be reached"
 NEWC=$(lab-for-task.sh N241-abandoned 2>/dev/null)
 ok "for-task claims a new lab without a caller pane" \
     "$NEWC|$(lab-list.sh)" "hlab-241-abandoned|hlab-241-abandoned"
@@ -517,6 +528,19 @@ RECOVERED=$(lab-rebuild.sh 238 2>/dev/null)
 ok "rebuild prints the name and provisions without attaching" \
     "$RECOVERED|$(lab-list.sh)|$(cat "$TMP/attach.log")" "$NEW|$NEW|"
 [ -z "$RECOVERED" ] || lab-drop.sh --force "$RECOVERED" >/dev/null
+mkdir "$TMP/Widget-hlab-238-one" "$TMP/Widget-hlab-238-two"
+ERR=$(lab-rebuild.sh 238 2>&1 >/dev/null); RC=$?
+ok "rebuild refuses a task that has two live labs" \
+    "$RC|$(grep -c 'already has more than one host lab' <<<"$ERR")" "1|1"
+rmdir "$TMP/Widget-hlab-238-one" "$TMP/Widget-hlab-238-two"
+# An unreachable backend must not be reported as holding two labs.
+for b in docker coder; do
+    REMOTE="$HOME/.claude/projects/$(enc "$TMP/Widget-${b:0:1}lab-238-remote")"
+    CLEAN_PROJ_DIRS+=("$REMOTE")
+    mkdir -p "$REMOTE"; echo remote > "$REMOTE/x.jsonl"
+    ERR=$(lab-rebuild.sh 238 "$b" 2>&1 >/dev/null); RC=$?
+    ok "rebuild stops when $b cannot be reached" "$RC|$ERR" "1|lab: $b could not be reached"
+done
 rm "$TMP/bin/lab-attach.sh"
 
 # --- an undeclared repo -------------------------------------------------------

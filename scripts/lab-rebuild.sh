@@ -95,7 +95,10 @@ while IFS= read -r d; do STRANDED+=("$d"); done < <(lab_history_dirs "$LAB_CHECK
 
 # A live lab already holds the task: two labs for one (backend, task) is the state
 # the naming scheme exists to prevent. Attach it, or drop it to rebuild afresh.
-EXISTING=$(lab_task_lab "$BACKEND" "$ID") || { echo "lab-rebuild: task $ID already has more than one $BACKEND lab" >&2; exit 1; }
+EXISTING=$(lab_task_lab "$BACKEND" "$ID") || {
+    [ "$?" -ne 2 ] || echo "lab-rebuild: task $ID already has more than one $BACKEND lab" >&2
+    exit 1
+}
 [ -z "$EXISTING" ] || { echo "lab-rebuild: task $ID already has the $BACKEND lab $EXISTING — attach it, or drop it to rebuild from the saved conversation" >&2; exit 1; }
 
 # The newest surviving conversation names the lab: its project dir already sits at

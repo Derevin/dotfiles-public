@@ -315,6 +315,51 @@ unset -f docker sleep
 # network here too.
 LAB_WORKSPACES=''
 ok "a backend with no lab for it" "$(lab_task_lab coder 041)" ""
+coder() { echo asked >> "$TMP/coder-calls"; }
+ok "a preset workspace list, even an empty one, is not asked for again" \
+    "$(lab_workspaces; echo "rc=$?")|$(cat "$TMP/coder-calls" 2>/dev/null)" "$(printf '\nrc=0|')"
+
+# lookup <backend> — how the lookup of task 041 ends: stdout|status|stderr.
+lookup() {
+  local out rc=0
+  out=$(lab_task_lab "$1" 041 2>"$TMP/lookup.err") || rc=$?
+  printf '%s|%s|%s' "$out" "$rc" "$(cat "$TMP/lookup.err")"
+}
+
+# A backend that cannot be asked is not one that has no lab: read as none, the
+# task gets a second lab beside the one it could not see.
+unset LAB_WORKSPACES
+coder() { echo "coder's own error" >&2; return 1; }
+ok "an unreachable coder is not a missing lab" "$(lookup coder)" "|1|lab: coder could not be reached"
+# In this shell, not a substitution, where a cached failure would be lost anyway.
+lab_workspaces > "$TMP/workspaces"
+ok "a failed workspace listing says so" "$?|$(cat "$TMP/workspaces")" "1|"
+coder() { echo '[{"name":"one-clab-041-x"},{"name":"two-clab-041-y"}]'; }
+lab_workspaces > "$TMP/workspaces"
+ok "a failed workspace listing is not cached" "$?|$(cat "$TMP/workspaces")" \
+    "$(printf '0|one-clab-041-x\ntwo-clab-041-y')"
+unset LAB_WORKSPACES
+ok "coder reads the workspace list" "$(lookup coder)" "clab-041-x|0|"
+coder() { echo '[{"name":"one-clab-041-x"},{"name":"one-clab-041-y"}]'; }
+ok "two labs are refused by name" "$(lookup coder)" \
+    "$(printf '|2|lab: task 041 has more than one coder lab:\n  clab-041-x\n  clab-041-y')"
+# An empty list is an answer: a user with no workspaces still gets a first lab.
+coder() { printf '%s' "$CODER_LIST"; }
+for CODER_LIST in '[]' null; do
+  ok "coder list printing '$CODER_LIST' is no lab" "$(lookup coder)" "|0|"
+done
+for CODER_LIST in '' '{}' false 'not json' '[] []'; do
+  ok "coder list printing '$CODER_LIST' is a failure" "$(lookup coder)" "|1|lab: coder could not be reached"
+done
+unset -f coder
+LAB_WORKSPACES=''
+
+docker() { echo "docker's own error" >&2; return 1; }
+ok "an unreachable docker is not a missing lab" "$(lookup docker)" "|1|lab: docker could not be reached"
+mkdir -p "$TMP/one/Proj-dlab-041-kept"
+ok "nor does a worktree answer for it" "$(lookup docker)" "|1|lab: docker could not be reached"
+rmdir "$TMP/one/Proj-dlab-041-kept"
+unset -f docker
 
 # Two labs for one task is the state this lookup exists to prevent, and picking
 # one is the guess lab_task_find refuses to make in the other direction.
