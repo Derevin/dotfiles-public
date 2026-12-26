@@ -42,7 +42,7 @@ the command, script or service call, not the tests — and returns what it showe
 what broke and what it couldn't show. It is the step after Local CI in
 `/implement-task`, whose handoff counts what was shown, broken and unverified,
 names the transcript, and lists what is unverified or still broken as needing
-the user, except the pre-existing bugs it filed as tasks. Each run that serves as evidence goes through
+the user, except pre-existing bugs, which it files or drops (**Discovered tasks**). Each run that serves as evidence goes through
 `exercise-run.sh <file> -- <command>`, which appends the command, its verbatim
 output and exit code as a numbered entry; the transcript is `evidence.md` in the fork's scratchpad, pruned with
 it by the registry once closed past its retention period. Each project's entry points and off-limits runs live in `EXERCISE.md`
@@ -91,7 +91,7 @@ ladder, first form that holds: a test or lint rule, kept only if it passes on
 the tree and fails on the defect in a throwaway copy; one line in the nearest
 existing project `CLAUDE.md`; a glossary term or ADR in the context store. A
 lesson whose fix lives in the agent harness itself is filed as a dotfiles task
-instead. `/implement-task` runs it between the deep review and Local CI, and
+instead, if the mistake reached the user or lost work. `/implement-task` runs it between the deep review and Local CI, and
 Revise after a fix round; the handoff or report names, for veto, where each check,
 `CLAUDE.md` line or doc went on its `Lessons saved:` line and each filed task on `Filed:`. The deep review names its `triage.md` in its
 return so the step reads only this run's findings: the registry keeps every past review's triage.
@@ -164,7 +164,9 @@ bypass scheduling and usage gates, but not the `.claudesweep`, `.testsweep` or
 ## Discovered tasks
 
 A fault met outside the plan while implementing, reviewing or exercising a task is
-filed, not fixed: `taskania create --from <id>` writes a `Discovered-from:` line naming
+not fixed. It is filed only if someone using the project as intended would hit it, or
+it loses data or leaks a secret; the rest is dropped, since every filed task costs a
+whole run. `taskania create --from <id>` writes a `Discovered-from:` line naming
 the task whose work turned it up. The rule is **Discovered work** in
 `claude/prompts/implement-steps.md`. The implement, review and compound forks file their own;
 `/implement-task` files the exercise's `pre-existing` bugs, since the exercise fork

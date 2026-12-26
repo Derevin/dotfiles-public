@@ -33,7 +33,7 @@ Codex implements by default. With `--claude` in the arguments, Claude does: pass
 
    On a `B` line not marked `pre-existing`, invoke `/forkwc-implement` once with the `B` lines and the transcript path as the fix round's input, each bug to get a permanent test proved red-green. Handle a question or local CI red in its return as in step 5. Then invoke `/fork-exercise` again in full, same arguments. `B` lines in its return go to handoff, not a second lap. If that second exercise is `Exercise: no report`, the first exercise stands as the final one: count no bug fixed and carry its `B` lines marked unverified. The fix round's own local CI is its only check: no `/fork-review`, no post-review local CI.
 
-   File each `B` line of the final exercise marked `pre-existing`, from this session, per **Discovered work** in `~/.claude/prompts/implement-steps.md` with no `TASKS_ROOT` override: the body carries the `B` line's command, expected and observed output, and the `Transcript:` path. The exercise fork files nothing: it may not write outward, and its `TASKS_ROOT` may point at a throwaway repo.
+   File each `B` line of the final exercise marked `pre-existing` that clears the **Bar**, from this session, per **Discovered work** in `~/.claude/prompts/implement-steps.md` with no `TASKS_ROOT` override: the body carries the `B` line's command, expected and observed output, and the `Transcript:` path. One below the bar stays in the transcript and the handoff's `broken` count. The exercise fork files nothing: it may not write outward, and its `TASKS_ROOT` may point at a throwaway repo.
 
 10. **Hand off.** Gather everything first, then show only the six blocks below. What you gathered and don't show stays in this session.
 

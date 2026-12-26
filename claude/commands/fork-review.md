@@ -21,7 +21,7 @@ Run the deep review in isolation. You start cold, which is what makes this a bac
 
 3. **Gate.** Each finding arrives with the verifier's verdict. Settle it by that first:
 
-   - Noted `pre-existing` → **File** when `confirmed` and a defect or a named smell; otherwise **Drop**. It never reaches the sort below, so Apply never fixes a fault the diff didn't make. Without a task filename, File is Drop.
+   - Noted `pre-existing` → **File** when `confirmed` and it clears the **Bar** under **Discovered work** in `~/.claude/prompts/implement-steps.md`; otherwise **Drop**. It never reaches the sort below, so Apply never fixes a fault the diff didn't make. Without a task filename, File is Drop.
    - `refuted` → **Drop**.
    - `unsettled` → never **Apply**. **Ask** if it alleges wrong behaviour, with what would settle it as the case against; otherwise **Drop**.
    - `confirmed` or `unverified` → the sort below. A root-cause group is sorted once.
