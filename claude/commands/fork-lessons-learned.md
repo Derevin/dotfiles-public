@@ -1,5 +1,5 @@
 ---
-description: Compound the run's lessons in a fork — each fixed review finding or user correction a future agent would repeat becomes a check, a CLAUDE.md line or a context-store doc; harness lessons are filed as tasks
+description: Turn review fixes and user corrections into checks, CLAUDE.md lines or context-store docs that prevent repeat mistakes. File harness lessons as tasks.
 context: fork
 background: false
 agent: general-purpose
@@ -19,7 +19,7 @@ Turn each lesson of this run into the cheapest form that stops a future agent re
    - `Triage: <path>` — a `triage.md` a deep review of this run wrote. Each of its `Apply` lines is one lesson, a root-cause group's line included. Read only the paths given: the fork registry keeps every past review's triage, and an older one would replay lessons the user already vetoed.
    - Any other line is one lesson from the caller: `<what was wrong> — <how it was fixed> — <file>`.
 
-   A `Triage:` path that can't be read, or holds no `Apply` line, is a `Not written: <path> — <why>` line, never empty input. No lesson and no such line: return `Compound: nothing to compound` and stop.
+   A `Triage:` path that can't be read, or holds no `Apply` line, is a `Not written: <path> — <why>` line, never empty input. No lesson and no such line: return `Lessons learned: nothing to learn` and stop.
 
 2. **Gate** each lesson: would a future agent working from the current tree repeat this? Read the tree to answer; for a harness-level lesson (step 3), the tree is the harness under `~/.claude/`. A test, lint rule, `CLAUDE.md` line, glossary term or ADR that already states the lesson fails the gate; so do a one-off slip, taste, and anything only this task could hit. A lesson that fails writes nothing and is only counted.
 
@@ -40,4 +40,4 @@ Turn each lesson of this run into the cheapest form that stops a future agent re
    - `C<n> — <lesson> — doc — <term, or ADR file>`
    - `Filed:` and `Not filed:` lines for harness lessons, as **Discovered work** words them, or `Filed: none` when there are neither.
    - `Not written: <lesson> — <why no form held>`
-   - Last: `Compound: <k> lessons considered, <m> passed the gate`.
+   - Last: `Lessons learned: <k> considered, <m> passed the gate`.

@@ -534,9 +534,9 @@ turn() {
     jq -cn --argjson t "${3:-500}" --arg s "$2" '{at: ($t | todate), state: $s}' > "$HOME/.claude/jobs/id-$1/timeline.jsonl"
 }
 job died 'local CI running;
-compound next'
-job unrecorded 'compound next'
-job reopened 'compound next'
+lessons learned next'
+job unrecorded 'lessons learned next'
+job reopened 'lessons learned next'
 turn died working
 turn nodetail working
 turn asked blocked
@@ -577,15 +577,15 @@ sessions host "[
     $(session "$CHILDLESS" idle working paused "$(lab 015-halted-and-reopened)" 2000000)]"
 report=$(swi --status | sed -n '/^Stalled labs/,$p' | tail -n +2)
 ok "died: with its job's detail on one line" \
-    "$(grep -c '^  widget-hlab-001-died: died mid-work: local CI running; compound next$' <<<"$report")" 1
+    "$(grep -c '^  widget-hlab-001-died: died mid-work: local CI running; lessons learned next$' <<<"$report")" 1
 ok "died: the name alone without a detail" "$(grep -c '^  widget-hlab-002-no-detail: died mid-work$' <<<"$report")" 1
 ok "died: a working session whose process is gone" "$(grep -c '^  widget-hlab-003-reaped: died mid-work$' <<<"$report")" 1
 ok "idle mid-work: worded as a guess" \
     "$(grep -c '^  widget-hlab-004-revived: idle mid-work, it may have stopped or be between steps of a loop$' <<<"$report")" 1
 ok "died without a record of what it did: says so" \
-    "$(grep -c '^  widget-hlab-011-unrecorded: died, cannot tell whether mid-work: compound next$' <<<"$report")" 1
+    "$(grep -c '^  widget-hlab-011-unrecorded: died, cannot tell whether mid-work: lessons learned next$' <<<"$report")" 1
 ok "reopened since the boot and idle: says so" \
-    "$(grep -c '^  widget-hlab-012-reopened: idle mid-work, reopened and not continued: compound next$' <<<"$report")" 1
+    "$(grep -c '^  widget-hlab-012-reopened: idle mid-work, reopened and not continued: lessons learned next$' <<<"$report")" 1
 ok "no other lab is listed, one waiting for the user or stopped by them included" "$(wc -l <<<"$report")" 6
 shuts_down "stalled labs hold nothing back"
 ok "the watch logs the report once" "$(grep -c 'stalled: widget-hlab-001-died' "$LOG")" 1

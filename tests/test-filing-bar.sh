@@ -26,6 +26,6 @@ ok "the review files by the bar" \
 ok "the exercise's bugs are filed by the bar" \
     "$(has "$(grep '^   File each `B` line' "$CLAUDE_DIR/commands/implement-task.md")" 'clears the **Bar**')" yes
 ok "a harness lesson has its own reading of the bar" \
-    "$(has "$(grep '^3\. \*\*File harness lessons' "$CLAUDE_DIR/commands/fork-compound.md")" 'reached the user or lost work')" yes
+    "$(has "$(grep '^3\. \*\*File harness lessons' "$CLAUDE_DIR/commands/fork-lessons-learned.md")" 'reached the user or lost work')" yes
 
 report

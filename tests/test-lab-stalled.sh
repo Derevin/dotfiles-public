@@ -217,11 +217,11 @@ ok "no session at all: nothing to list" "$RC|$OUT|$ERR" "0||"
 reset
 dead Widget-hlab-001-died died
 turn died 08:30 blocked; turn died 09:00 working
-detail died $'local CI\trunning;\ncompound next'
+detail died $'local CI\trunning;\nlessons learned next'
 roster
 stalled
 ok "died: every field, the detail on one line" "$RC|$OUT|$ERR" \
-    "0|$(line died Widget-hlab-001-died name-died id-died - 'local CI running; compound next')|"
+    "0|$(line died Widget-hlab-001-died name-died id-died - 'local CI running; lessons learned next')|"
 
 reset
 dead Widget-hlab-001-died prompted; turn prompted 08:30 blocked; turn prompted 09:00 running

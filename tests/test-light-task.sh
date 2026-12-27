@@ -24,7 +24,7 @@ ok "it still gets acceptance criteria" "$(has "$size" '`## Acceptance`')" yes
 ok "the flag is passed on" "$(has "$(step yolo-task.md 6)" '`--light`')" yes
 
 intro=$(sed '/^1\. /,$d' "$CMD/implement-task.md")
-ok "compound and exercise are skipped" "$(has "$intro" 'skip steps 7 and 9')" yes
+ok "lessons learned and exercise are skipped" "$(has "$intro" 'skip steps 7 and 9')" yes
 deep=$(step implement-task.md 6)
 ok "the review gets the flag" "$(has "$deep" 'and `--light` if you carry it')" yes
 ok "no conformance is no verdict" "$(has "$deep" '`Conformance: not run — light task` is no verdict')" yes

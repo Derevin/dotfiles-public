@@ -188,7 +188,7 @@ SOFTWARE.
 
 ## Every — compound engineering
 
-- `claude/commands/fork-compound.md` — the gate ("would a future agent working from the current tree repeat this?") and the ladder of forms, cheapest first, with a check kept only after it passes on the tree and fails on the defect in a throwaway copy, are adapted from `skills/ce-compound/SKILL.md` and `skills/ce-compound/references/form.md` in [EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) and used under the MIT License.
+- `claude/commands/fork-lessons-learned.md` — the gate ("would a future agent working from the current tree repeat this?") and the ladder of forms, cheapest first, with a check kept only after it passes on the tree and fails on the defect in a throwaway copy, are adapted from `skills/ce-compound/SKILL.md` and `skills/ce-compound/references/form.md` in [EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) and used under the MIT License.
 
 ```
 MIT License

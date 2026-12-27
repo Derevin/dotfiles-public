@@ -58,13 +58,13 @@ callee writes entries or an explicit none: `Rulings: none`, `Filed: none`, `Skip
 - `<Field>: not reported` when the return omits the field: `Rulings: not reported`,
   `Filed: not reported`, `Skipped: not reported`, `Conformance: indeterminate — not reported`.
 - `<Step>: no report` when the fork died, returned nothing or omitted the closing
-  line it owes: `Compound: no report`, `Exercise: no report`, `Deep review: no report`.
+  line it owes: `Lessons learned: no report`, `Exercise: no report`, `Deep review: no report`.
   The marker means the return is incomplete. Beside it, keep only the side-effect
   lines that arrived (`Filed:` and `Not filed:` from any step, the deep review's
-  count line, and the compound fork's `C` and `Not written:` lines). Only the last
-  line can arrive truncated. Keep a truncated side-effect line only if it still
-  names what it reports, such as the task filename, the fault, or the number of
-  findings applied.
+  count line, and the lessons learned fork's `C` and `Not written:` lines). Only
+  the last line can arrive truncated. Keep a truncated side-effect line only if
+  it still names what it reports, such as the task filename, the fault, or the
+  number of findings applied.
 
 Every later drop or omit rule must except the marker so it reaches the user.
 A relay that closes its output ("these blocks and nothing else") or caps a block
@@ -78,10 +78,10 @@ Most of a yolo run's cost is fixed: planner, cold read, reviewers and exercise c
 about the same for a 20-line change as for a 500-line one. `/yolo-task` sizes the task
 at the claim, and a light one goes straight to `/implement-task --light`. That run has
 one reviewer in place of the fan-out and the verifier, and no conformance review,
-compound step or change exercise. Local CI and red-green are unchanged. The review
-is the backstop for a misjudged size: a diff over its limit, or one that meets an
-optional reviewer's trigger, gets the full review and the steps after it. The
-handoff's `Light task:` line gives the reason, so a bad call is visible.
+lessons learned step or change exercise. Local CI and red-green are unchanged. The
+review is the backstop for a misjudged size: a diff over its limit, or one that
+meets an optional reviewer's trigger, gets the full review and the steps after it.
+The handoff's `Light task:` line gives the reason, so a bad call is visible.
 
 ## Rulings
 
@@ -92,9 +92,9 @@ them all and shows at most three, costliest if wrong first: those that change wh
 user can observe or depart from the plan, and take more than a mechanical edit to undo.
 The rest are shown when the user asks.
 
-## Compound step
+## Lessons learned step
 
-The `/fork-compound` command turns each lesson of a run — a finding the deep
+The `/fork-lessons-learned` command turns each lesson of a run — a finding the deep
 review applied, a correction the user made in Revise — into the cheapest form
 that stops a future agent repeating it. A lesson the current tree already
 guards, or that only this task could hit, writes nothing. The rest go down a
@@ -179,9 +179,10 @@ not fixed. It is filed only if someone using the project as intended would hit i
 it loses data or leaks a secret; the rest is dropped, since every filed task costs a
 whole run. `taskania create --from <id>` writes a `Discovered-from:` line naming
 the task whose work turned it up. The rule is **Discovered work** in
-`claude/prompts/implement-steps.md`. The implement, review and compound forks file their own;
-`/implement-task` files the exercise's `pre-existing` bugs, since the exercise fork
-writes nothing outward, and its handoff names every filing on its `Filed:` line.
+`claude/prompts/implement-steps.md`. The implement, review and lessons learned forks
+file their own. `/implement-task` files the exercise's `pre-existing` bugs, since
+the exercise fork writes nothing outward, and its handoff names every filing on
+its `Filed:` line.
 
 ## Gate guard
 
