@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Save the active pane's editor (micro) before an Alt+w close, so unsaved
-# edits aren't lost. No-op for anything else. Uses bare tmux, so it targets the
-# server it's invoked from — the main server from close-pane.sh, the popup
-# server from the popup's M-w binding.
+# Send SaveAll to foreground micro before Alt+w closes the pane or popup.
+# The editor can be nested under the command tmux reports.
 # Usage: save-editor.sh
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
@@ -11,15 +9,16 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     exit 0
 fi
 
-case "$(tmux display-message -p '#{pane_current_command}')" in
-    micro)
-        # F9 is bound to SaveAll, so every open tab is written, not just the active one.
-        tmux send-keys F9
-        ;;
-    *)
-        exit 0
-        ;;
-esac
+if [[ "$(tmux display-message -p '#{pane_current_command}')" != micro ]]; then
+    # Git Bash lacks ps -t. Recognize direct micro via tmux before trying ps.
+    pane_tty=$(tmux display-message -p '#{pane_tty}') || exit 0
+    processes=$(ps -t "$pane_tty" -o stat=,comm= 2>/dev/null) || exit 0
+    # '+' marks the foreground group. A stopped member cannot read the key.
+    awk '$1 ~ /\+/ && $1 !~ /^[Tt]/ && $2 == "micro" && NF == 2 { found = 1 }
+         END { exit !found }' <<< "$processes" || exit 0
+fi
 
+# micro binds F9 to SaveAll, which writes every open tab.
+tmux send-keys F9
 # Let the editor flush to disk before the caller kills the pane.
 sleep 0.2
