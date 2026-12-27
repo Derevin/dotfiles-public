@@ -1,7 +1,7 @@
 ---
 name: test-reviewer
 description: Reviews a diff for changed behaviour that could regress with no test failing — missing, weak, and stale tests. Use as one perspective in a multi-reviewer branch review.
-model: opus
+model: sonnet  # matched Opus on test findings in a replay of past reviews, at under half the cost
 effort: medium
 tools: Read, Grep, Glob, Write
 ---

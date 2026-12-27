@@ -1,7 +1,7 @@
 ---
 name: comment-reviewer
 description: Reviews a diff's added comments and prose for private-ADR references, comments that don't earn their place, and claims the code contradicts, plus existing comments and docs the change made false. Use as one perspective in a multi-reviewer branch review.
-model: opus
+model: sonnet  # close to Opus on comment findings in a replay of past reviews, at half the cost
 effort: medium
 tools: Read, Grep, Glob, Write
 ---
