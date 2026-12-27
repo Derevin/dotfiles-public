@@ -50,7 +50,8 @@ unset TMUX TMUX_PANE
 #
 # A container is a file in $TMP/containers, made by the stub provisioner.
 # DOCKER_DOWN is a daemon that does not answer. `coder list` answers only when
-# CODER_LIST gives it the JSON to print.
+# CODER_LIST gives it the JSON to print; CODER_LIST_FAIL makes it print that and
+# still exit non-zero.
 mkdir -p "$TMP/bin" "$TMP/containers"
 for stub in docker coder uv; do
     printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >> "%s/stub.log"\n' \
@@ -69,7 +70,11 @@ case "$1 $2" in
 esac
 STUB
 cat >> "$TMP/bin/coder" <<'STUB'
-[ "$1" != list ] || [ -z "${CODER_LIST:-}" ] || { printf '%s\n' "$CODER_LIST"; exit 0; }
+if [ "$1" = list ] && [ -n "${CODER_LIST:-}" ]; then
+    printf '%s\n' "$CODER_LIST"
+    [ -z "${CODER_LIST_FAIL:-}" ]
+    exit "$?"
+fi
 [ "$1" = delete ] && [ -n "${CODER_LIST:-}" ]
 STUB
 export PATH="$TMP/bin:$PATH"
@@ -170,6 +175,13 @@ ok "new calls the provisioner" "$(cat "$TMP/provision.log")" "host $N $TMP/Widge
 
 N2=$(lab-new.sh host 2>/dev/null)
 ok "new takes the lowest free index" "$N2" hlab-tmp2
+
+CODER_TAKEN='[{"name":"widget-clab-tmp1"},{"name":"widget-clab-tmp2"}]'
+: > "$TMP/stub.log"
+N_CODER=$(CODER_LIST="$CODER_TAKEN" lab-new.sh coder 2>/dev/null)
+ok "new skips occupied Coder workspace indexes" \
+    "$N_CODER|$(tail -1 "$TMP/provision.log")" "clab-tmp3|coder clab-tmp3 $TMP/Widget-clab-tmp3"
+ok "new asks once across occupied Coder workspace indexes" "$(grep -c '^coder list ' "$TMP/stub.log")" 1
 
 # --- claim -------------------------------------------------------------------
 enc() { printf '%s' "$1" | sed 's/[^a-zA-Z0-9]/-/g'; }
@@ -341,12 +353,26 @@ ok "refused starts create nothing" "$(lab-list.sh)" ""
 # A backend that cannot be reached may well hold the task's lab.
 PROVISIONED=$(cat "$TMP/provision.log")
 for b in docker coder; do
+    : > "$TMP/stub.log"
     ERR=$(DOCKER_DOWN=1 lab-for-task.sh 241 "$b" 2>&1 >/dev/null); RC=$?
     ok "for-task stops when $b cannot be reached" "$RC|$ERR" "1|lab: $b could not be reached"
 done
+# Nothing here reads the list after lab_task_lab, so loading it first only adds a
+# second call when Coder is down.
+ok "for-task asks an unreachable Coder once" "$(grep -c '^coder list ' "$TMP/stub.log")" 1
 ok "and creates nothing" "$(lab-list.sh)|$(cat "$TMP/provision.log")" "|$PROVISIONED"
 ERR=$(lab-rename.sh clab-tmp1 241 2>&1 >/dev/null); RC=$?
 ok "nor does a claim skip its duplicate check" "$RC|$ERR" "1|lab: coder could not be reached"
+: > "$TMP/stub.log"
+ERR=$(CODER_LIST='[{"name":"widget-clab-tmp1"},{"name":"widget-clab-241-abandoned"}]' \
+    lab-rename.sh clab-tmp1 241 2>&1 >/dev/null); RC=$?
+ok "a Coder claim refuses a taken name, on one listing" \
+    "$RC|$ERR|$(grep -c '^coder list ' "$TMP/stub.log")" \
+    "1|lab-rename: workspace widget-clab-241-abandoned already exists|1"
+: > "$TMP/stub.log"
+OUT=$(CODER_LIST='[{"name":"widget-clab-241-abandoned"}]' lab-for-task.sh 241 coder 2>/dev/null)
+ok "for-task finds a Coder lab on one listing" \
+    "$OUT|$(grep -c '^coder list ' "$TMP/stub.log")" "clab-241-abandoned|1"
 NEWC=$(lab-for-task.sh N241-abandoned 2>/dev/null)
 ok "for-task claims a new lab without a caller pane" \
     "$NEWC|$(lab-list.sh)" "hlab-241-abandoned|hlab-241-abandoned"
@@ -528,6 +554,7 @@ rm -rf "$PROJ_D"
 # --- a backend that cannot be asked -------------------------------------------
 # "No container" and "no answer" are different: dropping on the second would leave
 # a container with no worktree. --force is for the work guards, not for this.
+: > "$TMP/stub.log"
 for mode in "" --force --finished --check "--force --check"; do
     # shellcheck disable=SC2086
     OUT=$(DOCKER_DOWN=1 lab-destroy.sh $mode "$D" 2>"$TMP/err")
@@ -538,6 +565,7 @@ for mode in "" --force --finished --check "--force --check"; do
     ok "destroy ${mode:-plain} stops when Coder does not answer" "$?|$OUT|$(cat "$TMP/err")" \
         "3||lab-destroy: clab-tmp1 not dropped: coder could not be reached"
 done
+ok "unreachable Coder leaves workspaces alone" "$(grep -c '^coder delete ' "$TMP/stub.log")" 0
 for mode in "" --force; do
     # shellcheck disable=SC2086
     OUT=$(DOCKER_DOWN=1 lab-drop.sh $mode "$D" 2>"$TMP/err")
@@ -598,6 +626,29 @@ sed "s|^LAB_WIDGET_PROVISIONER=.*|LAB_WIDGET_PROVISIONER=$TMP/absent.sh|" "$TMP/
 ok "list asks docker and coder where they can be provisioned" "$(backends_asked "$TMP/lab.conf")" "docker coder "
 ok "list asks neither without a provisioner" "$(backends_asked "$TMP/lab-hostonly.conf")" ""
 ok "list asks neither when the provisioner is not on this machine" "$(backends_asked "$TMP/lab-absent.conf")" ""
+mkdir "$TMP/Zeta"
+cp "$TMP/lab.conf" "$TMP/lab-two.conf"
+cat >> "$TMP/lab-two.conf" <<CONF
+LAB_ZETA_CHECKOUT=$TMP/Zeta
+LAB_ZETA_CONTAINER_PREFIX=zeta-
+LAB_ZETA_PROVISIONER=$TMP/provision.sh
+CONF
+TWO_WORKSPACES='[{"name":"widget-clab-tmp1","latest_build":{"status":"running"}},{"name":"zeta-clab-tmp2","latest_build":{"status":"stopped"}}]'
+: > "$TMP/stub.log"
+out=$(LAB_CONF="$TMP/lab-two.conf" CODER_LIST="$TWO_WORKSPACES" lab-list.sh)
+ok "list asks Coder once for both provisioned projects" \
+    "$out|$(grep -c '^coder list ' "$TMP/stub.log")" "$(printf 'clab-tmp1\nclab-tmp2|1')"
+: > "$TMP/stub.log"
+out=$(cd "$TMP" && LAB_CONF="$TMP/lab-two.conf" CODER_LIST="$TWO_WORKSPACES" lab-list.sh --long | awk '{print $1, $4}')
+ok "long list shares the name scan and fetches build status" \
+    "$out|$(grep -c '^coder list ' "$TMP/stub.log")" "$(printf 'clab-tmp1 running\nclab-tmp2 stopped|2')"
+out=$(CODER_LIST="$TWO_WORKSPACES" CODER_LIST_FAIL=1 lab-list.sh 2>&1)
+ok "list ignores names from a failed Coder listing" "$?|$out" "0|"
+: > "$TMP/stub.log"
+out=$(cd "$TMP" && LAB_CONF="$TMP/lab-two.conf" CODER_LIST="$TWO_WORKSPACES" lab-destroy.sh --force clab-tmp2)
+ok "destroy reuses the Coder list from project resolution" \
+    "$out|$(grep -c '^coder list ' "$TMP/stub.log")|$(grep -c '^coder delete zeta-clab-tmp2 -y$' "$TMP/stub.log")" \
+    "dropped clab-tmp2|1|1"
 # And with nothing declared either, host is still the one answer there is — so it
 # is taken without asking.
 grep -v '_PROVISIONER=\|_BACKEND=' "$TMP/lab.conf" > "$TMP/lab-bare.conf"
@@ -663,10 +714,40 @@ for b in docker coder; do
     REMOTE="$HOME/.claude/projects/$(enc "$TMP/Widget-${b:0:1}lab-238-remote")"
     CLEAN_PROJ_DIRS+=("$REMOTE")
     mkdir -p "$REMOTE"; echo remote > "$REMOTE/x.jsonl"
+    : > "$TMP/stub.log"
     ERR=$(DOCKER_DOWN=1 lab-rebuild.sh 238 "$b" 2>&1 >/dev/null); RC=$?
     ok "rebuild stops when $b cannot be reached" "$RC|$ERR" "1|lab: $b could not be reached"
 done
+ok "rebuild asks an unreachable Coder once" "$(grep -c '^coder list ' "$TMP/stub.log")" 1
+: > "$TMP/stub.log"
+ERR=$(CODER_LIST='[{"name":"widget-clab-238-remote"}]' lab-rebuild.sh 238 coder 2>&1 >/dev/null); RC=$?
+ok "rebuild refuses a live Coder lab on one listing" \
+    "$RC|$(grep -c 'already has the coder lab clab-238-remote' <<<"$ERR")|$(grep -c '^coder list ' "$TMP/stub.log")" "1|1|1"
 rm "$TMP/bin/lab-attach.sh"
+
+# --- host and docker lifecycle stays off Coder --------------------------------
+task_file N262-local-only
+for b in host docker; do
+    expected="${b:0:1}lab-262-local-only"
+    local_tmp=$(lab-new.sh "$b" 2>/dev/null)
+    history="$HOME/.claude/projects/$(enc "$TMP/Widget-$expected")"
+    CLEAN_PROJ_DIRS+=("$history")
+    mkdir -p "$history"; echo session > "$history/x.jsonl"
+
+    : > "$TMP/stub.log"
+    out=$(lab-rename.sh "$local_tmp" 262 2>/dev/null)
+    ok "$b claim stays off Coder" "$?|$out|$(grep -c '^coder ' "$TMP/stub.log")" "0|$expected|0"
+    : > "$TMP/stub.log"
+    out=$(lab-for-task.sh 262 "$b" 2>/dev/null)
+    ok "$b task lookup stays off Coder" "$?|$out|$(grep -c '^coder ' "$TMP/stub.log")" "0|$expected|0"
+    : > "$TMP/stub.log"
+    out=$(lab-destroy.sh --force "$expected" 2>/dev/null)
+    ok "$b destroy stays off Coder" "$?|$out|$(grep -c '^coder ' "$TMP/stub.log")" "0|dropped $expected|0"
+    : > "$TMP/stub.log"
+    out=$(lab-rebuild.sh 262 "$b" 2>/dev/null)
+    ok "$b rebuild stays off Coder" "$?|$out|$(grep -c '^coder ' "$TMP/stub.log")" "0|$expected|0"
+    lab-destroy.sh --force "$expected" >/dev/null 2>&1
+done
 
 # --- an undeclared repo -------------------------------------------------------
 # A repo lab.conf does not list gets host labs beside its main checkout, from

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # List the labs that exist, one name per line.
 #
-# Derived from the filesystem, docker and coder every time; existence is never
-# stored. Docker and coder are asked only about projects whose provisioner is on
+# Derived from the filesystem, docker and coder on each run.
+# Docker and coder are asked only about projects whose provisioner is on
 # this machine; the rest are listed by their worktrees alone. Includes the
 # legacy numbered fixtures (dwt1, hwt3, cwt2), which can be attached to from a
 # launchpad but never claimed.
@@ -53,11 +53,13 @@ scan() {
             n="${c#"$prefix"}"
             known "$n" && names+="$n"$'\n'
         done < <(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -F "$prefix" || true)
-        while read -r w; do
-            [ -n "$w" ] || continue
-            n="${w#"$prefix"}"
-            known "$n" && names+="$n"$'\n'
-        done < <(coder list --output json 2>/dev/null | jq -r '.[].name' 2>/dev/null | grep -F "$prefix" || true)
+        if lab_workspaces_load; then
+            while read -r w; do
+                [ -n "$w" ] || continue
+                n="${w#"$prefix"}"
+                known "$n" && names+="$n"$'\n'
+            done < <(grep -F "$prefix" <<< "$LAB_WORKSPACES")
+        fi
     fi
     return 0
 }

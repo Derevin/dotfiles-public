@@ -98,7 +98,10 @@ STUB
 cat > "$TMP/bin/coder" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-    list) printf '[{"name":"%s"}]\n' "$(cat "$FIXTURE/coder/name")" ;;
+    list)
+        printf 'list\n' >> "$FIXTURE/coder/queries"
+        printf '[{"name":"%s"}]\n' "$(cat "$FIXTURE/coder/name")"
+        ;;
     rename)
         printf '%s|%s\n' "$1" "$(jq -r 'any(.[]; .pid != null)' "$FIXTURE/coder/roster.json" 2>/dev/null)" >> "$FIXTURE/coder/lifecycle"
         printf '%s\n' "$3" > "$FIXTURE/coder/name"
@@ -166,7 +169,10 @@ ok "Coder launches at the workspace cwd and attaches in its pane" \
     "$(row coder '.cwd + "|" + .name + "|" + (.args | last)')|$(keys)" \
     "$TMP/workspace|checkout-clab-tmp1|prompt with 'quotes'|stty rows 20 cols 80; claude attach $CID"
 
+: > "$TMP/coder/queries"
 NEW=$(lab-rename.sh clab-tmp1 238)
+ok "Coder claim shares its list between duplicate and collision checks" \
+    "$(wc -l < "$TMP/coder/queries")" 1
 ok "Coder stops the session before renaming the workspace" \
     "$(head -1 "$TMP/coder/lifecycle")|$NEW" "rename|false|clab-238-a-task"
 attach "$NEW" --continue

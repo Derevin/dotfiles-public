@@ -360,9 +360,7 @@ lab_resolve() {
   # it with nothing left to ask.
   [ -z "$key" ] && [ "$LAB_BACKEND" = coder ] && [ $# -eq 1 ] && key=$1
 
-  # Last resort. A coder lab has no worktree and no container, so when the cwd
-  # could not answer either, the workspace list is the only thing left to ask —
-  # one round-trip, cached for the process.
+  # Last, because it asks the network: once for all prefixes, unless that fails.
   if [ -z "$key" ] && [ "$LAB_BACKEND" = coder ]; then
     for p in "$@"; do
       lab_conf_key "$p" CONTAINER_PREFIX prefix
@@ -412,7 +410,7 @@ lab_backend_fallback() {
 
 # --- existence --------------------------------------------------------------
 
-# lab_container_exists <container> / lab_workspaces / lab_workspace_exists
+# lab_container_exists <container>
 lab_container_exists() { docker container inspect "$1" >/dev/null 2>&1; }
 # lab_containers — every container's name, stopped ones included. Fails when
 # docker cannot be asked, which lab_container_exists cannot tell from absent.
@@ -430,23 +428,28 @@ lab_container_up() {
   printf '%s\n' "$err" >&2
   return 1
 }
-# One round trip, cached for the process — the by-task lookup below reads the
-# same list, and a coder call has no timeout to spend twice. Returns 1 when coder
-# fails or prints no list, and leaves that uncached. null counts as an empty list.
-lab_workspaces() {
+# lab_workspaces_load — cache every workspace name in LAB_WORKSPACES: a network
+# round trip with no timeout. A command substitution reads the cache but cannot
+# fill it, so call this first. Fails, uncached, when coder fails or prints no
+# list; null is an empty list.
+lab_workspaces_load() {
+  [ -z "${LAB_WORKSPACES+x}" ] || return 0
   local json names
-  if [ -z "${LAB_WORKSPACES+x}" ]; then
-    json=$(coder list --output json 2>/dev/null) || return 1
-    names=$(jq -rs 'if length == 1 and (.[0] | . == null or type == "array")
-      then (.[0] // [])[].name else error("no list") end' <<<"$json" 2>/dev/null) || return 1
-    LAB_WORKSPACES=$names
-  fi
+  json=$(coder list --output json 2>/dev/null) || return 1
+  names=$(jq -rs 'if length == 1 and (.[0] | . == null or type == "array")
+    then (.[0] // [])[].name else error("no list") end' <<<"$json" 2>/dev/null) || return 1
+  LAB_WORKSPACES=$names
+}
+lab_workspaces() {
+  lab_workspaces_load || return 1
   printf '%s\n' "$LAB_WORKSPACES"
 }
-lab_workspace_exists() { lab_workspaces | grep -qxF "$1"; }
+lab_workspace_exists() {
+  lab_workspaces_load || return 1
+  grep -qxF "$1" <<< "$LAB_WORKSPACES"
+}
 
-# lab_exists <name> — existence is always derived, never stored, so it cannot
-# disagree with reality.
+# lab_exists <name>
 lab_exists() {
   lab_resolve "$1" || return 1
   case "$LAB_BACKEND" in
@@ -496,7 +499,7 @@ lab_task_lab() {
   if [ "$backend" != host ]; then
     local names
     case "$backend" in
-      coder) names=$(lab_workspaces) ;;
+      coder) lab_workspaces_load && names=$LAB_WORKSPACES ;;
       docker) names=$(lab_containers) ;;
     esac || { echo "lab: $backend could not be reached" >&2; return 1; }
     while read -r n; do

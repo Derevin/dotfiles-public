@@ -57,7 +57,7 @@ unreachable() {
 }
 case "$LAB_BACKEND" in
     docker) BACKEND_NAMES=$(lab_containers) || unreachable ;;
-    coder) BACKEND_NAMES=$(lab_workspaces) || unreachable ;;
+    coder) lab_workspaces_load || unreachable; BACKEND_NAMES=$LAB_WORKSPACES ;;
     *) BACKEND_NAMES="" ;;
 esac
 

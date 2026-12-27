@@ -144,6 +144,11 @@ mkdir -p "$TMP/two/Two"
 (cd "$TMP/two/Two" && git init -q .) 2>/dev/null
 ok "cwd decides when nothing local says" \
     "$(cd "$TMP/two/Two" && lab_resolve clab-007-y && echo "$LAB_CONTAINER")" two-clab-007-y
+ok "resolving away from a checkout finds the project with the workspace" \
+    "$(cd "$TMP" && unset LAB_WORKSPACES && \
+        coder() { printf '%s\n' '[{"name":"two-clab-007-y"}]'; } && \
+        lab_resolve clab-007-y && echo "$LAB_PROJECT_KEY|$LAB_CONTAINER")" \
+    "TWO|two-clab-007-y"
 # A cwd outside any repo is just a shell that happens to be elsewhere, not an
 # answer.
 fails bash -c 'cd /tmp && source "'"$SCRIPT_DIR"'/../scripts/lab-lib.sh" && lab_resolve hlab-tmp9'
@@ -317,8 +322,76 @@ ok "a start that keeps failing passes docker's error up" \
     "$(lab_container_up box 2>&1; echo "rc=$?")" "$(printf 'mountpoint was moved\nrc=1')"
 ok "a start that keeps failing gives up after three" "$(wc -l < "$TMP/starts")" 3
 unset -f docker sleep
-# Cached for the process, so the backend with no local evidence stays off the
-# network here too.
+
+unset LAB_WORKSPACES
+coder() { printf '%s\n' '[{"name":"one-clab-041-x"}]'; }
+lab_workspace_exists one-clab-041-x
+ok "a listed workspace exists" "$?" 0
+lab_workspace_exists one-clab-041
+ok "a partial workspace name does not exist" "$?" 1
+unset LAB_WORKSPACES
+coder() { echo "coder's own error" >&2; return 1; }
+(
+  set -euo pipefail
+  lab_workspace_exists one-clab-041-x || printf 'exists rc=%s\n' "$?" >&2
+  lab_task_lab coder 041
+  exit 99
+) > "$TMP/strict.out" 2> "$TMP/strict.err"
+ok "strict shell survives a failed existence probe and reports a failed task lookup" \
+    "$?|$(cat "$TMP/strict.out")|$(cat "$TMP/strict.err")" \
+    "$(printf '1||exists rc=1\nlab: coder could not be reached')"
+unset -f coder
+
+coder() {
+  printf 'list\n' >> "$TMP/workspace-calls"
+  [ -n "$CODER_LIST" ] || return 1
+  printf '%s\n' "$CODER_LIST"
+}
+CODER_LIST='[{"name":"one-clab-041-x"},{"name":"two-clab-007-y"}]'
+: > "$TMP/workspace-calls"
+(
+  unset LAB_WORKSPACES
+  lab_workspace_exists one-clab-041-x &&
+      lab_workspace_exists two-clab-007-y &&
+      ! lab_workspace_exists one-clab-041
+)
+ok "three existence probes share one workspace list" "$?|$(wc -l < "$TMP/workspace-calls")" "0|1"
+
+: > "$TMP/workspace-calls"
+(
+  cd "$TMP" && unset LAB_WORKSPACES && lab_resolve clab-007-y
+)
+ok "last-resort project resolution shares the list across projects" "$?|$(wc -l < "$TMP/workspace-calls")" "0|1"
+
+: > "$TMP/workspace-calls"
+(
+  unset LAB_WORKSPACES
+  lab_task_lab coder 041 > "$TMP/task-lab.out" && lab_workspace_exists two-clab-007-y
+)
+ok "a task lookup fills the cache for the next probe" \
+    "$?|$(cat "$TMP/task-lab.out")|$(wc -l < "$TMP/workspace-calls")" "0|clab-041-x|1"
+
+: > "$TMP/workspace-calls"
+states=$(
+  unset LAB_WORKSPACES
+  CODER_LIST=
+  lab_workspaces_load > "$TMP/load.out"
+  printf '%s|%s|%s\n' "$?" "${LAB_WORKSPACES+set}" "$(cat "$TMP/load.out")"
+  lab_workspaces > "$TMP/workspaces"
+  printf '%s|%s|%s\n' "$?" "${LAB_WORKSPACES+set}" "$(cat "$TMP/workspaces")"
+  lab_workspace_exists one-clab-041-x
+  printf '%s|%s\n' "$?" "${LAB_WORKSPACES+set}"
+  CODER_LIST='[]'
+  lab_workspaces_load
+  printf '%s|%s|%s\n' "$?" "${LAB_WORKSPACES+set}" "${LAB_WORKSPACES-}"
+  lab_workspace_exists one-clab-041-x
+  printf '%s' "$?"
+)
+ok "failed reads retry until Coder answers with an empty list" \
+    "$states|$(wc -l < "$TMP/workspace-calls")" "$(printf '1||\n1||\n1|\n0|set|\n1|4')"
+unset -f coder
+
+# A preset empty list keeps this lookup off the network.
 LAB_WORKSPACES=''
 ok "a backend with no lab for it" "$(lab_task_lab coder 041)" ""
 coder() { echo asked >> "$TMP/coder-calls"; }

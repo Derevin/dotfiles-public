@@ -50,6 +50,10 @@ LAB_PROJECT_OVERRIDE="$PROJECT" lab_resolve "$NEW"
 NEW_WORKTREE="$LAB_WORKTREE"
 NEW_CONTAINER="$LAB_CONTAINER"
 
+# Loaded here so the collision check below reuses it. A failure is left to
+# lab_task_lab, which asks again and reports it.
+[ "$BACKEND" != coder ] || lab_workspaces_load || true
+
 # Keyed on the id, because the checks below compare whole names and a name
 # carries the slug: a lab claimed for this task before it was retitled derives a
 # different name now and would slip past every one of them. NEW itself is left to
