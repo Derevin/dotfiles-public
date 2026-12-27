@@ -82,18 +82,43 @@ pane_split() {
   printf '%s' "$pane"
 }
 
-# pane_dispatch <anchor> <cmd> [rows] [side] [dir] — a dispatch pane at the
-# anchor. Three rows by default, and it never resizes: nothing runs after the
-# command, so there is nothing left to grow it. No pane id comes back — a pane
-# that closes itself is nothing a caller can hold on to.
+# pane_dispatch_anchor <caller> — bottom-right pane in the caller's window,
+# skipping dispatch panes so they don't split each other's rows, and panes under
+# five rows, which can't give up three plus a border. No match: the caller.
+# The window layout preserves unzoomed pane bounds as widthxheight,x,y,pane.
+pane_dispatch_anchor() {
+  local caller=$1 window anchor=""
+  if window=$(tmux display-message -pt "$caller" '#{window_layout}' \; \
+      list-panes -t "$caller" -f '#{!=:#{remain-on-exit},failed}' -F '#{pane_id}' 2>/dev/null); then
+    anchor=$(awk '
+      NR == 1 { layout = $0; next }
+      { eligible[$1] = 1 }
+      END {
+        while (match(layout, /[0-9]+x[0-9]+,[0-9]+,[0-9]+,[0-9]+/)) {
+          split(substr(layout, RSTART, RLENGTH), cell, /[x,]/)
+          layout = substr(layout, RSTART + RLENGTH)
+          id = "%" cell[5]
+          if (!(id in eligible) || cell[2] < 5) continue
+          right = cell[3] + cell[1]
+          bottom = cell[4] + cell[2]
+          if (!pane || right > best_right || (right == best_right && bottom > best_bottom)) {
+            pane = id
+            best_right = right
+            best_bottom = bottom
+          }
+        }
+        if (pane) print pane
+      }
+    ' <<< "$window")
+  fi
+  printf '%s\n' "${anchor:-$caller}"
+}
+
+# pane_dispatch <anchor> <cmd> [rows] [side] [dir] — open a dispatch pane,
+# three rows by default. A split below releases its rows upward on close.
+# Pass -b for a fixed layout that needs the pane above the anchor.
 #
-# side is passed, not derived: the pane a window opens above its first quadrant
-# sits above one tagged @split-dir down, so asking pane_split_before would flip
-# it below and rearrange the layout. A caller with no layout of its own passes
-# $(pane_split_before <anchor>).
-#
-# dir reaches both the split and the respawn — splitting empty separates the
-# pane's own start directory from the command's, so it has to be given twice.
+# dir reaches both the split and the respawn because each sets its own cwd.
 pane_dispatch() {
   local anchor=$1 cmd=$2 rows=${3:-3} side=${4:-} dir=${5:-} pane
   local args=(split-window -v -d -P -F '#{pane_id}' -l "$rows" -t "$anchor")

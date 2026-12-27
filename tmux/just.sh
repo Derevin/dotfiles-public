@@ -174,8 +174,7 @@ done
 declare -F lab_resolve >/dev/null || { echo "just.sh: cannot find lab-lib.sh" >&2; exit 1; }
 
 # Foreground splits open minimal — 1 row — so a long-running recipe doesn't eat
-# the window; zoom/resize the pane when the output matters. Dispatch panes size
-# themselves, and pane-lib owns what they open at.
+# the window; zoom/resize the pane when the output matters.
 SPLIT_SIZE=1
 
 # Build one POSIX-quoted command line from argv. `coder ssh -- argv...`
@@ -857,10 +856,6 @@ DIRENV_LOAD='command -v direnv >/dev/null && eval "$(direnv export bash)"; '
 
 # Dispatch to target pane if running inside tmux popup with caller context
 if [ -n "$CALLER_PANE_ID" ]; then
-    # Which side a dispatch pane opens on. The foreground splits further down
-    # ask for themselves, against whichever pane they end up anchored to.
-    SPLIT_BEFORE=$(pane_split_before "$CALLER_PANE_ID")
-
     # If the caller pane is bound to a containerized lab, route dispatch through
     # lab-shell so commands run inside the right container at the right cwd.
     # Global recipes always run on the host — by definition they're not project-local.
@@ -885,11 +880,14 @@ if [ -n "$CALLER_PANE_ID" ]; then
         [ "${LAB_BACKEND:-}" = host ] && LAB=""
     fi
 
+    if [[ $BACKGROUND -eq 1 || $BACKGROUND_TAKEOVER -eq 1 ]]; then
+        DISPATCH_ANCHOR=$(pane_dispatch_anchor "$CALLER_PANE_ID")
+    fi
     if [[ $BACKGROUND -eq 1 || $BACKGROUND_TAKEOVER -eq 1 ]] && [ -n "$LAB" ]; then
         # One arm for both markers: what separates them is takeover's willingness
         # to type into an idle caller, and a caller bound to a backend has no
         # host shell to type into.
-        pane_dispatch "$CALLER_PANE_ID" "lab-shell $LAB \"$cmd\"" "" "$SPLIT_BEFORE"
+        pane_dispatch "$DISPATCH_ANCHOR" "lab-shell $LAB \"$cmd\""
     elif [[ $BACKGROUND_TAKEOVER -eq 1 ]]; then
         # Background-takeover: send to caller pane if idle bash in single-pane window; else dispatch pane
         c_win_panes=$(tmux display-message -t "$CALLER_PANE_ID" -p '#{window_panes}')
@@ -897,10 +895,10 @@ if [ -n "$CALLER_PANE_ID" ]; then
         if [[ $c_win_panes -eq 1 && "$c_pane_cmd" =~ ^(bash|zsh)$ ]] && ! pane_busy "$CALLER_PANE_ID"; then
             tmux send-keys -t "$CALLER_PANE_ID" "cd '$PWD' && $cmd" Enter
         else
-            pane_dispatch "$CALLER_PANE_ID" "cd '$PWD' && $DIRENV_LOAD$cmd" "" "$SPLIT_BEFORE" "$PWD"
+            pane_dispatch "$DISPATCH_ANCHOR" "cd '$PWD' && $DIRENV_LOAD$cmd" "" "" "$PWD"
         fi
     elif [[ $BACKGROUND -eq 1 ]]; then
-        pane_dispatch "$CALLER_PANE_ID" "cd '$PWD' && $DIRENV_LOAD$cmd" "" "$SPLIT_BEFORE" "$PWD"
+        pane_dispatch "$DISPATCH_ANCHOR" "cd '$PWD' && $DIRENV_LOAD$cmd" "" "" "$PWD"
     elif [ -n "$LAB" ]; then
         # Foreground in a lab backend. pane_current_command on the host
         # is always 'docker' (or 'coder'), so use tmux options + in-backend

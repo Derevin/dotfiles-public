@@ -40,8 +40,8 @@ export TMUX_TMPDIR="$TMP/tmux" XDG_RUNTIME_DIR="$TMP/run"
 mkdir -p "$TMUX_TMPDIR" "$XDG_RUNTIME_DIR"
 unset TMUX TMUX_PANE
 
-# Two of the pane assertions below call the library directly rather than through
-# a script — the split-empty ordering is the thing under test, not its callers.
+# Some pane assertions below call the library directly rather than through a
+# script — the library is the thing under test, not its callers.
 # Sourced past the two lines above, so anything it ever runs at source time is
 # already pinned to this test's own server.
 source "$SCRIPT_DIR/../scripts/pane-lib.sh"
@@ -384,13 +384,26 @@ GLOBAL=0
 for a in "$@"; do [ "$a" = -g ] && GLOBAL=1; done
 case "$*" in
     *--dump*) [ "$GLOBAL" = 1 ] && echo '{}' || echo '{"recipes":{"here":{"body":[],"parameters":[]}}}'; exit 0 ;;
-    *--list*) [ "$GLOBAL" = 1 ] && printf 'boom\nfine\n' || echo here; exit 0 ;;
-    *--show*) printf '%s:\n' "${@: -1}"; [ "${@: -1}" = here ] || echo '    @# background'; exit 0 ;;
+    *--list*)
+        [ "$GLOBAL" = 1 ] && printf 'boom\nfine\nhold-background\nhold-takeover\n' || printf 'here\nlab-background\n'
+        exit 0 ;;
+    *--show*)
+        printf '%s:\n' "${@: -1}"
+        case "${@: -1}" in
+            here) ;;
+            hold-takeover) echo '    @# background_takeover' ;;
+            *) echo '    @# background' ;;
+        esac
+        exit 0 ;;
 esac
-[ "${@: -1}" != here ] || echo "$TMUX_PANE $PWD" >> "$HOME/here.log"
-[ "${@: -1}" = boom ] || exit 0
-echo "recipe blew up" >&2
-exit 3
+recipe=${@: -1}
+case "$recipe" in
+    here) echo "$TMUX_PANE $PWD" >> "$HOME/here.log" ;;
+    boom) echo "recipe blew up" >&2; exit 3 ;;
+    hold-*)
+        printf '%s\n' "$TMUX_PANE" > "$HOME/$recipe.pane"
+        while [ ! -f "$HOME/$recipe.done" ]; do sleep 0.1; done ;;
+esac
 STUB
 cat > "$TMP/bin/fzf" <<'STUB'
 #!/usr/bin/env bash
@@ -426,6 +439,96 @@ tmux set-environment -g JUST_CALLER "$P7"
 FZF_PICK=fine just.sh >/dev/null 2>&1
 ok "a background recipe that succeeds closes its split" "$(yn wait_for alone "$P7")" y
 tmux set-environment -gu JUST_CALLER
+
+# --- background dispatch in a multi-pane window ------------------------------
+# The upper right is subdivided, so its rightmost pane starts farther right
+# than the base at the bottom. The caller has a sibling above it to catch
+# rows returned to the wrong pane.
+dispatch_layout() {
+    local left right upper lower caller base
+    left=$(new_pane)
+    tmux resize-window -t "$left" -x 80 -y 50
+    right=$(tmux split-window -hdP -F '#{pane_id}' -t "$left")
+    base=$(tmux split-window -vdP -l 19 -F '#{pane_id}' -t "$right")
+    tmux split-window -hdb -t "$right"
+    upper=$(tmux split-window -vdP -l 39 -F '#{pane_id}' -t "$left")
+    caller=$(tmux split-window -vdP -l 29 -F '#{pane_id}' -t "$upper")
+    lower=$(tmux split-window -vdP -l 23 -F '#{pane_id}' -t "$caller")
+    tmux split-window -vd -l 12 -t "$lower"
+    tmux set-option -pt "$caller" @split-dir up
+    tmux set-option -pt "$base" @split-dir up
+    printf '%s %s\n' "$caller" "$base"
+}
+pane_heights() { tmux list-panes -t "$1" -F '#{pane_id} #{pane_height}' | sort; }
+pane_format() { is_pane "$1" && tmux display-message -pt "$1" "$2"; }
+pane_position() { pane_format "$1" '#{pane_left} #{pane_right} #{pane_top}'; }
+position_below() {
+    local left right bottom
+    read -r left right bottom <<< "$(pane_format "$1" '#{pane_left} #{pane_right} #{pane_bottom}')"
+    [ -n "$bottom" ] && printf '%s %s %s\n' "$left" "$right" "$((bottom + 2))"
+}
+start_recipe() {
+    rm -f "$HOME/$1.pane" "$HOME/$1.done"
+    FZF_PICK=$1 just.sh >/dev/null 2>&1 || return 1
+    wait_for test -s "$HOME/$1.pane" && cat "$HOME/$1.pane"
+}
+pane_gone() { ! is_pane "$1"; }
+finish_recipe() {
+    touch "$HOME/$1.done"
+    [ -n "$2" ] && wait_for pane_gone "$2"
+}
+
+for recipe in hold-background hold-takeover; do
+    read -r caller base <<< "$(dispatch_layout)"
+    before=$(pane_heights "$caller")
+    # Splitting a zoomed caller reveals the underlying layout.
+    [ "$recipe" != hold-takeover ] || tmux resize-pane -Z -t "$caller"
+    new_pane >/dev/null
+    tmux set-environment -g JUST_CALLER "$caller"
+    dispatch=$(start_recipe "$recipe")
+    ok "$recipe opens below the bottom-right base" \
+        "$(pane_position "$dispatch")" "$(position_below "$base")"
+    ok "$recipe restores pane heights on exit" \
+        "$(finish_recipe "$recipe" "$dispatch" && pane_heights "$caller")" "$before"
+done
+
+read -r caller base <<< "$(dispatch_layout)"
+before=$(pane_heights "$caller")
+tmux set-environment -g JUST_CALLER "$caller"
+older=$(start_recipe hold-background)
+newer=$(start_recipe hold-takeover)
+ok "a second dispatch opens between the bottom-right base and the first dispatch" \
+    "$(pane_position "$newer")|$(pane_position "$older")" \
+    "$(position_below "$base")|$(position_below "$newer")"
+ok "overlapping dispatch panes each have three rows" \
+    "$(pane_format "$older" '#{pane_height}')|$(pane_format "$newer" '#{pane_height}')" \
+    '3|3'
+# Closing the older pane first gives its rows to the newer one until it exits.
+ok "closing both dispatch panes restores the starting heights" \
+    "$(finish_recipe hold-background "$older" && finish_recipe hold-takeover "$newer" && pane_heights "$caller")" "$before"
+tmux set-environment -gu JUST_CALLER
+
+# A foreground recipe's split is one row, which tmux refuses to split. Four rows
+# would split, but leave the dispatch pane only two.
+for rows in 1 4; do
+    caller=$(new_pane)
+    tmux split-window -vd -l "$rows" -t "$caller"
+    before=$(pane_heights "$caller")
+    tmux set-environment -g JUST_CALLER "$caller"
+    dispatch=$(start_recipe hold-background)
+    ok "a dispatch skips a $rows-row pane at the bottom right" \
+        "$(pane_position "$dispatch")|$(pane_format "$dispatch" '#{pane_height}')" "$(position_below "$caller")|3"
+    ok "a dispatch above a $rows-row pane restores pane heights on exit" \
+        "$(finish_recipe hold-background "$dispatch" && pane_heights "$caller")" "$before"
+done
+tmux set-environment -gu JUST_CALLER
+
+only_dispatch=$(new_pane)
+tmux set-option -pt "$only_dispatch" remain-on-exit failed
+ok "dispatch anchor falls back to the caller if no base pane exists" \
+    "$(pane_dispatch_anchor "$only_dispatch" 2>/dev/null)" "$only_dispatch"
+ok "dispatch anchor falls back to the caller if the window query fails" \
+    "$(pane_dispatch_anchor '%999999' 2>/dev/null)" '%999999'
 
 # --- a dispatch pane outlives a command that fails instantly ------------------
 # The race the split-empty order closes. Handed straight to split-window, a
@@ -539,6 +642,16 @@ ok "attach refuses a lab whose container will not start" "$(yn lab-attach.sh --p
 ok "a refused attach retries the start" "$(grep -c "^start widget-$H$" "$DOCKER_STUB_DIR/calls")" 3
 ok "a refused attach leaves the pane as it was" "$(tmux display-message -pt "$PC" -p '#{pane_pid}')" "$PID"
 ok "a refused attach leaves the pane untagged" "$(yn untagged "$PC")" y
+
+# The caller's lab determines routing even when the dispatch opens elsewhere.
+read -r caller base <<< "$(dispatch_layout)"
+tmux set-option -pt "$caller" @lab "$H"
+tmux set-environment -g JUST_CALLER "$caller"
+FZF_PICK=lab-background just.sh >/dev/null 2>&1
+dispatch=$(tmux list-panes -t "$caller" -F '#{pane_id} #{remain-on-exit}' | awk '$2 == "failed" { print $1 }')
+ok "the caller's lab failure holds below the bottom-right base" \
+    "$(wait_for dead "$dispatch" && pane_position "$dispatch")" "$(position_below "$base")"
+tmux set-environment -gu JUST_CALLER
 
 # --- a foreground recipe from a child whose main pane is gone -----------------
 # @just_caller outlives the pane it names. Dispatched at that one, tmux finds no
