@@ -90,11 +90,16 @@ def send(client, command):
 
 
 try:
+    expected_nice = None
+    if has_slices():
+        launch_nice = os.getpriority(os.PRIO_PROCESS, 0)
+        expected_nice = os.nice(max(1, 1 - launch_nice))
     first, _ = open_popup("first")
     server_pid = query("#{pid}")
     assert server_pid
-    if has_slices():
+    if expected_nice is not None:
         assert slice_ns(query("#{pane_pid}")) == 100000, "the first popup did not get the short time slice"
+        assert os.getpriority(os.PRIO_PROCESS, int(server_pid)) == expected_nice, "popup server niceness changed"
     send(first, "detach-client")
     assert first.wait(timeout=3) == 0
     wait_for(lambda: query("#{pid} #{server_sessions}") == f"{server_pid} 0",
