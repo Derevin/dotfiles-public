@@ -125,6 +125,7 @@ cat > "$TMP/bin/claude" <<'EOF'
 set -eu
 "$CLAUDE_STUB_SCRIPT" "$@"
 [[ $1 == -p ]]
+printf '%s\n' "${CLAUDE_CODE_EFFORT_LEVEL-unset}" > "$SWEEP_TEST_DIR/claude-effort"
 read -r skill project flag _ <<< "$2"
 kind=${skill#/}
 [[ $kind != *-sweep ]] || kind=${kind%-sweep}
@@ -188,6 +189,7 @@ add_ledger_line() {
         test-bloat) detail='area: src (1200 lines)' ;;
         claude-md) detail='files: CLAUDE.md (94 lines), src/CLAUDE.md (12 lines)' ;;
         build-cost) detail='totals: --lib 90000 IR lines, 800 KiB expanded; build 41 s — hotspots: crate::run 1200' ;;
+        implicit-state) detail='findings: 3 new, 1 covered' ;;
     esac
     printf -- '- %s %s — %s — filed: %s\n' "$day" "$kind" "$detail" "${4:-none}" >> "$STORE/$project/SWEEPS.md"
 }
@@ -206,7 +208,7 @@ reset_runs() {
     done
     mkdir -p "$STATE"
     rm -f "$USAGE" "$STATE/runner.log" "$STATE/runs.log" \
-        "$TMP/sync-lock-fds" "$TMP/usage-refresh" "$TMP/task-list"
+        "$TMP/sync-lock-fds" "$TMP/usage-refresh" "$TMP/task-list" "$TMP/claude-effort"
     rm -rf "$TASKS_ROOT/alpha"
 }
 
@@ -412,7 +414,8 @@ opt_in() (
 opt_out() (
     cd "$HOME/repos/alpha" && git rm -q "$1" && git commit -qm 'Opt out'
 )
-for spec in 'claude-md .claudesweep 7' 'test-bloat .testsweep 14' 'build-cost .buildsweep 28'; do
+for spec in 'claude-md .claudesweep 7' 'test-bloat .testsweep 14' 'build-cost .buildsweep 28' \
+    'implicit-state .statesweep 28'; do
     read -r kind marker interval <<< "$spec"
     due_day=$(date -d "$interval days ago" +%F)
     early_day=$(date -d "$((interval - 1)) days ago" +%F)
@@ -508,6 +511,12 @@ for spec in 'claude-md .claudesweep 7' 'test-bloat .testsweep 14' 'build-cost .b
     done
     rm "$HOME/repos/alpha/$marker"
 done
+
+reset_runs
+rc=0
+CLAUDE_CODE_EFFORT_LEVEL=low "$SWEEP" alpha quality > "$TMP/runner.out" 2>&1 || rc=$?
+ok "the sweep's Claude process does not inherit the effort override" \
+    "$rc:$(runs):$(cat "$TMP/claude-effort")" "0:/quality-sweep alpha:unset"
 
 reset_runs
 unmarked=
@@ -663,7 +672,7 @@ rc=0
 help=$(HOME="$TMP/help-home" "$SWEEP" --help 2>/dev/null) || rc=$?
 ok "help describes all due sweeps and lists every kind without creating state" \
     "$rc:$(head -1 <<< "$help" | grep -c 'every due'):$(grep '^Usage:' <<< "$help"):$([[ ! -e $TMP/help-home ]] && echo empty)" \
-    "0:1:Usage: sweep.sh [project build-cost|claude-md|qa-context|quality|test-bloat]:empty"
+    "0:1:Usage: sweep.sh [project build-cost|claude-md|implicit-state|qa-context|quality|test-bloat]:empty"
 
 if [[ -f $PUBLIC_DIR/../dotfiles_install.py ]]; then
     rc=0
@@ -683,6 +692,7 @@ expected = {
     ".claude/skills/quality-sweep": root / "public/claude/skills/quality-sweep",
     ".claude/skills/test-bloat-sweep": root / "public/claude/skills/test-bloat-sweep",
     ".claude/skills/build-cost-sweep": root / "public/claude/skills/build-cost-sweep",
+    ".claude/skills/implicit-state-sweep": root / "public/claude/skills/implicit-state-sweep",
     ".claude/skills/claude-md-sweep": root / "public/claude/skills/claude-md-sweep",
 }
 assert all(dst != ".config/dotfiles/sweeps.conf" for _, dst in public_layer.mappings())
@@ -709,7 +719,7 @@ ok "the schedule paragraph covers the loop, kind intervals and task cap, and the
     "1:1:1:1:0"
 opt_in_terms() {
     local doc_paragraph term
-    doc_paragraph=$(awk -v RS= -v kind="$1" -v marker="$2" 'index($0, "A `" kind "` sweep") && index($0, marker)' <<< "$doc" | tr '\n' ' ')
+    doc_paragraph=$(awk -v RS= -v kind="$1" -v marker="$2" '$0 ~ ("^An? `" kind "` sweep") && index($0, marker)' <<< "$doc" | tr '\n' ' ')
     shift 2
     for term; do
         [[ $doc_paragraph == *"$term"* ]] || echo "missing: $term"
@@ -721,6 +731,12 @@ ok "one Sweeps paragraph covers test-bloat's opt-in, interval, proof method and 
 ok "one Sweeps paragraph covers build-cost's opt-in, interval, scratch dir, tools and limits" \
     "$(opt_in_terms build-cost .buildsweep 'tracked `.buildsweep`' 'one per line' '28 days' 'Rust only' \
         'clean default branch' '`~/.cache/sweep-build-cost/<project>`' 'installs' 'at most three' 'never edits')" ""
+ok "one Sweeps paragraph covers implicit-state's opt-in, interval, agents and task covering" \
+    "$(opt_in_terms implicit-state .statesweep '28 days' 'tracked `.statesweep` at the repo root' \
+        'clean default branch' 'one finder over the whole project' 'one verifier' \
+        'at most one open "Judge and fix implicit state findings" task' 'adds new findings to it' \
+        'already covers' 'canceled tasks' '"not worth it"' 'glossary or an ADR records as intended' 'recorded as fixed' \
+        'is new unless another task covers it' 'never edits code')" ""
 ok "one Sweeps paragraph covers claude-md's opt-in, interval, files, slice, findings and two open tasks" \
     "$(opt_in_terms claude-md .claudesweep 'tracked `.claudesweep`' 'seven days' 'clean default branch' \
         'every tracked `CLAUDE.md`' '`@`-import' \
@@ -735,9 +751,10 @@ ok "one Sweeps paragraph covers claude-md's opt-in, interval, files, slice, find
         'never edits what it reads, adds a check or runs a trial itself')" ""
 ok "the ledger paragraph says claude-md takes its file rotation from it" \
     "$(grep -Fc '`claude-md` file rotation' <<< "$(tr '\n' ' ' <<< "$logs")")" "1"
-force=$(awk -v RS= '/just sweep <project> <kind>/' <<< "$doc")
+force=$(awk -v RS= '/^Use `just sweep <project> <kind>`/' <<< "$doc")
 ok "the force paragraph names every opt-in kind and marker, and .nosweep covers every kind" \
-    "$(for term in '`claude-md`' '`test-bloat`' '`build-cost`' '`.claudesweep`' '`.testsweep`' '`.buildsweep`'; do
+    "$(for term in '`claude-md`' '`test-bloat`' '`build-cost`' '`implicit-state`' \
+        '`.claudesweep`' '`.testsweep`' '`.buildsweep`' '`.statesweep`'; do
         [[ $force == *"$term"* ]] || echo "missing: $term"
     done):$(awk -v RS= '/`\.nosweep`/' <<< "$doc" | grep -c 'every kind')" \
     ":1"
@@ -746,8 +763,8 @@ skill_step() {
     awk -v head="$2" '/^[0-9]+\. / { on = index($0, head) == 1 } on' "$PUBLIC_DIR/claude/skills/$1/SKILL.md"
 }
 ok "every sweep kind skips directories marked .nosweep" \
-    "$(skill_step quality-sweep '2. **Pick' | grep -Fc '`.nosweep`'):$(skill_step qa-context '6. **Code contradictions' | grep -Fc '`.nosweep`'):$(skill_step test-bloat-sweep '2. **Areas' | grep -Fc '`.nosweep`'):$(skill_step build-cost-sweep '4. **Rank' | grep -Fc '`.nosweep`'):$(skill_step claude-md-sweep '2. **Files' | grep -Fc '`.nosweep`')" \
-    "1:1:1:1:1"
+    "$(skill_step quality-sweep '2. **Pick' | grep -Fc '`.nosweep`'):$(skill_step qa-context '6. **Code contradictions' | grep -Fc '`.nosweep`'):$(skill_step test-bloat-sweep '2. **Areas' | grep -Fc '`.nosweep`'):$(skill_step build-cost-sweep '4. **Rank' | grep -Fc '`.nosweep`'):$(skill_step claude-md-sweep '2. **Files' | grep -Fc '`.nosweep`'):$(skill_step implicit-state-sweep '2. **Find' | grep -Fc '`.nosweep`')" \
+    "1:1:1:1:1:1"
 
 # The bullet that opens with <head>, as one line.
 skill_bullet() {
@@ -789,6 +806,85 @@ missing=$(missing_step_terms build-cost-sweep <<'EOF'
 EOF
 )
 ok "the build-cost skill states its marker, pins, scratch dir, bars and limits where each applies" "$missing" ""
+
+missing=$(missing_step_terms implicit-state-sweep <<'EOF'
+1. **Resolve|`git ls-files --error-unmatch .statesweep`
+1. **Resolve|clean checkout on its default branch
+1. **Resolve|commit hash
+2. **Find|temporary report directory outside the checkout
+2. **Find|tracked file list
+2. **Find|vendored code
+2. **Find|generated files
+2. **Find|directory that holds a tracked `.nosweep`
+2. **Find|one **implicit-state-finder** over the whole project
+2. **Find|`fork-collect.sh <report-dir> <agent-id>:<file>`
+2. **Find|Stop if collection fails
+2. **Find|explicitly says it found none
+2. **Find|empty or cut-off report
+2. **Find|With no findings, skip to step 5 with zero new and zero covered
+3. **Verify|the finder report and a report path to one **finding-verifier**
+3. **Verify|no diff or commit log
+3. **Verify|verdict for each finding
+3. **Verify|Stop if collection fails or any verdict is missing
+3. **Verify|Drop refuted findings
+3. **Verify|Keep unsettled findings with what would settle them
+3. **Verify|share a root cause
+3. **Verify|primary location under **Where**
+3. **Verify|each member's location and path
+3. **Verify|one finding for IDs and counts
+4. **File|`taskania next-id --project <project>`
+4. **File|git fetch && git merge-base --is-ancestor '@{upstream}' HEAD
+4. **File|If either fails, stop with `Sweep failed: <why>` before filing
+4. **File|`todo/`, `planning/`, `planned/`, `active/`, `stale/`, `done/` and `canceled/`
+4. **File|same file or symbol and the same defect
+4. **File|Ignore shifted line numbers
+4. **File|Treat doubtful matches as covered
+4. **File|**Open or canceled** tasks cover matches
+4. **File|**Done** tasks cover matches except findings recorded as fixed
+4. **File|Name the earlier task in the entry for a returned defect
+4. **File|with no verdict in a `while active` section
+4. **File|One covering task is enough
+4. **File|glossary or an ADR records the behaviour as intended
+4. **File|"Judge and fix implicit state findings"
+4. **File|its ID appears after `filed:` on an `implicit-state` line in `SWEEPS.md`
+4. **File|Compare IDs by number
+4. **File|highest number
+4. **File|`taskania create --project <project> --body-file - "Judge and fix implicit state findings"`
+4. **File|Look up its path again right before editing
+4. **File|`## Added by the sweep YYYY-MM-DD while active`
+4. **File|`taskania commit "Sweep: <task slug>"`
+4. **File|section committed locally counts
+4. **File|If filing fails, end with `Sweep failed: <why>` before adding a ledger line
+4. **File|Both the new body and an added section open with the commit hash
+4. **File|a failing test that walks its Path
+4. **File|`- <id>: fixed` or `- <id>: not worth it: <reason>`
+4. **File|`### F<n> — <one-line title>`
+4. **File|**Where** (`file:line`), **State** (the state variables), **Problem**, **Path**
+4. **File|**Evidence** (the verifier's label and lines)
+4. **File|continue after the task's highest ID
+5. **Record|using the local date
+5. **Record|`- YYYY-MM-DD implicit-state — findings: <n> new, <n> covered — filed: <ID or none>`
+5. **Record|`new` counts findings filed this run
+5. **Record|`covered` counts confirmed or unsettled findings already covered
+5. **Record|`context-commit.sh --project <project> "<project>: sweep — implicit-state"`
+5. **Record|a line committed locally counts
+5. **Record|If committing fails, end with `Sweep failed: <why>` and leave no uncommitted sweep line
+EOF
+)
+ok "implicit-state instructions pin the dispatch, filing decisions and ledger at their steps" "$missing" ""
+skill_intro=$(awk 'NR > 1 && /^---$/ { body = 1; next } /^1\. / { exit } body' \
+    "$PUBLIC_DIR/claude/skills/implicit-state-sweep/SKILL.md" | tr -s ' \n' ' ')
+ok "implicit-state stops before filing or recording on missing prerequisites or reports" \
+    "$(lacks "$skill_intro" 'without editing it' 'reports outside the checkout' 'context refresh fails' \
+        'context directory' '`.statesweep` marker is missing' 'finder or verifier leaves no usable report' \
+        'file nothing, leave the ledger untouched' '`Sweep failed: <why>`')" ""
+
+finder="$PUBLIC_DIR/claude/agents/implicit-state-finder.md"
+frontmatter=$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && /^---$/ { exit } NR > 1' "$finder")
+ok "the finder runs at xhigh with the trial's tools plus report writing" \
+    "$(lacks "$frontmatter" 'name: implicit-state-finder' 'model: opus' 'effort: xhigh' 'tools: Read, Grep, Glob, Write')" ""
+prompt="Find the implicit state machines in this codebase: state spread over flags, enums, optionals or strings, where no single type or function enforces which combinations and transitions are legal. Report only those where you can show a reachable illegal state, a missed transition, or fields that must change together and at some site don't. For each give file:line, the state variables, and the path that reaches the problem."
+ok "the finder keeps the trialled prompt verbatim" "$(grep -Fxc -- "$prompt" "$finder")" 1
 
 missing=
 filing=$(skill_step qa-context '7. **File' | tr -s ' \n' ' ')
@@ -988,7 +1084,7 @@ ok "the claude-md skill's narrow class finds every place a rule applies, routes 
 # Cap cases prove nothing on a line shape no sweep writes.
 ledger_shape() { sed -E 's/^- [^ ]+ //; s/: [^—]*/:/g'; }
 for pair in 'quality quality-sweep' 'qa-context qa-context' 'test-bloat test-bloat-sweep' \
-    'build-cost build-cost-sweep' 'claude-md claude-md-sweep'; do
+    'build-cost build-cost-sweep' 'claude-md claude-md-sweep' 'implicit-state implicit-state-sweep'; do
     read -r kind skill <<< "$pair"
     : > "$STORE/ghost/SWEEPS.md"
     add_ledger_line "$TODAY" "$kind" ghost U108

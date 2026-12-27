@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-declare -A interval_days=([qa-context]=7 [quality]=7 [claude-md]=7 [test-bloat]=14 [build-cost]=28)
+declare -A interval_days=([qa-context]=7 [quality]=7 [claude-md]=7 [test-bloat]=14 [build-cost]=28 [implicit-state]=28)
 # A kind listed here runs only where a project tracks its marker at the repo root.
-declare -A opt_in_marker=([claude-md]=.claudesweep [test-bloat]=.testsweep [build-cost]=.buildsweep)
+declare -A opt_in_marker=([claude-md]=.claudesweep [test-bloat]=.testsweep [build-cost]=.buildsweep [implicit-state]=.statesweep)
 usage() {
     local -a kinds
     local IFS='|'
@@ -85,7 +85,9 @@ opted_in() (
     [[ -n $tracked ]]
 )
 
-needs_clean_default_branch() { [[ $1 == quality || $1 == claude-md || $1 == test-bloat || $1 == build-cost ]]; }
+needs_clean_default_branch() {
+    [[ $1 == quality || $1 == claude-md || $1 == test-bloat || $1 == build-cost || $1 == implicit-state ]]
+}
 
 on_clean_default_branch() (
     exec {lock}>&-
@@ -212,10 +214,12 @@ run_sweep() (
         claude-md) prompt="/claude-md-sweep $project" ;;
         test-bloat) prompt="/test-bloat-sweep $project" ;;
         build-cost) prompt="/build-cost-sweep $project" ;;
+        implicit-state) prompt="/implicit-state-sweep $project" ;;
     esac
     IFS= read -r session_id < /proc/sys/kernel/random/uuid
     start=$SECONDS
     env -u CLAUDE_LABEL -u TMUX -u TMUX_PANE -u LAB_PANE_ID -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
+        -u CLAUDE_CODE_EFFORT_LEVEL \
         timeout --kill-after=1m 3h claude -p "$prompt" --model opus --effort medium --permission-prompts none \
         --session-id "$session_id" </dev/null >>"$log" 2>&1 || rc=$?
     seconds=$((SECONDS - start))

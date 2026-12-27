@@ -157,6 +157,16 @@ runs, and installs `cargo-llvm-lines` and `cargo-expand` itself if they are
 missing. It files at most three "Trim build cost" tasks per run and never edits
 code itself.
 
+An `implicit-state` sweep is due 28 days after its last run. It needs a tracked
+`.statesweep` at the repo root and a clean default branch. It dispatches one
+finder over the whole project, then one verifier if the finder reports defects.
+A project has at most one open "Judge and fix implicit state findings" task.
+Each run adds new findings to it or files one if none is open. The sweep skips
+defects a task already covers, including canceled tasks and "not worth it"
+verdicts, and behaviour the glossary or an ADR records as intended. A defect
+recorded as fixed that returns is new unless another task covers it. The sweep
+never edits code itself.
+
 `~/repos/context/<project>/SWEEPS.md` records finished runs and drives
 quality module rotation, `claude-md` file rotation, `test-bloat` area ranking and
 `build-cost` hotspot ranking. Findings go to the project's task queue. Run
@@ -168,9 +178,10 @@ A tracked `.nosweep` file opts its directory and everything below it out of
 every kind. Put the reason in the file.
 
 Use `just sweep <project> <kind>` or `sweep.sh <project> <kind>` to force
-`qa-context`, `quality`, `claude-md`, `test-bloat` or `build-cost`. Forced runs
-bypass scheduling and usage gates, but not the `.claudesweep`, `.testsweep` or
-`.buildsweep` opt-in or the clean default branch.
+`qa-context`, `quality`, `claude-md`, `test-bloat`, `build-cost` or
+`implicit-state`. Forced runs bypass scheduling and usage gates. The applicable
+`.claudesweep`, `.testsweep`, `.buildsweep` or `.statesweep` opt-in and clean
+default branch requirements still apply.
 
 ## Discovered tasks
 
