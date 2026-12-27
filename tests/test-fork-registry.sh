@@ -59,4 +59,11 @@ ok "a review's triage survives the prune" "$(exists review/scratch/reports/triag
 ok "a review's reports survive the prune" "$(exists review/scratch/reports/code.md)" yes
 ok "reports without triage are pruned" "$(exists untriaged)" no
 
+# A script that hardcodes the path reaches the real registry from a test that moved it.
+named=$(cd "$(cd "$SCRIPT_DIR" && git rev-parse --show-toplevel)" &&
+    git grep --untracked -n '\.claude/forks' -- '*.sh' '*.py' '*.rs' ':!tests/*' ':!*/tests/*')
+ok "scripts naming the registry are found" "$?" 0
+ok 'every script honours FORK_REGISTRY_ROOT (fix: ${FORK_REGISTRY_ROOT:-$HOME/.claude/forks})' \
+    "$(grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|//)|FORK_REGISTRY_ROOT' <<< "$named")" ""
+
 report
