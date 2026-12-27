@@ -16,6 +16,12 @@ The headline is the **quickfire**: assume I read only the headlines, so each mus
 
 A later message that changes a question or its recommendation restates that question's headline.
 
+### Widening scope
+
+Before raising, defaulting or taking in a fix neither the task body nor I asked for, get `<project>` from `taskania project` and run `taskania next-id --project <project>` to pull the tasks repo. It can exit 0 on a failed pull, so verify with `(cd "${TASKS_ROOT:-$HOME/repos/tasks}" && git fetch && git merge-base --is-ancestor '@{upstream}' HEAD)`.
+Search the titles and bodies in `${TASKS_ROOT:-$HOME/repos/tasks}/<project>/{todo,planning,planned,active}/` for the file and symbol the fix touches. Skip the task you're planning. If the pull or verification fails, still search the local files and tell me in the plan they may be out of date.
+If another task covers the fix, leave it out and name that task in the plan, with any merge conflict you expect. Otherwise, use the decision tiers below.
+
 ### Decision tiers
 
 - **Always ask** decisions get numbered questions. Ask when a choice changes observable behaviour or scope, is costly to reverse, or has no confident pick. Fine UX details like hint text, markers, and key bindings count as observable behaviour, as do product and tool names.
