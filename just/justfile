@@ -172,12 +172,16 @@ _yolo-task-agent:
 # show it nowhere (tab marks several, ctrl-a all); attach to the lab to get
 # there. Unviewed, a session waiting on a question or a permission rings no bell.
 # Defaults and choosers are the siblings'.
+# The lab they were launched from can be dropped while they loop, and every
+# lab-start.sh reads the project off the cwd: loop from the main checkout.
+to_main_checkout := 'git_dir=$(git rev-parse --path-format=absolute --git-common-dir) && cd "$git_dir/.." || exit 1'
+
 # Groom tasks in their own labs, unshown: plan-task for each.
 [linux]
 plan-task-bg ids backend='' model='fable' effort='medium' agent='codex':
     @# background
     @# host_only
-    rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/plan-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --model {{quote(model)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
+    {{to_main_checkout}}; rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/plan-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --model {{quote(model)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
 
 [private]
 [linux]
@@ -210,7 +214,7 @@ _plan-task-bg-agent:
 implement-task-bg ids backend='' effort='medium' agent='codex':
     @# background
     @# host_only
-    rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/implement-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
+    {{to_main_checkout}}; rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/implement-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
 
 [private]
 [linux]
@@ -238,7 +242,7 @@ _implement-task-bg-agent:
 yolo-task-bg ids backend='' effort='medium' agent='codex':
     @# background
     @# host_only
-    rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/yolo-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
+    {{to_main_checkout}}; rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/yolo-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
 
 [private]
 [linux]

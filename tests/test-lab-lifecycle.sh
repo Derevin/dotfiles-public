@@ -404,6 +404,37 @@ ok "detach runs the prompt in the lab's session" \
 rm "$TMP/bin/lab-attach.sh"
 lab-destroy.sh --force hlab-250-unattended >/dev/null 2>&1
 
+# --- dropping the lab a -bg recipe was launched from --------------------------
+# A finished lab is where the next tasks get launched, and it can be dropped
+# while the recipe is still working through them. The stand-in drops it after the
+# first task.
+if command -v just >/dev/null; then
+    for id in 251 252; do printf '# Batch\n\nbody\n' > "$TMP/tasks/widget/todo/N$id-batch.md"; done
+    q -C "$TMP/tasks" add -A
+    q -C "$TMP/tasks" commit -m add-batch
+    q -C "$TMP/tasks" push
+    for recipe in plan-task-bg implement-task-bg yolo-task-bg; do
+        FROM=$(lab-new.sh host 2>/dev/null)
+        cat > "$TMP/bin/lab-start.sh" <<STUB
+#!/usr/bin/env bash
+"$SCRIPT_DIR/../tmux/lab-start.sh" "\$@"
+rc=\$?
+cd "$TMP/Widget" && lab-destroy.sh --force "$FROM" >/dev/null 2>&1
+exit "\$rc"
+STUB
+        chmod +x "$TMP/bin/lab-start.sh"
+        OUT=$(just --justfile "$SCRIPT_DIR/../just/justfile" --working-directory "$TMP/Widget-$FROM" \
+            "$recipe" '251 252' host 2>/dev/null)
+        ok "$recipe starts every task after its launching lab is dropped" \
+            "$?|$OUT|$([ -d "$TMP/Widget-$FROM" ] && echo kept)" \
+            $'0|started hlab-251-batch\nstarted hlab-252-batch|'
+        rm "$TMP/bin/lab-start.sh"
+        for id in 251 252; do lab-destroy.sh --force "hlab-$id-batch" >/dev/null 2>&1; done
+    done
+else
+    echo "just not installed — skipping the -bg recipes"
+fi
+
 ok "nothing left to list" "$(lab-list.sh)" ""
 
 # --- claiming from outside the checkout --------------------------------------
