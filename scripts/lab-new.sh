@@ -31,21 +31,33 @@ WANT="${1:-$LAB_DEFAULT_BACKEND}"
 BACKEND=$(lab_backend "$WANT") || { echo "lab-new: unknown backend '$WANT'" >&2; exit 2; }
 LETTER=$(lab_backend_letter "$BACKEND")
 
-# Lowest free index, derived rather than remembered: a worktree dir for host and
-# docker, the container or workspace for the backends that have one.
+# Held from the listing until the lab is up: two overlapping runs would pick one
+# index, and the loser's cleanup would delete the winner's container or workspace.
+LOCK="${XDG_RUNTIME_DIR:-/tmp}/lab-new-$LAB_PROJECT_KEY-$BACKEND.lock"
+exec {lock_fd}<>"$LOCK"
+flock -n "$lock_fd" || {
+    echo "lab-new: waiting for another $BACKEND lab of $PROJECT to be created" >&2
+    flock "$lock_fd"
+} || { echo "lab-new: could not lock $PROJECT $BACKEND" >&2; exit 1; }
+
+case "$BACKEND" in
+    docker) BACKEND_NAMES=$(lab_containers) ;;
+    coder) lab_workspaces_load && BACKEND_NAMES=$LAB_WORKSPACES ;;
+esac || { echo "lab-new: $BACKEND could not be reached" >&2; exit 1; }
+
 NAME=""
 for n in $(seq 1 99); do
     candidate="${LETTER}lab-tmp${n}"
     [ -d "${LAB_CHECKOUT}-${candidate}" ] && continue
     case "$BACKEND" in
-        docker) lab_container_exists "${LAB_PREFIX}${candidate}" && continue ;;
-        coder) lab_workspace_exists "${LAB_PREFIX}${candidate}" && continue ;;
+        docker|coder) lab_backend_name_listed "$BACKEND" "$LAB_PREFIX$candidate" "$BACKEND_NAMES" && continue ;;
     esac
     NAME="$candidate"; break
 done
 [ -n "$NAME" ] || { echo "lab-new: no free ${LETTER}lab-tmp index" >&2; exit 1; }
 
-# Callers read the name from stdout. Provisioning output goes to stderr.
-lab_provision "$BACKEND" "$NAME" || exit 1
+# The lock is closed for the call: a background process the provisioner leaves
+# would otherwise hold it after this script exits.
+lab_provision "$BACKEND" "$NAME" {lock_fd}>&- || exit 1
 
 echo "$NAME"

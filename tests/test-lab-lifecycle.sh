@@ -48,11 +48,9 @@ unset TMUX TMUX_PANE
 # lab creation installs a repo's git hooks through it, and the log is how the
 # undeclared-repo section below tells whether it tried.
 #
-# A container is a file in $TMP/containers, made by the stub provisioner.
-# DOCKER_DOWN is a daemon that does not answer. `coder list` answers only when
-# CODER_LIST gives it the JSON to print; CODER_LIST_FAIL makes it print that and
-# still exit non-zero.
-mkdir -p "$TMP/bin" "$TMP/containers"
+# The stub provisioner makes a file per container or workspace.
+# CODER_LIST overrides the workspace listing for fixtures with build status.
+mkdir -p "$TMP/bin" "$TMP/containers" "$TMP/workspaces"
 for stub in docker coder uv; do
     printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >> "%s/stub.log"\n' \
         "$stub" "$TMP" > "$TMP/bin/$stub"
@@ -64,18 +62,32 @@ cd "$(dirname "$0")/../containers" || exit 1
 [ -z "${DOCKER_DOWN:-}" ] || exit 1
 case "$1 $2" in
     "ps -a") ls ;;
-    "container inspect") [ -e "$3" ] ;;
+    "container inspect") [ -z "${DOCKER_INSPECT_FAIL:-}" ] && [ -e "$3" ] ;;
     "rm -f") rm "$3" 2>/dev/null ;;
     *) exit 1 ;;
 esac
 STUB
 cat >> "$TMP/bin/coder" <<'STUB'
-if [ "$1" = list ] && [ -n "${CODER_LIST:-}" ]; then
-    printf '%s\n' "$CODER_LIST"
-    [ -z "${CODER_LIST_FAIL:-}" ]
-    exit "$?"
-fi
-[ "$1" = delete ] && [ -n "${CODER_LIST:-}" ]
+cd "$(dirname "$0")/../workspaces" || exit 1
+shopt -s nullglob
+workspaces=(*)
+case "$1" in
+    list)
+        if [ -n "${CODER_LIST:-}" ]; then
+            printf '%s\n' "$CODER_LIST"
+        else
+            jq -cn '$ARGS.positional | map({name: .})' --args -- "${workspaces[@]}"
+        fi
+        [ -z "${CODER_LIST_FAIL:-}" ]
+        ;;
+    delete)
+        for workspace in "${workspaces[@]}"; do
+            [[ "${workspace,,}" != "${2,,}" ]] || { rm -- "$workspace"; exit "$?"; }
+        done
+        [ -n "${CODER_LIST:-}" ]
+        ;;
+    *) exit 1 ;;
+esac
 STUB
 export PATH="$TMP/bin:$PATH"
 
@@ -153,13 +165,31 @@ cat > "$TMP/provision.sh" <<'PROV'
 #!/usr/bin/env bash
 cd "$(dirname "$0")" || exit 1
 printf '%s %s %s\n' "$1" "$2" "$3" >> provision.log
+if [ -n "${PROVISION_HOLD:-}" ]; then
+    sleep 60 </dev/null >/dev/null 2>&1 &
+    echo "$!" > provision-child
+    for _ in {1..200}; do
+        [ ! -e provision-release ] || break
+        sleep 0.1
+    done
+    [ -e provision-release ] || exit 1
+fi
 [ "$1" != docker ] || touch "containers/widget-$2"
+if [ "$1" = coder ]; then
+    workspace_name="${PROVISION_PREFIX:-widget-}$2"
+    for workspace in workspaces/*; do
+        [[ "${workspace,,}" != "workspaces/${workspace_name,,}" ]] || exit 1
+    done
+    (set -o noclobber; : > "workspaces/$workspace_name") || exit 1
+fi
 [ -z "${PROVISION_FAIL:-}" ] || exit 1
 PROV
 chmod +x "$TMP/provision.sh"
 
 export LAB_CONF="$TMP/lab.conf"
 export LAB_TASKS_ROOT="$TMP/tasks" TASKS_ROOT="$TMP/tasks"
+export XDG_RUNTIME_DIR="$TMP/runtime"
+mkdir -p "$XDG_RUNTIME_DIR"
 cd "$TMP/Widget"
 
 # --- create ------------------------------------------------------------------
@@ -182,6 +212,7 @@ N_CODER=$(CODER_LIST="$CODER_TAKEN" lab-new.sh coder 2>/dev/null)
 ok "new skips occupied Coder workspace indexes" \
     "$N_CODER|$(tail -1 "$TMP/provision.log")" "clab-tmp3|coder clab-tmp3 $TMP/Widget-clab-tmp3"
 ok "new asks once across occupied Coder workspace indexes" "$(grep -c '^coder list ' "$TMP/stub.log")" 1
+rm "$TMP/workspaces/widget-clab-tmp3"
 
 # --- claim -------------------------------------------------------------------
 enc() { printf '%s' "$1" | sed 's/[^a-zA-Z0-9]/-/g'; }
@@ -354,14 +385,14 @@ ok "refused starts create nothing" "$(lab-list.sh)" ""
 PROVISIONED=$(cat "$TMP/provision.log")
 for b in docker coder; do
     : > "$TMP/stub.log"
-    ERR=$(DOCKER_DOWN=1 lab-for-task.sh 241 "$b" 2>&1 >/dev/null); RC=$?
+    ERR=$(DOCKER_DOWN=1 CODER_LIST_FAIL=1 lab-for-task.sh 241 "$b" 2>&1 >/dev/null); RC=$?
     ok "for-task stops when $b cannot be reached" "$RC|$ERR" "1|lab: $b could not be reached"
 done
 # Nothing here reads the list after lab_task_lab, so loading it first only adds a
 # second call when Coder is down.
 ok "for-task asks an unreachable Coder once" "$(grep -c '^coder list ' "$TMP/stub.log")" 1
 ok "and creates nothing" "$(lab-list.sh)|$(cat "$TMP/provision.log")" "|$PROVISIONED"
-ERR=$(lab-rename.sh clab-tmp1 241 2>&1 >/dev/null); RC=$?
+ERR=$(CODER_LIST_FAIL=1 lab-rename.sh clab-tmp1 241 2>&1 >/dev/null); RC=$?
 ok "nor does a claim skip its duplicate check" "$RC|$ERR" "1|lab: coder could not be reached"
 : > "$TMP/stub.log"
 ERR=$(CODER_LIST='[{"name":"widget-clab-tmp1"},{"name":"widget-clab-241-abandoned"}]' \
@@ -522,6 +553,13 @@ lab-drop.sh --force dlab-tmp1 >/dev/null
 ok "a docker drop takes the container and the worktree" \
     "$(ls "$TMP/containers")$([ -d "$TMP/Widget-dlab-tmp1" ] && echo y)" ""
 
+: > "$TMP/stub.log"
+OUT=$(PROVISION_FAIL=1 lab-new.sh coder 2>/dev/null); RC=$?
+ok "a failed Coder provision deletes its workspace and frees the index" \
+    "$RC|$OUT|$(grep -c '^coder delete widget-clab-tmp1 -y$' "$TMP/stub.log")|$(ls "$TMP/workspaces")|$(lab-new.sh coder 2>/dev/null)" \
+    "1||1||clab-tmp1"
+rm "$TMP/workspaces/widget-clab-tmp1"
+
 # A provisioner that cannot run is found out before anything is created.
 sed 's|^LAB_WIDGET_PROVISIONER=.*|LAB_WIDGET_PROVISIONER=|' "$TMP/lab.conf" > "$TMP/lab-noprov.conf"
 sed "s|^LAB_WIDGET_PROVISIONER=.*|LAB_WIDGET_PROVISIONER=$TMP/lab.conf|" "$TMP/lab.conf" > "$TMP/lab-noexec.conf"
@@ -541,6 +579,113 @@ PROVISION_FAIL=1 fails provision docker dlab-tmp7
 ok "provisioning over an existing worktree leaves it alone" \
     "$(cat "$TMP/Widget-dlab-tmp7/work" 2>/dev/null)|$(cat "$TMP/provision.log")" "work|"
 q -C "$TMP/Widget" worktree remove --force "$TMP/Widget-dlab-tmp7"
+
+# --- provision under a name the backend says is free -------------------------
+echo existing > "$TMP/workspaces/widget-clab-tmp1"
+: > "$TMP/stub.log"
+OUT=$(CODER_LIST_FAIL=1 PROVISION_FAIL=1 lab-new.sh coder 2>"$TMP/err"); RC=$?
+ok "new refuses an unreachable Coder on one listing and keeps the workspace" \
+    "$RC|$OUT|$(cat "$TMP/err")|$(cat "$TMP/provision.log")|$(grep -c '^coder list ' "$TMP/stub.log")|$(grep -c '^coder delete ' "$TMP/stub.log")|$(cat "$TMP/workspaces/widget-clab-tmp1" 2>/dev/null)" \
+    "1||lab-new: coder could not be reached||1|0|existing"
+rm -f "$TMP/workspaces/widget-clab-tmp1"
+
+: > "$TMP/provision.log"
+OUT=$(DOCKER_DOWN=1 lab-new.sh docker 2>"$TMP/err"); RC=$?
+ok "new refuses an unreachable docker without creating a lab" \
+    "$RC|$OUT|$(cat "$TMP/err")|$(cat "$TMP/provision.log")|$(git worktree list | wc -l)" \
+    "1||lab-new: docker could not be reached||1"
+q -C "$TMP/Widget" worktree remove --force "$TMP/Widget-dlab-tmp1"
+rm -f "$TMP/containers/widget-dlab-tmp1"
+
+# A refusal's reason is the only `lab:` line: a "provisioning failed" beside it
+# would blame a provisioner that never ran.
+for b in docker coder; do
+    : > "$TMP/provision.log"
+    : > "$TMP/stub.log"
+    ERR=$(DOCKER_DOWN=1 CODER_LIST_FAIL=1 PROVISION_FAIL=1 provision "$b" "${b:0:1}lab-tmp7" 2>&1); RC=$?
+    ok "provision refuses an unreachable $b without running or rolling back the provisioner" \
+        "$RC|$(grep '^lab: ' <<<"$ERR")|$(cat "$TMP/provision.log")|$(grep -cE '^docker rm |^coder delete ' "$TMP/stub.log")|$(git worktree list | wc -l)" \
+        "1|lab: $b could not be reached||0|1"
+done
+
+for workspace in widget-clab-tmp7 Widget-clab-tmp7; do
+    echo existing > "$TMP/workspaces/$workspace"
+    : > "$TMP/provision.log"
+    : > "$TMP/stub.log"
+    ERR=$(PROVISION_FAIL=1 provision coder clab-tmp7 2>&1); RC=$?
+    ok "provision refuses the listed Coder workspace $workspace" \
+        "$RC|$(grep '^lab: ' <<<"$ERR")|$(cat "$TMP/provision.log")|$(grep -c '^coder delete ' "$TMP/stub.log")|$(cat "$TMP/workspaces/$workspace" 2>/dev/null)" \
+        "1|lab: coder already has widget-clab-tmp7 — not provisioning over it||0|existing"
+    rm -f "$TMP/workspaces/$workspace"
+done
+
+echo existing > "$TMP/containers/widget-dlab-tmp7"
+: > "$TMP/provision.log"
+ERR=$(PROVISION_FAIL=1 provision docker dlab-tmp7 2>&1); RC=$?
+ok "provision refuses a listed docker container and removes its new worktree" \
+    "$RC|$(grep '^lab: ' <<<"$ERR")|$(cat "$TMP/provision.log")|$(cat "$TMP/containers/widget-dlab-tmp7" 2>/dev/null)|$(git worktree list | wc -l)" \
+    "1|lab: docker already has widget-dlab-tmp7 — not provisioning over it||existing|1"
+rm -f "$TMP/containers/widget-dlab-tmp7"
+
+touch "$TMP/workspaces/"{Widget-clab-tmp1,widget-clab-tmp2-extra}
+OUT=$(lab-new.sh coder 2>/dev/null)
+ok "new skips mixed-case Coder names and compares the whole name" "$OUT" clab-tmp2
+rm -f "$TMP/workspaces/"{Widget-clab-tmp1,widget-clab-tmp2-extra,"widget-$OUT"}
+
+touch "$TMP/containers/"{widget-dlab-tmp1,Widget-dlab-tmp2,widget-dlab-tmp2-extra}
+OUT=$(DOCKER_INSPECT_FAIL=1 lab-new.sh docker 2>/dev/null)
+ok "new scans docker's listing for exact container names" "$OUT" dlab-tmp2
+[ -z "$OUT" ] || lab-drop.sh --force "$OUT" >/dev/null 2>&1
+rm -f "$TMP/containers/"{widget-dlab-tmp1,Widget-dlab-tmp2,widget-dlab-tmp2-extra}
+
+# Report when the second caller has actually tried to take the lock.
+mkdir "$TMP/lock-bin"
+cat > "$TMP/lock-bin/flock" <<'STUB'
+#!/usr/bin/env bash
+"$REAL_FLOCK" -n "$@" && exit 0
+[ -z "${LOCK_TRY_ONLY:-}" ] || exit 1
+touch "$LOCK_WAITING"
+exec "$REAL_FLOCK" "$@"
+STUB
+chmod +x "$TMP/lock-bin/flock"
+second_started() { [ -e "$TMP/lock-waiting" ] || [ -s "$TMP/second.status" ]; }
+with_lock_probe() {
+    REAL_FLOCK=$(command -v flock) LOCK_WAITING="$TMP/lock-waiting" PATH="$TMP/lock-bin:$PATH" "$@"
+}
+
+: > "$TMP/stub.log"
+: > "$TMP/provision.log"
+(PROVISION_HOLD=1 lab-new.sh coder >"$TMP/first.out" 2>"$TMP/first.err"; echo "$?" >"$TMP/first.status") &
+first_pid=$!
+PAUSED=$(wait_for test -s "$TMP/provision-child" && echo y)
+(with_lock_probe lab-new.sh coder >"$TMP/second.out" 2>"$TMP/second.err"; echo "$?" >"$TMP/second.status") &
+second_pid=$!
+QUEUED=$(wait_for second_started && [ -e "$TMP/lock-waiting" ] \
+    && [ "$(grep -c '^coder list ' "$TMP/stub.log")" = 1 ] \
+    && [ "$(wc -l < "$TMP/provision.log")" = 1 ] && echo y)
+
+cat "$TMP/lab.conf" - > "$TMP/lab-lock.conf" <<CONF
+LAB_ZETA_CHECKOUT=$TMP/Zeta
+LAB_ZETA_CONTAINER_PREFIX=zeta-
+LAB_ZETA_PROVISIONER=$TMP/provision.sh
+CONF
+OTHER_PROJECT=$(LAB_CONF="$TMP/lab-lock.conf" LAB_PROJECT_OVERRIDE=zeta PROVISION_PREFIX=zeta- \
+    LOCK_TRY_ONLY=1 with_lock_probe lab-new.sh coder 2>/dev/null)
+OTHER_BACKEND=$(LOCK_TRY_ONLY=1 with_lock_probe lab-new.sh host 2>/dev/null)
+touch "$TMP/provision-release"
+wait "$first_pid"
+child_pid=$(cat "$TMP/provision-child" 2>/dev/null)
+RELEASED=$(wait_for test -s "$TMP/second.status" && kill -0 "$child_pid" 2>/dev/null && echo y)
+[ -z "$child_pid" ] || kill "$child_pid" 2>/dev/null
+wait "$second_pid"
+ok "Coder creation queues by project and backend, and releases while the provisioner's child lives" \
+    "$PAUSED|$QUEUED|$RELEASED|$OTHER_PROJECT|$OTHER_BACKEND|$(cat "$TMP/first.status" "$TMP/first.out" "$TMP/second.status" "$TMP/second.out" | tr '\n' ' ')|$(ls "$TMP/workspaces" | tr '\n' ' ')|$(grep -c '^coder delete ' "$TMP/stub.log")" \
+    "y|y|y|clab-tmp1|hlab-tmp1|0 clab-tmp1 0 clab-tmp2 |widget-clab-tmp1 widget-clab-tmp2 zeta-clab-tmp1 |0"
+ok "only a creation that has to queue says it is waiting" \
+    "$(grep -c '^lab-new: waiting for ' "$TMP/first.err")|$(grep '^lab-new: ' "$TMP/second.err")" \
+    "0|lab-new: waiting for another coder lab of widget to be created"
+rm -f "$TMP/workspaces/"{widget-clab-tmp1,widget-clab-tmp2,zeta-clab-tmp1}
+[ -z "$OTHER_BACKEND" ] || q -C "$TMP/Widget" worktree remove --force "$TMP/Widget-$OTHER_BACKEND"
 
 # --- a docker lab whose container is gone ------------------------------------
 # A prune takes the container and leaves the worktree, which holds the work: the
@@ -592,7 +737,7 @@ for mode in "" --force --finished --check "--force --check"; do
     ok "destroy ${mode:-plain} stops when docker is down" "$?|$OUT|$(cat "$TMP/err")" \
         "3||lab-destroy: $D not dropped: docker could not be reached"
     # shellcheck disable=SC2086
-    OUT=$(lab-destroy.sh $mode clab-tmp1 2>"$TMP/err")
+    OUT=$(CODER_LIST_FAIL=1 lab-destroy.sh $mode clab-tmp1 2>"$TMP/err")
     ok "destroy ${mode:-plain} stops when Coder does not answer" "$?|$OUT|$(cat "$TMP/err")" \
         "3||lab-destroy: clab-tmp1 not dropped: coder could not be reached"
 done
@@ -746,7 +891,7 @@ for b in docker coder; do
     CLEAN_PROJ_DIRS+=("$REMOTE")
     mkdir -p "$REMOTE"; echo remote > "$REMOTE/x.jsonl"
     : > "$TMP/stub.log"
-    ERR=$(DOCKER_DOWN=1 lab-rebuild.sh 238 "$b" 2>&1 >/dev/null); RC=$?
+    ERR=$(DOCKER_DOWN=1 CODER_LIST_FAIL=1 lab-rebuild.sh 238 "$b" 2>&1 >/dev/null); RC=$?
     ok "rebuild stops when $b cannot be reached" "$RC|$ERR" "1|lab: $b could not be reached"
 done
 ok "rebuild asks an unreachable Coder once" "$(grep -c '^coder list ' "$TMP/stub.log")" 1
@@ -754,13 +899,26 @@ ok "rebuild asks an unreachable Coder once" "$(grep -c '^coder list ' "$TMP/stub
 ERR=$(CODER_LIST='[{"name":"widget-clab-238-remote"}]' lab-rebuild.sh 238 coder 2>&1 >/dev/null); RC=$?
 ok "rebuild refuses a live Coder lab on one listing" \
     "$RC|$(grep -c 'already has the coder lab clab-238-remote' <<<"$ERR")|$(grep -c '^coder list ' "$TMP/stub.log")" "1|1|1"
+: > "$TMP/stub.log"
+touch "$TMP/workspaces/Widget-clab-238-remote"
+ERR=$(lab-rebuild.sh 238 coder 2>&1 >/dev/null); RC=$?
+COLLISION="$RC|$(grep -cF 'lab: coder already has widget-clab-238-remote' <<<"$ERR")|$(grep -c '^coder list ' "$TMP/stub.log")|$(ls "$TMP/workspaces")"
+rm -f "$TMP/workspaces/Widget-clab-238-remote"
+: > "$TMP/stub.log"
+OUT=$(lab-rebuild.sh 238 coder 2>/dev/null); RC=$?
+ok "rebuild uses one Coder listing to refuse a case collision or provision a free name" \
+    "$COLLISION|$RC|$OUT|$(grep -c '^coder list ' "$TMP/stub.log")|$(ls "$TMP/workspaces")" \
+    "1|1|1|Widget-clab-238-remote|0|clab-238-remote|1|widget-clab-238-remote"
+rm -f "$TMP/workspaces/widget-clab-238-remote"
 rm "$TMP/bin/lab-attach.sh"
 
 # --- host and docker lifecycle stays off Coder --------------------------------
 task_file N262-local-only
 for b in host docker; do
     expected="${b:0:1}lab-262-local-only"
+    : > "$TMP/stub.log"
     local_tmp=$(lab-new.sh "$b" 2>/dev/null)
+    ok "$b creation stays off Coder" "$?|$local_tmp|$(grep -c '^coder ' "$TMP/stub.log")" "0|${b:0:1}lab-tmp1|0"
     history="$HOME/.claude/projects/$(enc "$TMP/Widget-$expected")"
     CLEAN_PROJ_DIRS+=("$history")
     mkdir -p "$history"; echo session > "$history/x.jsonl"

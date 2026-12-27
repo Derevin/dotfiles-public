@@ -25,6 +25,9 @@ outliving any pane that shows it.
 - Creation delegates the backend body to the project's `PROVISIONER`, called as
   `<PROVISIONER> <backend> <lab-name> <worktree>`; the scripts here own only the
   flow.
+- A docker or coder backend is provisioned only under a name the backend was
+  asked about and does not hold; an unreachable backend stops creation. That is
+  why a failed provisioner's leftovers under that name can be removed.
 - `launchpad.sh` opens a labs window of launchpads, one per project rather than
   per backend: a launchpad is a plain host shell, and which backend a lab lives
   in is decided when it is created. Each call opens an empty window (`labs`,

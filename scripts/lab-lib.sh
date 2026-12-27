@@ -449,6 +449,14 @@ lab_workspace_exists() {
   grep -qxF "$1" <<< "$LAB_WORKSPACES"
 }
 
+# lab_backend_name_listed <backend> <name> <names> — whether the listing holds the
+# name. Coder looks a workspace up ignoring case, so another spelling is taken too.
+lab_backend_name_listed() {
+  local flags=-qxF
+  [ "$1" != coder ] || flags=-qixF
+  grep "$flags" -- "$2" <<< "$3"
+}
+
 # lab_exists <name>
 lab_exists() {
   lab_resolve "$1" || return 1
@@ -538,15 +546,28 @@ lab_base_branch() {
 }
 
 # lab_backend_up <backend> <name> <worktree> — run the project's provisioner. A
-# failed one leaves no container or workspace behind: a half-built one would pass
-# for a lab that exists. The worktree is the caller's. Needs the project resolved
-# first (LAB_PREFIX, LAB_PROVISIONER).
+# failed one's container or workspace is deleted by name, best effort: a half-built
+# one would pass for a lab that exists. So a docker or coder name must first be
+# listed as free, or the delete could hit one that was there before this call. The
+# worktree is the caller's. Needs the project resolved first (LAB_PREFIX,
+# LAB_PROVISIONER).
 lab_backend_up() {
-  local backend=$1 name=$2 worktree=$3
+  local backend=$1 name=$2 worktree=$3 backend_name="$LAB_PREFIX$2" names
+  if [ "$backend" = docker ] || [ "$backend" = coder ]; then
+    case "$backend" in
+      docker) names=$(lab_containers) ;;
+      coder) lab_workspaces_load && names=$LAB_WORKSPACES ;;
+    esac || { echo "lab: $backend could not be reached" >&2; return 1; }
+    if lab_backend_name_listed "$backend" "$backend_name" "$names"; then
+      echo "lab: $backend already has $backend_name — not provisioning over it" >&2
+      return 1
+    fi
+  fi
   "$LAB_PROVISIONER" "$backend" "$name" "$worktree" >&2 && return 0
+  echo "lab: provisioning $name failed" >&2
   case "$backend" in
-    docker) docker rm -f "$LAB_PREFIX$name" >/dev/null 2>&1 || true ;;
-    coder)  coder delete "$LAB_PREFIX$name" -y >/dev/null 2>&1 || true ;;
+    docker) docker rm -f "$backend_name" >/dev/null 2>&1 || true ;;
+    coder)  coder delete "$backend_name" -y >/dev/null 2>&1 || true ;;
   esac
   return 1
 }
@@ -554,12 +575,9 @@ lab_backend_up() {
 # lab_provision <backend> <name> — bring a lab's backing store up under an exact
 # name: a detached worktree off the base branch (host and docker), then the
 # project's provisioner (docker and coder, and host when one is configured).
-# Rolls both back on a provisioner failure, so a half-built lab never holds the
-# name against every retry while being unusable itself. A worktree already at that
-# name fails the call and is left alone. Needs the project resolved
-# first (LAB_CHECKOUT, LAB_PREFIX, LAB_PROVISIONER); the worktree is
-# ${LAB_CHECKOUT}-<name>. Shared by lab-new (anonymous) and lab-reconstruct (a
-# recovered name), so the one definition decides what provisioning means.
+# When lab_backend_up fails, the worktree added here is removed. A worktree
+# already at that name fails the call and is left alone.
+# Needs the project resolved first (LAB_CHECKOUT, LAB_PREFIX, LAB_PROVISIONER).
 lab_provision() {
   local backend=$1 name=$2 worktree="${LAB_CHECKOUT}-$2" base
   if [ -n "$LAB_PROVISIONER" ]; then
@@ -579,7 +597,6 @@ lab_provision() {
     git -C "$LAB_CHECKOUT" worktree add --detach "$worktree" "origin/$base" >&2 || return 1
   fi
   if [ -n "$LAB_PROVISIONER" ] && ! lab_backend_up "$backend" "$name" "$worktree"; then
-    echo "lab: provisioning failed — rolling back $name" >&2
     [ "$backend" != coder ] && git -C "$LAB_CHECKOUT" worktree remove --force "$worktree" >/dev/null 2>&1
     return 1
   fi

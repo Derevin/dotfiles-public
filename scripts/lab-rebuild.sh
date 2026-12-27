@@ -94,6 +94,9 @@ STRANDED=()
 while IFS= read -r d; do STRANDED+=("$d"); done < <(lab_history_dirs "$LAB_CHECKOUT" "$LETTER" "$ID")
 [ "${#STRANDED[@]}" -gt 0 ] || { echo "lab-rebuild: no saved conversation for $BACKEND task $ID" >&2; exit 1; }
 
+# Share the listing between the task lookup's subshell and provisioning.
+[ "$BACKEND" != coder ] || lab_workspaces_load || { echo "lab: coder could not be reached" >&2; exit 1; }
+
 # A lab already holds the task, if only by its worktree: two labs for one
 # (backend, task) is the state the naming scheme exists to prevent.
 EXISTING=$(lab_task_lab "$BACKEND" "$ID") || {
