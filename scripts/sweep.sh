@@ -266,7 +266,7 @@ if [[ $# == 2 ]]; then
     exit
 fi
 
-declare -A tried=() cap_noted=() cutoffs=()
+declare -A tried=() cap_noted=() date_noted=() cutoffs=()
 launch_status=0
 while :; do
     context-sync.sh {lock}>&- || { note "context-sync failed"; exit 1; }
@@ -291,6 +291,7 @@ while :; do
             ' <<< "$entries" {lock}>&-)
             [[ $last > ${cutoffs[$kind]} ]] && continue
             opted_in "$checkout" "$kind" || continue
+            due=$last
             if [[ $last != 0000-00-00 ]]; then
                 count=$(filed_tasks_open "$project" "$kind" "$entries" {lock}>&-)
                 if (( count >= 2 )); then
@@ -300,8 +301,15 @@ while :; do
                     fi
                     continue
                 fi
+                if ! due=$(date -u -d "$last ${interval_days[$kind]} days" +%F 2>/dev/null {lock}>&-); then
+                    if [[ ! ${date_noted[$pair]:-} ]]; then
+                        note "invalid last-run date for $kind $project: $last"
+                        date_noted[$pair]=1
+                    fi
+                    due=0000-00-00
+                fi
             fi
-            candidates+=("$last $project $kind")
+            candidates+=("$due $project $kind")
         done
     done
 

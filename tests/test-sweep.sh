@@ -414,6 +414,38 @@ opt_in() (
 opt_out() (
     cd "$HOME/repos/alpha" && git rm -q "$1" && git commit -qm 'Opt out'
 )
+
+FOURTEEN_DAYS=$(date -d '14 days ago' +%F)
+opt_in .testsweep || exit 1
+
+reset_runs
+add_ledger_line "$NINE_DAYS" qa-context alpha
+add_ledger_line "$TODAY" quality alpha
+add_ledger_line "$FOURTEEN_DAYS" test-bloat alpha
+run_and_check "an overdue weekly pair runs before a fortnightly pair due today" \
+    $'0:/qa-context alpha\n/test-bloat-sweep alpha'
+
+reset_runs
+printf 'beta\nalpha\n' > "$CONF"
+add_ledger_line "$TODAY" qa-context alpha
+add_ledger_line "$SEVEN_DAYS" quality alpha
+add_ledger_line "$FOURTEEN_DAYS" test-bloat alpha
+add_ledger_line "$SEVEN_DAYS" qa-context beta
+add_ledger_line "$TODAY" quality beta
+run_and_check "equal due dates across intervals break ties by project then kind" \
+    $'0:/quality-sweep alpha\n/test-bloat-sweep alpha\n/qa-context beta'
+
+opt_out .testsweep || exit 1
+
+reset_runs
+printf 'alpha\nbeta\n' > "$CONF"
+add_ledger_line 2000-02-30 quality alpha
+add_ledger_line 2000-02-01 quality beta
+run_and_check "an invalid last-run date ranks with never-run pairs and the launch continues" \
+    $'0:/qa-context alpha\n/quality-sweep alpha\n/qa-context beta\n/quality-sweep beta'
+ok "the runner logs the invalid date and its pair once per launch" \
+    "$(grep -Fc 'invalid last-run date for quality alpha: 2000-02-30' "$STATE/runner.log")" 1
+
 for spec in 'claude-md .claudesweep 7' 'test-bloat .testsweep 14' 'build-cost .buildsweep 28' \
     'implicit-state .statesweep 28'; do
     read -r kind marker interval <<< "$spec"
