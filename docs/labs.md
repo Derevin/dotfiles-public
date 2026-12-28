@@ -149,8 +149,11 @@ A row is the lab's backend letter and number, its task's slug, and only what the
 heading leaves open: the task status when it isn't the usual one, why a lab is
 broken, and outside Working `*` for uncommitted changes and `+N` for commits
 ahead. Arrow keys move the cursor, Esc hides it, and `q` or
-Ctrl+C quits. Press `t` to choose a todo or planned task or create a tmp lab.
-Enter starts a task with its project's default backend, or creates the tmp lab.
+Ctrl+C quits. Press `s` for the start menu: each project's todo and planned
+tasks in its own column, under a row that creates a tmp lab. Arrow keys move
+between them. The menu stays open after a start, until Esc or a minute without a
+key. Enter starts a task with its project's default backend, or creates the tmp lab.
+A started task leaves the list at once and returns if its start fails.
 Press `p` on a todo task to plan it. Press `d` on a lab to drop it. A guard
 refusal offers `y` to force the drop.
 
