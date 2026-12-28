@@ -3,9 +3,8 @@
 # "Parked" = clean tree with no commits beyond the base tip; those fast-forward
 # to latest. Dirty or ahead worktrees are left untouched and reported. Neither the
 # main checkout nor a dirty worktree affects the exit code — active claude work
-# lives in these trees, so dirty is the normal state, not a problem to flag. Only
-# an AHEAD or DIVERGED worktree exits non-zero, so the overview sync strip
-# (remain-on-exit=failed) stays open just for those.
+# lives in these trees. An AHEAD or DIVERGED worktree exits 1, which would hold
+# a dispatch pane open.
 set -uo pipefail
 
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ] || [ -z "${1:-}" ]; then

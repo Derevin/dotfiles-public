@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Dotfiles workspace: Claude over a terminal on the left, live task and lab
-# dashboards on the right, sync strip above dotfiles Claude.
+# dashboards on the right, a dispatch pane for sync above dotfiles Claude.
 #
 # The top-right pane is parked in the workspace's own repo and runs Taskania,
 # the live task dashboard: the pane is rarely typed in, and Ctrl-C leaves a
@@ -15,9 +15,8 @@
 # Leading --fresh starts Claude clean; without it each pane resumes its repo's
 # last conversation (--continue).
 #
-# Pane references are by pane_id (the stable %N) rather than index, because
-# tmux re-numbers pane indices by spatial position when panes are added or
-# removed — adding the sync strip above pane 1 reshuffles everything otherwise.
+# Use stable pane IDs (%N). Opening the dispatch pane above pane 1 changes
+# the indices of existing panes.
 if [[ "${1:-}" == "--help" ]]; then
     echo "Dotfiles workspace: Claude and a terminal left, Taskania and Labania right."
     echo "Usage: workspace-dotfiles.sh [--fresh] [extra-repo-path] [window-name] [claude-name]"
