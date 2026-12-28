@@ -3,6 +3,9 @@
 #
 # --finished drops only a lab whose task is done or canceled.
 #
+# Exit 1: a guard refused, and --force overrides it. Exit 3: docker or Coder
+# could not be asked. Exit 4: the guards passed and the drop itself failed.
+#
 # Usage: lab-drop.sh [--force | --finished] [--check] <lab>
 set -euo pipefail
 
@@ -50,6 +53,7 @@ if [ "$rc" -eq 1 ] && [ -n "$reason" ]; then
     exit 1
 fi
 [ "$rc" -eq 0 ] || exit "$rc"
+trap 'rc=$?; [ "$rc" -ne 1 ] || exit 4' EXIT
 
 # Typed in the lab's own Claude, the drop would die with the session it stops.
 # A setsid copy is out of the stop's reach; the guards have run, so it forces.

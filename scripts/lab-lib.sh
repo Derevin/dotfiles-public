@@ -164,6 +164,29 @@ lab_head() {
 # fixture (dwt1, hwt4, cwt2), which carries no task and so cannot be claimed.
 lab_is_lab() { [[ "$1" =~ ^[hdc]lab-(tmp[0-9]+|[0-9]{3}-.+)$ ]]; }
 
+lab_known_name() { lab_is_lab "$1" || [[ "$1" =~ ^[hdc]wt[0-9]+$ ]]; }
+
+# lab_list_names <checkout> <prefix> — lab names beside the checkout and in
+# the backend inventories on stdin.
+lab_list_names() {
+  local checkout=$1 prefix=$2 dir name
+  if [ -n "$checkout" ]; then
+    for dir in "$checkout"-*; do
+      [ -d "$dir" ] || continue
+      name=${dir#"$checkout"-}
+      if lab_known_name "$name"; then printf '%s\n' "$name"; fi
+    done
+  fi
+  if [ -n "$prefix" ]; then
+    while IFS= read -r name; do
+      [[ "$name" == "$prefix"* ]] || continue
+      name=${name#"$prefix"}
+      if lab_known_name "$name"; then printf '%s\n' "$name"; fi
+    done
+  fi
+  return 0
+}
+
 # lab_host_name <worktree> — the host lab a worktree path is, by its basename.
 lab_host_name() {
   local name
@@ -434,11 +457,17 @@ lab_container_up() {
 # list; null is an empty list.
 lab_workspaces_load() {
   [ -z "${LAB_WORKSPACES+x}" ] || return 0
-  local json names
+  local json rows
   json=$(coder list --output json 2>/dev/null) || return 1
-  names=$(jq -rs 'if length == 1 and (.[0] | . == null or type == "array")
-    then (.[0] // [])[].name else error("no list") end' <<<"$json" 2>/dev/null) || return 1
-  LAB_WORKSPACES=$names
+  rows=$(lab_workspace_rows <<<"$json" 2>/dev/null) || return 1
+  LAB_WORKSPACES=$(cut -d' ' -f1 <<<"$rows")
+}
+
+# One space-separated row per workspace: name, state, build start.
+lab_workspace_rows() {
+  jq -rs 'if length == 1 and (.[0] | . == null or type == "array")
+    then .[0] // [] else error("no list") end
+    | .[] | [.name, .latest_build.status, .latest_build.created_at] | map(. // "?") | join(" ")'
 }
 lab_workspaces() {
   lab_workspaces_load || return 1
@@ -1070,8 +1099,7 @@ lab_stalled_coder() {
   local json rows name state started key lab dir
   command -v coder >/dev/null 2>&1 && lab_has_prefix || return 0
   json=$(lab_stalled_ask coder coder list --output json) || { printf '%s\n' "${json##*$'\n'}"; return 0; }
-  rows=$(jq -rs 'if length == 1 then .[0] // [] else error("no list") end
-    | .[] | [.name, .latest_build.status, .latest_build.created_at] | map(. // "?") | join(" ")' <<<"$json" 2>/dev/null) \
+  rows=$(lab_workspace_rows <<<"$json" 2>/dev/null) \
     || { lab_stalled_failed coder "coder list did not print a list of workspaces"; return 0; }
   while read -r name state started; do
     read -r key lab <<<"$(lab_of_container "$name")"
@@ -1109,17 +1137,26 @@ lab_stalled_ask() {
 # judged by its conversation. A pane's own Claude that runs there is no stalled
 # lab: the conversation is still being written.
 lab_stalled_backend() {
-  local key=$1 lab=$2 started=$3 cwd sessions row
+  local key=$1 lab=$2 started=$3 cwd="" sessions='[]'
   shift 3
   LAB_PROJECT_OVERRIDE=$key lab_resolve "$lab" || return 1
   [ "$LAB_BACKEND" = coder ] || [ -d "$LAB_WORKTREE" ] || return 0
+  if [ -n "$started" ]; then
+    cwd=$(lab_session_run "$lab" bash -c 'pwd -P') || return 1
+    sessions=$(lab_session_list "$lab" --all) || return 1
+  fi
+  lab_stalled_backend_check "$lab" "$started" "$cwd" "$sessions" "$@"
+}
+
+# Check a resolved lab using its caller's roster snapshot.
+lab_stalled_backend_check() {
+  local lab=$1 started=$2 cwd=$3 sessions=$4 row
+  shift 4
   if [ -n "$started" ]; then
     if [ "$LAB_BACKEND" = docker ]; then
       started=$(docker container inspect -f '{{.State.StartedAt}}' "$LAB_CONTAINER") || return 1
     fi
     started=$(date -d "$started" +%s) || return 1
-    cwd=$(lab_session_run "$lab" bash -c 'pwd -P') || return 1
-    sessions=$(lab_session_list "$lab" --all) || return 1
     if jq -e --arg cwd "$cwd" 'any(.[]; .cwd == $cwd and (.kind == "background" or .pid != null))' <<<"$sessions" >/dev/null; then
       row=$(lab_stalled_rows "$cwd" <<<"$sessions") || return 1
       [ -z "$row" ] || lab_stalled_session "$lab" "$LAB_WORKTREE" "$started" "$row" "$@"
@@ -1134,15 +1171,33 @@ lab_stalled_backend() {
   fi
 }
 
+# lab_stalled_backend_snapshot <PROJECT_KEY> <lab> <started> <cwd> <sessions>
+# [session-id...] — lab_stalled_backend for a caller that has already read the
+# lab's cwd and roster.
+lab_stalled_backend_snapshot() {
+  local key=$1 lab=$2
+  shift 2
+  LAB_PROJECT_OVERRIDE=$key lab_resolve "$lab" || return 1
+  lab_stalled_backend_check "$lab" "$@"
+}
+
+# lab_session_picks <cwd-or-empty> [alias] — newest live background session,
+# else newest overall. <alias> is another path to the same worktree. Without a
+# cwd, pick separately for each cwd.
+lab_session_picks() {
+  jq -c --arg cwd "$1" --arg alias "${2:-$1}" '
+    map(select(.kind == "background" and .cwd != null and ($cwd == "" or .cwd == $cwd or .cwd == $alias)))
+    | group_by(if $cwd == "" then .cwd else $cwd end)[]
+    | (map(select(.pid != null)) | max_by(.startedAt)) // max_by(.startedAt)'
+}
+
 # lab_stalled_rows <cwd-or-empty> — of the session list on stdin, the session
 # that decides for each cwd, or for the one given: the newest live one, else the
 # newest. Only where it can be stalled. Fields as lab_stalled_session reads them.
 lab_stalled_rows() {
-  jq -r --arg cwd "$1" 'map(select(.kind == "background" and .cwd != null and ($cwd == "" or .cwd == $cwd)))
-    | group_by(.cwd)[]
-    | (map(select(.pid != null)) | max_by(.startedAt)) as $live
-    | if $live then $live | select(.status == "idle") | ["live", .]
-      else max_by(.startedAt) | select(.state == "failed" or .state == "working") | ["dead", .] end
+  lab_session_picks "$1" | jq -r '
+    if .pid != null then select(.status == "idle") | ["live", .]
+    else select(.state == "failed" or .state == "working") | ["dead", .] end
     | .[0] as $life | .[1]
     | [.cwd, $life, .id // "?", .sessionId // "?", .name // "" | tostring | gsub("[[:cntrl:]]+"; " ")]
       + [.state // "", .startedAt // 0 | tostring] | join("\u001f")'

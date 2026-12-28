@@ -362,7 +362,8 @@ ok "check passes a droppable lab" "$(lab-drop.sh --check "$NEW" >/dev/null 2>&1 
 ok "check drops nothing" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
 AFTER_CHECK=$(session_state "$NEW")
 # No worktree goes away under a live session, --force or not.
-fails env CLAUDE_STUB_STOP_IGNORED=1 lab-drop.sh --force "$NEW"
+ok "a teardown failure is not a guard refusal" \
+    "$(CLAUDE_STUB_STOP_IGNORED=1 lab-drop.sh "$NEW" >/dev/null 2>&1; echo "$?")" 4
 ok "a session that will not stop holds the drop" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
 fails "$TMP/worker.sh" "$TMP/Widget-$NEW" /dev/null lab-destroy.sh --force "$NEW"
 ok "a destroy inside the lab's session drops nothing" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y

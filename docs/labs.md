@@ -123,6 +123,33 @@ outliving any pane that shows it.
   lookup. Scripted workspace launches default to medium. A lab's stopped
   session reopens with the options it was launched with.
 
+## Labania
+
+`lab-lanes.sh` gives each of the current project's labs a lane: what needs
+doing. Its nine tab-separated fields are lane, lab name, backend, task status,
+session state, dirty flag, commits ahead of `origin/<base>`, lab status and
+reason. It reads each backend in place and leaves stopped workspaces stopped.
+When `docker ps` or `coder list` fails, an Unknown row named `docker` or `coder`
+stands in for the labs it could not list.
+
+The first matching lane wins. **Unknown** means a fact needed to place the lab
+is missing or ambiguous: a source didn't answer, a workspace isn't running, the
+task id matches two files, or the session state is unrecognized. **Answer**
+means a session is waiting on you. **Stalled** means its work was cut off, went
+quiet, or died with no record of what it was doing. **Working** means the
+session reports work in progress. With no session requiring attention, **Land**
+means uncommitted changes or commits ahead of the base. **Drop** means a clean
+lab whose task is done or canceled. **Decide** holds the remaining clean labs.
+
+`labania --watch [--with <project-or-checkout>]` shows these lanes live, with
+Unknown at the bottom. Arrow keys move the cursor, Esc hides it, and `q` or
+Ctrl+C quits. Press `t` to choose a todo or planned task or create a tmp lab.
+Enter starts a task with its project's default backend, or creates the tmp lab.
+Press `p` on a todo task to plan it. Press `d` on a lab to drop it. A guard
+refusal offers `y` to force the drop.
+
+Labania opens in the bottom-right of the dotfiles workspace when installed.
+
 ## Tests
 
 The lifecycle test builds throwaway repos and puts the working tree ahead of

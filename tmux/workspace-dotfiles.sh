@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Dotfiles workspace: claude on left, live task list over a terminal on the
-# right, sync strip on top.
+# Dotfiles workspace: Claude over a terminal on the left, live task and lab
+# dashboards on the right, sync strip above dotfiles Claude.
 #
 # The top-right pane is parked in the workspace's own repo and runs Taskania,
 # the live task dashboard: the pane is rarely typed in, and Ctrl-C leaves a
 # shell there when it is.
 #
-# Optional args: <extra-repo-path> [window-name] [claude-name]. When given, both
-# right-hand panes are rooted in that repo, the bottom one runs its own claude
-# instead of a plain dotfiles terminal, the window is named <window-name>
+# Optional args: <extra-repo-path> [window-name] [claude-name]. When given, the
+# right-hand panes track that repo, the bottom-left runs its own Claude,
+# the window is named <window-name>
 # (default "dotx"), and that claude's display name is <claude-name> (default:
 # repo basename). A private recipe supplies these.
 #
@@ -19,7 +19,7 @@
 # tmux re-numbers pane indices by spatial position when panes are added or
 # removed — adding the sync strip above pane 1 reshuffles everything otherwise.
 if [[ "${1:-}" == "--help" ]]; then
-    echo "Dotfiles workspace: claude left, live task list over a terminal right."
+    echo "Dotfiles workspace: Claude and a terminal left, Taskania and Labania right."
     echo "Usage: workspace-dotfiles.sh [--fresh] [extra-repo-path] [window-name] [claude-name]"
     exit 0
 fi
@@ -92,33 +92,25 @@ fi
 
 tmux setw -t "$W" automatic-rename off
 
-# Lay out three panes and capture each pane_id before adding the sync strip.
 P1=$(tmux display-message -t "$W.1" -p '#{pane_id}')
 P2=$(tmux split-window -h -t "$P1" -c "$RIGHT_DIR" -P -F '#{pane_id}')
-P3=$(tmux split-window -v -t "$P2" -c "$RIGHT_DIR" -P -F '#{pane_id}')
+P3=$(tmux split-window -v -t "$P1" -c "$RIGHT_DIR" -P -F '#{pane_id}')
+P4=$(tmux split-window -v -t "$P2" -c "$RIGHT_DIR" -P -F '#{pane_id}')
 
-tmux set-option -pt "$P1" @split-dir down
+tmux set-option -pt "$P1" @split-dir up
 tmux set-option -pt "$P2" @split-dir up
 tmux set-option -pt "$P3" @split-dir down
-tmux set-option -pt "$P1" @unclosable 1
-tmux set-option -pt "$P2" @unclosable 1
-tmux set-option -pt "$P3" @unclosable 1
+tmux set-option -pt "$P4" @split-dir down
+for pane in "$P1" "$P2" "$P3" "$P4"; do tmux set-option -pt "$pane" @unclosable 1; done
 
-# A dispatch pane ABOVE pane 1 (-b = before target for -v = vertical split),
-# running sync: it closes itself once everything is up to date and holds
-# otherwise, so the user can see what wasn't. The side is passed rather than
-# derived — pane 1 is tagged @split-dir down for the recipes that anchor on it,
-# and this one belongs above. Created before send-keys so claude in pane 1
-# starts at its final height.
-pane_dispatch "$P1" "sync.sh" "" -b
-
-# Pin the vertical divider to floor(width/2). A bare `split-window -h` is 50/50
-# at creation, but if the client width changed between creation and now (e.g. an
-# even→odd resize), tmux's column re-rounding can leave claude's pane 1 col wider
-# than a centered split, sitting the divider off-center. Forcing the width here
-# pins the divider to the exact center. Before send-keys so claude reads final size.
-WCOLS=$(tmux display-message -t "$P1" -p '#{window_width}')
+# Re-centre the dividers, which a client resize mid-split skews, before Claude
+# reads its size.
+read -r WCOLS WROWS <<<"$(tmux display-message -t "$P1" -p '#{window_width} #{window_height}')"
 tmux resize-pane -t "$P1" -x $((WCOLS / 2))
+tmux resize-pane -t "$P1" -y $((WROWS / 2))
+tmux resize-pane -t "$P2" -y $((WROWS / 2))
+
+pane_dispatch "$P1" "sync.sh" "" -b
 
 if [[ $TAKEOVER -eq 1 ]]; then
     # Script is running in pane 1 — queue cd + claude for after it exits
@@ -139,10 +131,16 @@ if [[ -d ~/repos/tasks ]] && command -v taskania >/dev/null; then
     tmux send-keys -t "$P2" "claude-update.sh --wait-host $T0 && taskania --watch --with dotfiles" Enter
 fi
 
-# Extra-repo mode: bottom-right pane runs claude in the given repo. Also a host
+# Extra-repo mode: bottom-left pane runs Claude in the given repo. Also a host
 # session, so it waits on the same host update.
 if [[ -n "$EXTRA_REPO" ]]; then
     tmux send-keys -t "$P3" "claude-update.sh --wait-host $T0 && $(lab_claude_cmd "$P3NAME" "$CONT")" Enter
+fi
+
+if command -v labania >/dev/null; then
+    LABANIA="labania --watch --with $(lab_arg "$DIR")"
+    tmux set-option -pt "$P4" @restore "$LABANIA"
+    tmux send-keys -t "$P4" -l -- "claude-update.sh --wait-host $T0 && $LABANIA" \; send-keys -t "$P4" Enter
 fi
 
 tmux select-pane -t "$P1"

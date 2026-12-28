@@ -32,36 +32,16 @@ done
 
 lab_conf_load
 
-# A name this tooling knows: a lab, or one of the numbered fixtures. The lab half
-# is lab-lib.sh's to define — a second copy here would silently stop listing real
-# labs the day the grammar widens.
-known() { lab_is_lab "$1" || [[ "$1" =~ ^[hdc]wt[0-9]+$ ]]; }
-
 names=""
 # scan <checkout> <prefix> — the labs beside a checkout and under a prefix.
 scan() {
-    local checkout=$1 prefix=$2 d n c w
-    if [ -n "$checkout" ]; then
-        for d in "$checkout"-*; do
-            [ -d "$d" ] || continue
-            n="${d##*/}"; n="${n#"${checkout##*/}"-}"
-            known "$n" && names+="$n"$'\n'
-        done
-    fi
+    local checkout=$1 prefix=$2 containers="" workspaces="" found
     if [ -n "$prefix" ]; then
-        while read -r c; do
-            n="${c#"$prefix"}"
-            known "$n" && names+="$n"$'\n'
-        done < <(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -F "$prefix" || true)
-        if lab_workspaces_load; then
-            while read -r w; do
-                [ -n "$w" ] || continue
-                n="${w#"$prefix"}"
-                known "$n" && names+="$n"$'\n'
-            done < <(grep -F "$prefix" <<< "$LAB_WORKSPACES")
-        fi
+        containers=$(lab_containers) || containers=""
+        if lab_workspaces_load; then workspaces=$LAB_WORKSPACES; fi
     fi
-    return 0
+    found=$(lab_list_names "$checkout" "$prefix" <<<"$containers"$'\n'"$workspaces") || exit 1
+    names+="$found"$'\n'
 }
 
 # An undeclared repo has host labs only, beside its main checkout, and nothing

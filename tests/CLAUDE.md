@@ -9,6 +9,10 @@ the scripts under test reaches its own server, and its teardown `kill-server`
 can't reach yours. A stray call on the default socket kills the session you are
 working in.
 
+A command started in a tmux pane is still running when the script that started it
+returns: poll for what it writes (a stub's log line) with the test's `wait_for`, never
+a bare `grep`. An earlier wait on another pane doesn't cover it.
+
 A test that greps command prose matches inside the paragraph or bullet that
 carries the rule; a section-wide match still passes when the wording sits in the
 wrong one.

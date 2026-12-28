@@ -158,6 +158,7 @@ LINUX_ONLY = [
     ("scripts/lab-rebuild.sh", ".local/bin/lab-rebuild.sh"),
     ("scripts/lab-drop-pick.sh", ".local/bin/lab-drop-pick.sh"),
     ("scripts/lab-list.sh", ".local/bin/lab-list.sh"),
+    ("scripts/lab-lanes.sh", ".local/bin/lab-lanes.sh"),
     ("scripts/lab-current.sh", ".local/bin/lab-current.sh"),
     ("tmux/park-host-worktrees.sh", ".local/bin/park-host-worktrees.sh"),
     ("scripts/cpu-usage.sh", ".local/bin/cpu-usage.sh"),

@@ -702,24 +702,91 @@ taskania_waits() {
     tmux capture-pane -p -J -t "$1" 2>/dev/null \
         | grep -E 'claude-update\.sh --wait-host [0-9]+ && taskania --watch --with dotfiles'
 }
+cat > "$TMP/bin/labania" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s\n' "$PWD" "$*" >>"$CLAUDE_STUB_LOG"
+STUB
+chmod +x "$TMP/bin/labania"
+quadrant() {
+    local window=$1 col=$2 row=$3
+    tmux list-panes -t "t:$window" -F '#{pane_id} #{pane_left} #{pane_top} #{window_width} #{window_height}' |
+        awk -v col="$col" -v row="$row" '($2 >= int($4/2)) == col && ($3 >= int($5/2)) == row {print $1}'
+}
+quadrants() {
+    tmux list-panes -t "t:$1" -F '#{pane_left} #{pane_top} #{pane_width} #{pane_height} #{window_width} #{window_height} #{@split-dir} #{@unclosable}' |
+        awk '{
+            x = int($5/2); y = int($6/2)
+            right = ($1 == x+1); bottom = ($2 == y+1)
+            if (($1 == 0 || right) && ($2 == 0 || bottom) &&
+                $3 == (right ? $5-x-1 : x) && $4 == (bottom ? $6-y-1 : y) &&
+                $7 == (bottom ? "down" : "up") && $8 == "1") good++
+        } END { exit !(NR == 4 && good == 4) }'
+}
+labania_waits() {
+    tmux capture-pane -p -J -t "$1" 2>/dev/null |
+        grep -E 'claude-update\.sh --wait-host [0-9]+ && labania --watch --with '
+}
+
+# A client can resize the window between the last split and centering.
+mkdir "$TMP/resizing"
+tmux set-environment -g WS_REAL_TMUX "$(command -v tmux)"
+cat >"$TMP/resizing/tmux" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1 ${2:-}" != "split-window -v" ]; then exec "$WS_REAL_TMUX" "$@"; fi
+pane=$("$WS_REAL_TMUX" "$@") || exit
+window=$("$WS_REAL_TMUX" display-message -t "$pane" -p '#{window_id}')
+if [ "$("$WS_REAL_TMUX" list-panes -t "$window" -F x | wc -l)" = 4 ]; then
+    "$WS_REAL_TMUX" resize-window -t "$window" -x 81 -y 25 || exit
+fi
+printf '%s\n' "$pane"
+STUB
+chmod +x "$TMP/resizing/tmux"
 
 # A morning workspace has no chooser to have picked from, so it stays at medium
 # even beside a recorded effort.
 record_effort "$HOME/repos/dotfiles" high
 WSA=$(new_pane)
-tmux run-shell -t "$WSA" "workspace-dotfiles.sh $TMP/Widget dota widgeta"
+tmux run-shell -t "$WSA" "PATH=$TMP/resizing:\$PATH workspace-dotfiles.sh $TMP/Widget dota widgeta"
 wait_for cont dotfiles
 wait_for cont widgeta
 ok "workspace resumes the dotfiles pane"   "$(yn cont dotfiles)" y
 ok "workspace resumes the extra-repo pane" "$(yn cont widgeta)" y
-DASHBOARD=$(tmux list-panes -t t:dota -F '#{pane_id} #{@split-dir}' | awk '$2 == "up" { print $1 }')
+DASHBOARD=$(quadrant dota 1 0)
 ok "workspace waits for the host update before Taskania" "$(yn wait_for taskania_waits "$DASHBOARD")" y
 ok "workspace marks Taskania for replay" "$(tmux show-options -pvt "$DASHBOARD" @restore)" \
     "taskania --watch --with dotfiles"
+ok "extra workspace has four centered and protected panes" "$(yn wait_for quadrants dota)" y
+LABS=$(quadrant dota 1 1)
+ok "workspace waits for the host update before Labania" "$(yn wait_for labania_waits "$LABS")" y
+ok "workspace marks Labania for replay" "$(pane_opt "$LABS" @restore)" \
+    "labania --watch --with $HOME/repos/dotfiles"
+ok "extra workspace runs Labania from the extra checkout" \
+    "$(yn wait_for grep -qFx "$TMP/Widget|--watch --with $HOME/repos/dotfiles" "$CLAUDE_STUB_LOG")" y
+ok "extra workspace opens its Claude bottom-left" \
+    "$(tmux display-message -t "$(quadrant dota 0 1)" -p '#{pane_current_path}')|$(tmux capture-pane -p -J -t "$(quadrant dota 0 1)" | grep -c "widgeta")" \
+    "$TMP/Widget|1"
 
 WSB=$(new_pane)
 tmux run-shell -t "$WSB" "workspace-dotfiles.sh --fresh $TMP/Widget dotb widgetb"
 wait_for fresh widgetb
 ok "--fresh starts the extra-repo pane clean" "$(yn fresh widgetb)" y
+
+WSC=$(new_pane)
+tmux run-shell -t "$WSC" "workspace-dotfiles.sh"
+ok "plain workspace has four centered and protected panes" "$(yn wait_for quadrants dotfiles)" y
+ok "plain workspace waits for the host update before Labania" "$(yn wait_for labania_waits "$(quadrant dotfiles 1 1)")" y
+ok "plain workspace keeps a terminal bottom-left" \
+    "$(quadrant dotfiles 0 1 | wc -l)|$(tmux display-message -t "$(quadrant dotfiles 0 1)" -p '#{pane_current_command}|#{@restore}')" '1|bash|'
+ok "plain workspace runs Labania from the dotfiles checkout" \
+    "$(yn wait_for grep -qFx "$HOME/repos/dotfiles|--watch --with $HOME/repos/dotfiles" "$CLAUDE_STUB_LOG")" y
+
+mkdir "$TMP/no-labania"
+for cmd in tmux taskania sync.sh claude-update.sh; do
+    ln -s "$(command -v "$cmd")" "$TMP/no-labania/$cmd"
+done
+WSD=$(new_pane)
+tmux run-shell -t "$WSD" "PATH=$TMP/no-labania:/usr/bin:/bin $SCRIPT_DIR/../tmux/workspace-dotfiles.sh"
+ok "missing Labania leaves the bottom-right shell untagged" \
+    "$(yn wait_for quadrants dotfiles2)|$(tmux display-message -t "$(quadrant dotfiles2 1 1)" -p '#{pane_current_command}|#{@restore}')" 'y|bash|'
 
 report
