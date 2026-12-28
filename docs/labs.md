@@ -129,23 +129,26 @@ outliving any pane that shows it.
 doing. Its ten tab-separated fields are lane, lab name, backend, task status,
 session state, dirty flag, commits ahead of `origin/<base>`, lab status, reason
 and the task's slug. It reads each backend in place and leaves stopped workspaces stopped.
-When `docker ps` or `coder list` fails, an Unknown row named `docker` or `coder`
+When `docker ps` or `coder list` fails, a Broken row named `docker` or `coder`
 stands in for the labs it could not list.
 
-The first matching lane wins. **Unknown** means a fact needed to place the lab
-is missing or ambiguous: a source didn't answer, a workspace isn't running, the
-task id matches two files, or the session state is unrecognized. **Answer**
-means a session is waiting on you. **Stalled** means its work was cut off, went
-quiet, or died with no record of what it was doing. **Working** means the
-session reports work in progress. With no session requiring attention, **Land**
-means uncommitted changes or commits ahead of the base. **Drop** means a clean
-lab whose task is done or canceled. **Decide** holds the remaining clean labs.
+The first matching lane wins. **Broken** means the session died mid-work, died
+with no record of what it was doing, or was cut off by a restart, or that a fact
+needed to place the lab is missing or ambiguous: a source didn't answer, a
+workspace isn't running, the task id matches two files, or the session state is
+unrecognized. The reason field says which. **Working** means the session reports
+work in progress. **Drop** means a clean lab whose task is done or canceled and
+whose session is over or gone. **Your turn** holds the rest: nothing moves until
+you look. That includes an idle session Claude still lists as `working`, which
+has either finished or stopped early.
 
 `labania --watch [--with <project-or-checkout>]` shows these lanes live:
-Answer, even when empty, then Land, Stalled, Working, Decide, Drop and Unknown.
+Your turn, even when empty, then Working, Drop and Broken. Your turn lists labs
+with a question first, marked `ASKS`, then those with unlanded work.
 A row is the lab's backend letter and number, its task's slug, and only what the
-heading leaves open: the task status when it isn't the usual one, and outside
-Answer, Land and Working `*` for uncommitted changes and `+N` for commits ahead. Arrow keys move the cursor, Esc hides it, and `q` or
+heading leaves open: the task status when it isn't the usual one, why a lab is
+broken, and outside Working `*` for uncommitted changes and `+N` for commits
+ahead. Arrow keys move the cursor, Esc hides it, and `q` or
 Ctrl+C quits. Press `t` to choose a todo or planned task or create a tmp lab.
 Enter starts a task with its project's default backend, or creates the tmp lab.
 Press `p` on a todo task to plan it. Press `d` on a lab to drop it. A guard

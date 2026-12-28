@@ -92,8 +92,8 @@ backend_names=$(lab_list_names "" "$prefix" <<<"$(cut -d' ' -f1 <<<"$inventories
 names=$(sort -u <<<"$local_names"$'\n'"$backend_names") ||
     { echo 'lab-lanes: cannot list labs' >&2; exit 2; }
 
-[ -z "$docker_error" ] || emit unknown docker docker - unknown '?' '?' '' "$docker_error"
-[ -z "$coder_error" ] || emit unknown coder coder - unknown '?' '?' '' "$coder_error"
+[ -z "$docker_error" ] || emit broken docker docker - unknown '?' '?' '' "$docker_error"
+[ -z "$coder_error" ] || emit broken coder coder - unknown '?' '?' '' "$coder_error"
 
 declare -A docker_state coder_state coder_started
 while read -r name state; do
@@ -112,7 +112,7 @@ lab_row() {
     local name=$1 backend task=- slug="" task_error="" id task_file rc=0
     local container="$LAB_PREFIX$name" worktree="$LAB_CHECKOUT-$name"
     local status="" dirty='?' ahead='?' cwd="" meta remote=false started="" session_error=""
-    local sessions='[]' pick state="" classification stalled="" session reason="" lane
+    local sessions='[]' pick state="" classification stalled="" stall="" session reason="" lane
     local -a info
     backend=$(lab_backend "$name") || return 1
     if id=$(lab_task_id "$name"); then
@@ -200,7 +200,11 @@ lab_row() {
                     session_error=$(inventory_reason "$stalled")
             fi
             case "${stalled%%$'\t'*}:$session" in
-                died:* | unknown:* | reopened:* | idle:*) session=stalled ;;
+                died:*) session=stalled stall='session died mid-work' ;;
+                unknown:*) session=stalled stall='session died with no record of its work' ;;
+                reopened:*) session=stalled stall='cut off by a restart' ;;
+                # Finished or stopped early: Claude can list either as working.
+                idle:*) session=idle ;;
                 *:unknown) session_error=${session_error:-"unrecognized session state: $state"} ;;
             esac
         fi
@@ -208,13 +212,13 @@ lab_row() {
     if [ -n "$session_error" ]; then session=unknown; fi
     reason=${session_error:-$task_error}
     if [ -z "$reason" ] && [ "$dirty" = '?' ]; then reason='cannot read git worktree or base ref'; fi
-    if [ -n "$reason" ]; then lane=unknown
-    elif [ "$session" = waiting ]; then lane=answer
-    elif [ "$session" = stalled ]; then lane=stalled
+    reason=${reason:-$stall}
+    if [ -n "$reason" ]; then lane=broken
     elif [ "$session" = working ]; then lane=working
-    elif [ "$dirty" = 1 ] || [ "$ahead" -gt 0 ]; then lane=land
+    elif [ "$session" = waiting ] || [ "$session" = idle ]; then lane=turn
+    elif [ "$dirty" = 1 ] || [ "$ahead" -gt 0 ]; then lane=turn
     elif [ "$task" = done ] || [ "$task" = canceled ]; then lane=drop
-    else lane=decide
+    else lane=turn
     fi
     emit "$lane" "$name" "$backend" "$task" "$session" "$dirty" "$ahead" "$status" "$reason" "$slug"
 }

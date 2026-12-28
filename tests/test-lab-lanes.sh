@@ -74,11 +74,13 @@ git update-ref refs/remotes/origin/main HEAD
 lab() { git worktree add -q -b "$1" "$TMP/Widget-$1" main; }
 for name in hlab-001-answer hlab-002-work hlab-003-stall hlab-004-dirty hlab-005-ahead \
     hlab-006-done hlab-007-canceled hlab-008-open hlab-009-missing hlab-010-dupe \
-    hlab-011-unrecognized hlab-tmp1 dlab-tmp1 dlab-tmp2 dlab-tmp3 dlab-tmp4 hwt1 dwt1 hlab-012-unlanded; do
+    hlab-011-unrecognized hlab-tmp1 dlab-tmp1 dlab-tmp2 dlab-tmp3 dlab-tmp4 hwt1 dwt1 hlab-012-unlanded \
+    hlab-013-died; do
     lab "$name"
 done
 touch "$TMP/Widget-hlab-001-answer/file" "$TMP/Widget-hlab-002-work/file" \
-    "$TMP/Widget-hlab-003-stall/file" "$TMP/Widget-hlab-004-dirty/file" "$TMP/Widget-hlab-012-unlanded/file"
+    "$TMP/Widget-hlab-003-stall/file" "$TMP/Widget-hlab-004-dirty/file" "$TMP/Widget-hlab-012-unlanded/file" \
+    "$TMP/Widget-hlab-013-died/file"
 (cd "$TMP/Widget-hlab-005-ahead" && git commit -q --allow-empty -m ahead)
 touch "$TASKS_ROOT/widget/done/N006-done.md" "$TASKS_ROOT/widget/done/N012-unlanded.md" "$TASKS_ROOT/widget/canceled/N007-canceled.md" \
       "$TASKS_ROOT/widget/todo/N008-open-for-longer.md" "$TASKS_ROOT/widget/todo/N010-dupe.md" "$TASKS_ROOT/widget/done/N010-dupe.md"
@@ -115,6 +117,7 @@ row() {
     row hlab-010-dupe blocked waiting 1 1
     row hlab-011-unrecognized mystery idle 1 1
     row hwt1 working waiting 1 1
+    row hlab-013-died working idle null 1
 } | jq -s . >"$TMP/roster"
 mkdir -p "$HOME/.claude/jobs/id"
 echo '{"state":"done"}' >"$HOME/.claude/jobs/id/timeline.jsonl"
@@ -147,34 +150,35 @@ expect() {
 }
 
 lane_output 'mixed project'
-ok 'rows have ten fields' "$(awk -F '\t' '{ if (NF != 10) exit; print "valid" }' <<<"$rows" | wc -l)" 21
+ok 'rows have ten fields' "$(awk -F '\t' '{ if (NF != 10) exit; print "valid" }' <<<"$rows" | wc -l)" 22
 ok 'slug comes whole from the task file, empty without one' \
     "$(awk -F '\t' '$2 ~ /008|009|010|dlab-tmp1/ {print $2, $10}' <<<"$rows" | sort)" \
     $'dlab-tmp1 \nhlab-008-open open-for-longer\nhlab-009-missing \nhlab-010-dupe '
 ok 'same lab names as --here' "$(cut -f2 <<<"$rows" | sort)" "$(lab-list.sh --here)"
-expect 'blocked beats dirty and newer dead row' hlab-001-answer answer host missing waiting 1 0 'check next' ''
+expect 'blocked beats dirty and newer dead row' hlab-001-answer turn host missing waiting 1 0 'check next' ''
 expect 'newest live background row decides' hlab-002-work working host missing working 1 0 '' ''
-expect 'idle mid-work is stalled' hlab-003-stall stalled host missing stalled 1 0 '' ''
-expect 'uncommitted work lands' hlab-004-dirty land host missing over 1 0 '' ''
-expect 'committed work lands' hlab-005-ahead land host missing none 0 1 '' ''
+expect 'idle mid-work waits for a look' hlab-003-stall turn host missing idle 1 0 '' ''
+expect 'a session that died mid-work is broken' hlab-013-died broken host missing stalled 1 0 '' 'session died mid-work'
+expect 'uncommitted work waits for a look' hlab-004-dirty turn host missing over 1 0 '' ''
+expect 'committed work waits for a look' hlab-005-ahead turn host missing none 0 1 '' ''
 expect 'done task drops' hlab-006-done drop host done over 0 0 '' ''
-expect 'uncommitted work of a done task lands' hlab-012-unlanded land host done none 1 0 '' ''
+expect 'uncommitted work of a done task is not a drop' hlab-012-unlanded turn host done none 1 0 '' ''
 expect 'canceled task drops' hlab-007-canceled drop host canceled over 0 0 '' ''
-expect 'open task waits for a decision' hlab-008-open decide host todo none 0 0 '' ''
-expect 'missing task waits for a decision' hlab-009-missing decide host missing none 0 0 '' ''
-expect 'ambiguous task is unknown' hlab-010-dupe unknown host '?' waiting 0 0 '' 'task id 010 is ambiguous'
-expect 'unrecognized session is unknown' hlab-011-unrecognized unknown host missing unknown 0 0 '' 'unrecognized session state: mystery'
-expect 'anonymous lab needs a decision' hlab-tmp1 decide host - none 0 0 '' ''
-expect 'legacy host fixture knows live waiting' hwt1 answer host - waiting 0 0 '' ''
-expect 'gone container uses its conversation' dlab-tmp1 stalled docker - stalled 0 0 '' ''
-expect 'stopped container with no conversation has no session' dlab-tmp2 decide docker - none 0 0 '' ''
+expect 'open task waits for a look' hlab-008-open turn host todo none 0 0 '' ''
+expect 'missing task waits for a look' hlab-009-missing turn host missing none 0 0 '' ''
+expect 'ambiguous task is broken' hlab-010-dupe broken host '?' waiting 0 0 '' 'task id 010 is ambiguous'
+expect 'unrecognized session is broken' hlab-011-unrecognized broken host missing unknown 0 0 '' 'unrecognized session state: mystery'
+expect 'anonymous lab waits for a look' hlab-tmp1 turn host - none 0 0 '' ''
+expect 'legacy host fixture knows live waiting' hwt1 turn host - waiting 0 0 '' ''
+expect 'gone container uses its conversation' dlab-tmp1 broken docker - stalled 0 0 '' 'session died mid-work'
+expect 'stopped container with no conversation has no session' dlab-tmp2 turn docker - none 0 0 '' ''
 expect 'live container knows its roster and status' dlab-tmp3 working docker - working 0 0 'docker next' ''
-ok 'container roster failure identifies the lab' "$(awk -F '\t' '$2 == "dlab-tmp4" {print $1, $5, ($9 != "")}' <<< "$rows")" 'unknown unknown 1'
-expect 'legacy docker fixture keeps its row' dwt1 decide docker - none 0 0 '' ''
-expect 'stopped workspace is unknown' clab-tmp1 unknown coder - unknown '?' '?' '' 'workspace is stopped'
-expect 'running workspace is read in its backend' clab-tmp2 answer coder - waiting 0 0 'workspace status' ''
+ok 'container roster failure identifies the lab' "$(awk -F '\t' '$2 == "dlab-tmp4" {print $1, $5, ($9 != "")}' <<< "$rows")" 'broken unknown 1'
+expect 'legacy docker fixture keeps its row' dwt1 turn docker - none 0 0 '' ''
+expect 'stopped workspace is broken' clab-tmp1 broken coder - unknown '?' '?' '' 'workspace is stopped'
+expect 'running workspace is read in its backend' clab-tmp2 turn coder - waiting 0 0 'workspace status' ''
 ok 'listing calls no start, provisioner, or tmux' \
-    "$(awk -F '\t' '$2 == "clab-tmp2" {print $1}' <<<"$rows")|$(cat "$TMP/started" 2>/dev/null || true)" 'answer|'
+    "$(awk -F '\t' '$2 == "clab-tmp2" {print $1}' <<<"$rows")|$(cat "$TMP/started" 2>/dev/null || true)" 'turn|'
 ok 'declared project checkout comes from lab.conf' "$(lab-lanes.sh --checkout widget)" "$TMP/Widget"
 ok 'unset default with a provisioner refuses' "$(lab-lanes.sh --default-backend 2>&1; echo "$?")" \
     "lab-lanes: widget declares no default backend (see $LAB_CONF)"$'\n1'
@@ -185,14 +189,26 @@ touch "$TMP/host-slow"
 lane_output 'backend timeout'
 ok 'timeout affects host rows while Docker answers' \
     "$(awk -F '\t' '$2=="hlab-001-answer" {print $1, ($9 ~ /no answer within/)} $2=="dlab-tmp3" {print $1}' <<<"$rows")" \
-    $'working\nunknown 1'
+    $'working\nbroken 1'
 rm "$TMP/host-slow"
 
 row dlab-tmp3 working idle 1 1 | jq -s . >"$TMP/widget-dlab-tmp3/roster"
 rows=$(TASKS_ROOT="$TMP/absent" lab-lanes.sh)
-expect 'idle mid-work in a live container is stalled' dlab-tmp3 stalled docker - stalled 0 0 'docker next' ''
-expect 'an absent tasks root is not a missing task' hlab-006-done unknown host '?' over 0 0 '' "cannot read tasks in $TMP/absent"
+expect 'idle mid-work in a live container waits for a look' dlab-tmp3 turn docker - idle 0 0 'docker next' ''
+expect 'an absent tasks root is not a missing task' hlab-006-done broken host '?' over 0 0 '' "cannot read tasks in $TMP/absent"
 row dlab-tmp3 working busy 1 1 | jq -s . >"$TMP/widget-dlab-tmp3/roster"
+
+cp "$TMP/roster" "$TMP/full-roster"
+row hlab-003-stall working idle 1 3000000 | jq -s . >"$TMP/roster"
+echo '{"state":"working","at":"1970-01-01T00:16:40Z"}' >"$HOME/.claude/jobs/id/timeline.jsonl"
+rows=$(LAB_BOOT_SECS=2000 lab-lanes.sh)
+expect 'a session cut off by a restart is broken' hlab-003-stall broken host missing stalled 1 0 '' 'cut off by a restart'
+row hlab-003-stall failed idle null 1 | jq -s . >"$TMP/roster"
+rm "$HOME/.claude/jobs/id/timeline.jsonl"
+rows=$(lab-lanes.sh)
+expect 'a dead session with no record is broken' hlab-003-stall broken host missing stalled 1 0 '' 'session died with no record of its work'
+echo '{"state":"done"}' >"$HOME/.claude/jobs/id/timeline.jsonl"
+mv "$TMP/full-roster" "$TMP/roster"
 
 cp "$LAB_CONF" "$TMP/with-provisioner.conf"
 (cd "$coder_worktree" && git -c user.name=T -c user.email=t@t commit -q --allow-empty -m ahead &&
@@ -200,7 +216,7 @@ cp "$LAB_CONF" "$TMP/with-provisioner.conf"
 jq -c '.[0].state = "done"' "$TMP/widget-clab-tmp2/roster" >"$TMP/done" && mv "$TMP/done" "$TMP/widget-clab-tmp2/roster"
 printf 'LAB_WIDGET_BASE=release\n' >>"$LAB_CONF"
 lane_output 'declared base'
-expect 'a workspace counts ahead of the declared base' clab-tmp2 land coder - over 0 1 'workspace status' ''
+expect 'a workspace counts ahead of the declared base' clab-tmp2 turn coder - over 0 1 'workspace status' ''
 cp "$TMP/with-provisioner.conf" "$LAB_CONF"
 
 printf 'LAB_WIDGET_PROVISIONER=\n' >>"$LAB_CONF"
@@ -215,17 +231,17 @@ cp "$TMP/with-provisioner.conf" "$LAB_CONF"
 echo '{}' >"$TMP/roster"
 touch "$TMP/docker-down" "$TMP/coder-down"
 lane_output 'unreachable backends'
-expect 'docker enumeration failure has a row' docker unknown docker - unknown '?' '?' '' 'docker offline'
-expect 'Coder enumeration failure has a row' coder unknown coder - unknown '?' '?' '' 'coder offline'
-ok 'host roster failure keeps worktree rows' "$(awk -F '\t' '$2 == "hlab-001-answer" {print $1, $5, ($9 != "")}' <<< "$rows")" 'unknown unknown 1'
-ok 'docker roster is unknown after enumeration failure' "$(awk -F '\t' '$2 == "dlab-tmp1" {print $1, $5}' <<< "$rows")" 'unknown unknown'
+expect 'docker enumeration failure has a row' docker broken docker - unknown '?' '?' '' 'docker offline'
+expect 'Coder enumeration failure has a row' coder broken coder - unknown '?' '?' '' 'coder offline'
+ok 'host roster failure keeps worktree rows' "$(awk -F '\t' '$2 == "hlab-001-answer" {print $1, $5, ($9 != "")}' <<< "$rows")" 'broken unknown 1'
+ok 'docker roster is unknown after enumeration failure' "$(awk -F '\t' '$2 == "dlab-tmp1" {print $1, $5}' <<< "$rows")" 'broken unknown'
 rm "$TMP/docker-down" "$TMP/coder-down"
 row hlab-001-answer blocked idle null 2 | jq -s . >"$TMP/roster"
 echo '{}' >"$TMP/workspaces"
 printf 'LAB_WIDGET_BASE=unavailable\n' >>"$LAB_CONF"
 lane_output 'unavailable git ref and malformed Coder inventory'
-expect 'git query failure clears both fields' hlab-001-answer unknown host missing waiting '?' '?' 'check next' 'cannot read git worktree or base ref'
-ok 'malformed Coder listing has a row' "$(awk -F '\t' '$2 == "coder" {print $1, ($9 != "")}' <<< "$rows")" 'unknown 1'
+expect 'git query failure clears both fields' hlab-001-answer broken host missing waiting '?' '?' 'check next' 'cannot read git worktree or base ref'
+ok 'malformed Coder listing has a row' "$(awk -F '\t' '$2 == "coder" {print $1, ($9 != "")}' <<< "$rows")" 'broken 1'
 
 printf '#!/bin/sh\nexit 1\n' >"$TMP/bin/sort"
 chmod +x "$TMP/bin/sort"
@@ -240,7 +256,7 @@ cd "$TMP/Loose-hlab-tmp1" || exit 1
 ok 'a linked worktree resolves the main checkout' "$(lab-lanes.sh --checkout)" "$TMP/Loose"
 echo '[]' >"$TMP/roster"
 lane_output 'undeclared project from a linked worktree'
-ok 'undeclared project lists its host lab' "$rows" "$(printf 'decide\thlab-tmp1\thost\t-\tnone\t0\t0\t\t\t')"
+ok 'undeclared project lists its host lab' "$rows" "$(printf 'turn\thlab-tmp1\thost\t-\tnone\t0\t0\t\t\t')"
 
 cd "$TMP" || exit 1
 lane_output 'outside a project' 2
