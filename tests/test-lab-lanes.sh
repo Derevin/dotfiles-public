@@ -81,7 +81,7 @@ touch "$TMP/Widget-hlab-001-answer/file" "$TMP/Widget-hlab-002-work/file" \
     "$TMP/Widget-hlab-003-stall/file" "$TMP/Widget-hlab-004-dirty/file" "$TMP/Widget-hlab-012-unlanded/file"
 (cd "$TMP/Widget-hlab-005-ahead" && git commit -q --allow-empty -m ahead)
 touch "$TASKS_ROOT/widget/done/N006-done.md" "$TASKS_ROOT/widget/done/N012-unlanded.md" "$TASKS_ROOT/widget/canceled/N007-canceled.md" \
-      "$TASKS_ROOT/widget/todo/N008-open.md" "$TASKS_ROOT/widget/todo/N010-dupe.md" "$TASKS_ROOT/widget/done/N010-dupe.md"
+      "$TASKS_ROOT/widget/todo/N008-open-for-longer.md" "$TASKS_ROOT/widget/todo/N010-dupe.md" "$TASKS_ROOT/widget/done/N010-dupe.md"
 source "$SCRIPT_DIR/../scripts/lab-lib.sh"
 mkdir -p "$HOME/.local/state/lab-status" "$TMP/widget-dlab-tmp3/home/.local/state/lab-status" "$TMP/widget-dlab-tmp4" \
     "$TMP/widget-clab-tmp2/home/.local/state/lab-status"
@@ -143,11 +143,14 @@ expect() {
     shift 3
     local expected
     expected=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$lane" "$name" "$@")
-    ok "$label" "$(awk -F '\t' -v name="$name" '$2 == name' <<< "$rows")" "$expected"
+    ok "$label" "$(awk -F '\t' -v name="$name" '$2 == name' <<< "$rows" | cut -f1-9)" "$expected"
 }
 
 lane_output 'mixed project'
-ok 'rows have nine fields' "$(awk -F '\t' '{ if (NF != 9) exit; print "valid" }' <<<"$rows" | wc -l)" 21
+ok 'rows have ten fields' "$(awk -F '\t' '{ if (NF != 10) exit; print "valid" }' <<<"$rows" | wc -l)" 21
+ok 'slug comes whole from the task file, empty without one' \
+    "$(awk -F '\t' '$2 ~ /008|009|010|dlab-tmp1/ {print $2, $10}' <<<"$rows" | sort)" \
+    $'dlab-tmp1 \nhlab-008-open open-for-longer\nhlab-009-missing \nhlab-010-dupe '
 ok 'same lab names as --here' "$(cut -f2 <<<"$rows" | sort)" "$(lab-list.sh --here)"
 expect 'blocked beats dirty and newer dead row' hlab-001-answer answer host missing waiting 1 0 'check next' ''
 expect 'newest live background row decides' hlab-002-work working host missing working 1 0 '' ''
@@ -237,7 +240,7 @@ cd "$TMP/Loose-hlab-tmp1" || exit 1
 ok 'a linked worktree resolves the main checkout' "$(lab-lanes.sh --checkout)" "$TMP/Loose"
 echo '[]' >"$TMP/roster"
 lane_output 'undeclared project from a linked worktree'
-ok 'undeclared project lists its host lab' "$rows" "$(printf 'decide\thlab-tmp1\thost\t-\tnone\t0\t0\t\t')"
+ok 'undeclared project lists its host lab' "$rows" "$(printf 'decide\thlab-tmp1\thost\t-\tnone\t0\t0\t\t\t')"
 
 cd "$TMP" || exit 1
 lane_output 'outside a project' 2

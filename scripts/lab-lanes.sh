@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # List the cwd project's labs as lane, name, backend, task, session, dirty,
-# ahead, status and reason, tab-separated. Read each backend without starting it.
+# ahead, status, reason and task slug, tab-separated. Read each backend without starting it.
 set -uo pipefail
 
 usage() {
@@ -63,7 +63,7 @@ read_worktree() (
 emit() {
     local reason=$9
     reason=$(printf '%s' "$reason" | tr -s '[:cntrl:]' ' ')
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${@:1:8}" "$reason"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${@:1:8}" "$reason" "${10:-}"
 }
 
 inventory_reason() { printf '%s' "${1##*$'\t'}"; }
@@ -109,7 +109,7 @@ boot=$LAB_BOOT_SECS
 [ -n "$boot" ] || boot=$(sed -n 's/^btime //p' /proc/stat)
 
 lab_row() {
-    local name=$1 backend task=- task_error="" id task_file rc=0
+    local name=$1 backend task=- slug="" task_error="" id task_file rc=0
     local container="$LAB_PREFIX$name" worktree="$LAB_CHECKOUT-$name"
     local status="" dirty='?' ahead='?' cwd="" meta remote=false started="" session_error=""
     local sessions='[]' pick state="" classification stalled="" session reason="" lane
@@ -120,7 +120,10 @@ lab_row() {
         if [ ! -d "$LAB_TASKS_ROOT" ] || [ ! -r "$LAB_TASKS_ROOT" ]; then rc=3; fi
         [ "$rc" != 0 ] || task_file=$(lab_task_find "$project" "$id" todo planning planned active stale done canceled 2>/dev/null) || rc=$?
         case "$rc" in
-            0) task_file=${task_file%/*}; task=${task_file##*/} ;;
+            0)
+                slug=$(basename "$task_file" .md)
+                slug=${slug#*-}
+                task_file=${task_file%/*}; task=${task_file##*/} ;;
             1) task=missing ;;
             3) task='?'; task_error="cannot read tasks in $LAB_TASKS_ROOT" ;;
             *) task='?'; task_error="task id $id is ambiguous" ;;
@@ -213,7 +216,7 @@ lab_row() {
     elif [ "$task" = done ] || [ "$task" = canceled ]; then lane=drop
     else lane=decide
     fi
-    emit "$lane" "$name" "$backend" "$task" "$session" "$dirty" "$ahead" "$status" "$reason"
+    emit "$lane" "$name" "$backend" "$task" "$session" "$dirty" "$ahead" "$status" "$reason" "$slug"
 }
 
 host_sessions='[]' host_error=""
