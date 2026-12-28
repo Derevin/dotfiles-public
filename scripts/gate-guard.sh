@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Claude Code PreToolUse hook guarding Local CI against bypass.
+# Claude Code PreToolUse hook guarding Local CI against bypass, and files outside
+# /tmp against recursive rm.
 #
 # Bash: denies a command that skips git or prek hooks (`--no-verify`,
 # `git commit -n`, a core.hooksPath override, SKIP=/PREK_SKIP=). A flag inside
 # quotes or a heredoc body (commit message, grep pattern) passes.
+# Also denies a recursive rm of an absolute, ~ or $HOME path unless it names
+# something inside /tmp. A settings deny rule can't make that exception. Other
+# variables can't be resolved here, so `rm -rf "$D"` passes.
 # Edit/Write: asks the user before an existing gate file changes; creating one
 # (bootstrapping Local CI) passes.
 #
@@ -26,7 +30,7 @@ GATE_FILES=(
 
 case ${1:-} in
     --help | -h)
-        echo "PreToolUse hook: deny Bash that skips git/prek hooks, ask before editing a gate file."
+        echo "PreToolUse hook: deny Bash that skips git/prek hooks or recursively removes outside /tmp, ask before editing a gate file."
         echo "Usage: gate-guard.sh < hook-input.json | gate-guard.sh --gate-files"
         exit 0
         ;;
@@ -85,6 +89,7 @@ guard_edit() {
 # unterminated heredoc.
 
 REASONS=()
+RM_OUTSIDE=()
 POS=0
 CLOSE=-1
 # Runs of characters with no meaning to the tokeniser, unquoted and inside "…".
@@ -303,8 +308,8 @@ parse() {
 # parse_nested <text>: a string a command runs as shell code (bash -c, eval).
 # Untokenisable is allowed, like the top level.
 parse_nested() {
-    local -a saved=("${REASONS[@]}")
-    parse "$1" 0 '' || REASONS=("${saved[@]}")
+    local -a saved=("${REASONS[@]}") saved_rm=("${RM_OUTSIDE[@]}")
+    parse "$1" 0 '' || { REASONS=("${saved[@]}"); RM_OUTSIDE=("${saved_rm[@]}"); }
 }
 
 unquoted() { [[ ${QUOTED[$1]} == -1 ]]; }
@@ -329,6 +334,11 @@ check_command() {
         if [[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
             ((i++)); continue
         fi
+        # Before the quoting check: `\rm` skips an alias, not the removal.
+        if [[ $v == rm || $v == */rm ]]; then
+            check_rm $((i + 1))
+            return 0
+        fi
         unquoted "$i" || return 0
         case $v in
             '{' | '!' | if | then | else | elif | do | while | until | command | exec | nohup | builtin)
@@ -343,6 +353,14 @@ check_command() {
                     [[ ${WORDS[i]} == -[uCS] ]] && ((i++))
                     ((i++))
                 done
+                ;;
+            timeout | nice | stdbuf)
+                ((i++))
+                while (( i < n )) && [[ ${WORDS[i]} == -* ]]; do
+                    [[ ${WORDS[i]} == -[ksnioe] ]] && ((i++))
+                    ((i++))
+                done
+                [[ $v == timeout ]] && ((i++))
                 ;;
             sudo | */sudo)
                 ((i++))
@@ -400,6 +418,38 @@ check_command() {
             *) return 0 ;;
         esac
     done
+}
+
+# in_tmp <path>: names something inside /tmp. The first component must start with
+# a literal name, since `/tmp/*` or an empty `/tmp/$X` is all of /tmp.
+in_tmp() {
+    local p=$1
+    while [[ $p == *//* ]]; do p=${p//\/\//\/}; done
+    while [[ $p == */./* ]]; do p=${p//\/.\//\/}; done
+    [[ $p =~ ^/tmp/\.?[A-Za-z0-9_] && ! $p =~ (^|/)\.\.(/|$) ]]
+}
+
+# rm takes options after operands too, so collect targets until the end.
+check_rm() {
+    local i=$1 n=${#WORDS[@]} v recursive=0 options=1
+    local -a outside=()
+    for ((; i < n; i++)); do
+        v=${WORDS[i]}
+        if (( options )) && [[ $v == -?* ]]; then
+            case $v in
+                --) options=0 ;;
+                --r*) recursive=1 ;;
+                --*) ;;
+                *[rR]*) recursive=1 ;;
+            esac
+        elif [[ $v == /* ]]; then
+            in_tmp "$v" || outside+=("$v")
+        elif [[ $v == '~'* && ${QUOTED[i]} != 0 ]] \
+            || [[ $v =~ ^\$(HOME([^A-Za-z0-9_]|$)|\{HOME[^A-Za-z0-9_]) ]]; then
+            outside+=("$v")
+        fi
+    done
+    (( recursive )) && RM_OUTSIDE+=("${outside[@]}")
 }
 
 check_git() {
@@ -478,13 +528,19 @@ check_git_config() {
 }
 
 guard_bash() {
-    local cmd joined
+    local cmd joined message=''
     cmd=$(jq -r '.tool_input.command // empty' <<< "$payload") || return 0
     [[ -n $cmd ]] || return 0
     parse "$cmd" 0 '' || return 0
-    (( ${#REASONS[@]} )) || return 0
-    printf -v joined '%s; ' "${REASONS[@]}"
-    decide deny "Blocked: ${joined%; } — $FIX"
+    if (( ${#REASONS[@]} )); then
+        printf -v joined '%s; ' "${REASONS[@]}"
+        message="Blocked: ${joined%; } — $FIX"
+    fi
+    if (( ${#RM_OUTSIDE[@]} )); then
+        printf -v joined '`%s`, ' "${RM_OUTSIDE[@]}"
+        message+="${message:+ }Blocked: recursive rm of ${joined}not a named path inside /tmp — leave it and tell the user what you wanted deleted."
+    fi
+    [[ -z $message ]] || decide deny "$message"
 }
 
 case $tool in

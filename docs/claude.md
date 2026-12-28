@@ -9,7 +9,9 @@ Copies here only explain.
 
 Trailing `*` matches the argless command too (`git push *` matches bare
 `git push`) but respects word boundaries (`gh pr create *` ≠ `gh pr checks`).
-Precedence deny > ask > allow (category, not specificity). Compound commands
+Precedence deny > ask > allow (category, not specificity), so a deny can't have
+an exception: recursive `rm`, allowed inside `/tmp`, is denied by the hook under
+[Gate guard](#gate-guard). Compound commands
 match per-segment — a prompt on a pipeline may be gating a sibling segment
 (`sleep`, `grep`), not the headline command. Rule/hook changes in settings.json
 need a session restart; hook *script* edits apply immediately, but a new
@@ -207,6 +209,9 @@ security boundary:
   tokenises the command, so a flag inside quotes or a heredoc body (a commit
   message, a grep pattern) passes. Edit/Write: **asks** you before an existing
   gate file changes; creating one passes. Anything it can't read is allowed.
+  It also **denies** a recursive `rm` of an absolute, `~` or `$HOME` path unless
+  the path names something inside `/tmp`: `/tmp/*` and `/tmp/$X` are denied, since
+  either can be all of `/tmp`. `rm -rf "$D"` passes, unresolved.
 - `scripts/gate-scan.sh` scans the branch diff for gate weakening (silenced
   lints, ignored or deleted tests, `todo!`, gate-file and `[lints]` edits).
   It reads the diff, not tool calls, so it covers what the hook can't see:

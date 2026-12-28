@@ -115,6 +115,76 @@ pass 'git commit -m x # --no-verify'
 pass 'git commit -m x 2>&1 | tail -n 3'
 pass 'cargo test -- --no-verify'
 
+# Recursive rm outside /tmp, however the flags are spelled or placed.
+deny 'rm -rf /etc/x'
+deny 'rm -fr /etc/x'
+deny 'rm -Rf /etc/x'
+deny 'rm -r -f /etc/x'
+deny 'rm -r /etc/x'
+deny 'rm --recursive --force /etc/x'
+deny 'rm --rec /etc/x'
+deny 'rm -rf -- /etc/x'
+deny 'rm /etc/x -rf'
+deny 'rm -rf foo /etc/x'
+deny 'rm -rf /tmp/x /etc/x'
+deny 'rm -rf "/etc/x"'
+deny 'rm -rf /'
+deny 'rm -rf ~'
+deny 'rm -rf ~/x'
+deny 'rm -rf "$HOME/x"'
+deny 'rm -rf ${HOME}/x'
+deny 'rm -rf "${HOME:?}/x"'
+deny '\rm -rf /etc/x'
+deny '/bin/rm -rf /etc/x'
+deny 'cd /tmp && rm -rf /etc/x'
+deny 'sudo rm -rf /etc/x'
+deny 'bash -c "rm -rf /etc/x"'
+deny 'timeout 5 rm -rf /etc/x'
+deny 'timeout -k 2 -s KILL 5 rm -rf /etc/x'
+deny 'nice -n 5 rm -rf /etc/x'
+deny 'stdbuf -oL rm -rf /etc/x'
+
+# /tmp as a whole, or a target that can resolve to it or climb out of it.
+deny 'rm -rf /tmp'
+deny 'rm -rf /tmp/'
+deny 'rm -rf /tmp//'
+deny 'rm -rf /tmp/.'
+deny 'rm -rf /tmp/*'
+deny 'rm -rf /tmp/.*'
+deny 'rm -rf "/tmp/$X"'
+deny 'rm -rf /tmp/../etc/x'
+deny 'rm -rf /tmp/x/../../etc'
+deny 'rm -rf /tmpfoo'
+
+pass 'rm -rf /tmp/x'
+pass 'rm -rf /tmp/x/ /tmp/y'
+pass 'rm -rf "/tmp/a b"'
+pass 'rm -rf //tmp/./x'
+pass 'rm -rf /tmp/.hidden'
+pass 'rm -rf /tmp/go-*'
+pass 'rm -rf "/tmp/go-$i"'
+pass 'rm -rf /tmp/x..y'
+pass 'rm -rf target'
+pass 'rm -rf foo /tmp/x'
+pass 'rm -rf "$D"'
+pass 'rm -rf "$HOMEDIR/x"'
+pass 'rm -rf "~/x"'
+pass 'rm -rf /tmp/x 2>/dev/null'
+pass 'rm -f /etc/x'
+pass 'rm -- -r /etc/x'
+pass 'rm --force /etc/x'
+pass 'echo rm -rf /etc/x'
+pass 'git commit -m "rm -rf /etc/x"'
+
+ok "rm deny reason names the target and leaves it to the user" \
+    "$(reason "$(bash_payload 'rm -rf /tmp/x /etc/x')")" \
+    'Blocked: recursive rm of `/etc/x`, not a named path inside /tmp — leave it and tell the user what you wanted deleted.'
+ok "a command breaking both rules gives both reasons" \
+    "$(reason "$(bash_payload 'git push --no-verify; rm -rf /etc/x')" | grep -c 'fix the code instead.*recursive rm')" 1
+ok "settings leave absolute paths to the hook and still deny ~" \
+    "$(jq -r '.permissions.deny[] | select(startswith("Bash(rm "))' "$SCRIPT_DIR/../claude/settings.json")" \
+    "$(printf 'Bash(rm %s ~/*)\n' '-rf' '* -rf' '-r -f' '-f -r')"
+
 # Gate files: an existing one asks, a missing one or any other file passes.
 mkdir -p "$TMP/repo/.cargo" "$TMP/repo/sub"
 for f in .pre-commit-config.yaml clippy.toml .clippy.toml rustfmt.toml .rustfmt.toml .cargo/mutants.toml .clang-tidy; do
