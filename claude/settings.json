@@ -268,10 +268,10 @@
   "autoUpdatesChannel": "latest",
   "tui": "fullscreen",
   "prefersReducedMotion": true,
-  "wheelScrollAccelerationEnabled": false,
   "theme": "light-ansi",
   "idleCompaction": false,
   "switchModelsOnFlag": true,
+  "wheelScrollAccelerationEnabled": false,
   "autoMode": {
     "allow": [
       "$defaults",
