@@ -135,7 +135,7 @@ mode=${SWEEP_TEST_MODE:-}
 case $mode in
     block)
         printf '%s\n' "$PWD" "$(ps -o sid= -p "$$" | tr -d ' ')" \
-            "$(readlink /proc/$$/fd/0)" "${TMUX-unset}/${TMUX_PANE-unset}/${LAB_PANE_ID-unset}/${CLAUDECODE-unset}" \
+            "$(readlink /proc/$$/fd/0)" "${TMUX-unset}/${TMUX_PANE-unset}/${LAB_PANE_ID-unset}/${JUST_CALLER_PANE-unset}/${CLAUDECODE-unset}" \
             "$(cat "$XDG_RUNTIME_DIR/dotfiles-sync.done" 2>/dev/null || true)" \
             "$(for fd in /proc/$$/fd/*; do readlink "$fd"; done | grep -c sweep.lock)" \
             "$GIT_SSH_COMMAND" > "$sweep_dir/started"
@@ -656,6 +656,11 @@ mkdir "$TMP/no-runner"
 printf '#!/usr/bin/env bash\nexit 127\n' > "$TMP/no-runner/sweep.sh"
 chmod +x "$TMP/no-runner/sweep.sh"
 sync_without_runner=$(PATH="$TMP/no-runner:$PATH" sync_result)
+(cd "$DOTFILES" && git remote add origin "$TMP/missing.git")
+unreachable=$(PATH="$TMP/no-runner:$PATH" sync_result)
+(cd "$DOTFILES" && git remote remove origin)
+ok "sync reports a failed fetch of dotfiles itself" \
+    "${unreachable%%:*}:$(grep -c '^dotfiles: fetch failed$' <<< "${unreachable#*:}")" 1:1
 for config in absent empty; do
     rm -f "$CONF" "$TMP/context-synced"
     [[ $config != empty ]] || printf ' # nothing configured\n' > "$CONF"
@@ -674,7 +679,7 @@ done
 reset_runs
 parent_sid=$(ps -o sid= -p "$$" | tr -d ' ')
 done_file="$TMP/detached.done"
-sync_with_runner=$(TMUX=fixture TMUX_PANE=fixture LAB_PANE_ID=fixture CLAUDE_LABEL=fixture \
+sync_with_runner=$(TMUX=fixture TMUX_PANE=fixture LAB_PANE_ID=fixture JUST_CALLER_PANE=fixture CLAUDE_LABEL=fixture \
     CLAUDECODE=1 SWEEP_TEST_MODE=block SWEEP_TEST_KIND=qa-context SWEEP_TEST_DONE="$done_file" sync_result)
 for ((i=0; i<100; i++)); do
     [[ ! -s "$TMP/started" ]] || break
@@ -687,7 +692,7 @@ else
 fi
 ok "sync detaches one sweep after writing its marker and does not wait" \
     "$sync_with_runner:${started[0]}:$([[ ${started[1]} != "$parent_sid" ]] && echo detached):${started[2]}:${started[3]}:${started[4]}:${started[5]}:${started[6]}:$(runs):$(wc -l < "$STORE/alpha/SWEEPS.md")" \
-    "$sync_without_runner:$HOME/repos/alpha:detached:/dev/null:unset/unset/unset/unset:1:0:ssh:/qa-context alpha:0"
+    "$sync_without_runner:$HOME/repos/alpha:detached:/dev/null:unset/unset/unset/unset/unset:1:0:ssh:/qa-context alpha:0"
 run_and_check "a concurrent forced invocation exits quietly without a run" "0:/qa-context alpha" alpha quality
 ok "lock contention prints nothing" "$(cat "$TMP/runner.out")" ""
 touch "$TMP/release"

@@ -23,9 +23,15 @@ if ! declare -F lab_resolve >/dev/null; then
 fi
 
 # Session tools need no pane identity.
-LAB_SESSION_BLANK_ENV="TMUX TMUX_PANE LAB_PANE_ID"
+LAB_SESSION_BLANK_ENV="TMUX TMUX_PANE LAB_PANE_ID JUST_CALLER_PANE"
 
-lab_just_caller() { tmux show-environment -g JUST_CALLER 2>/dev/null | cut -d= -f2-; }
+lab_just_caller() {
+  if [ -n "${JUST_CALLER_PANE:-}" ]; then
+    printf '%s' "$JUST_CALLER_PANE"
+  else
+    tmux show-environment -g JUST_CALLER 2>/dev/null | sed -n 's/^JUST_CALLER=//p'
+  fi
+}
 
 # Task recipes prefer the popup's caller, with a fallback for direct runs.
 lab_recipe_caller() {
@@ -39,29 +45,35 @@ lab_pane_backend() {
   tmux show-options -pvt "$1" @backend 2>/dev/null || true
 }
 
+# lab_checkout_matches <a> <b> — an unknown (empty) checkout matches any.
+lab_checkout_matches() {
+  [[ -z "$1" || -z "$2" || "$1" == "$2" || "$1" -ef "$2" ]]
+}
+
+# lab_panes_showing <lab> <checkout> — panes tagged with both. A pane without a
+# checkout tag matches by name.
 lab_panes_showing() {
-  local pane lab
+  local pane lab checkout
   command -v tmux >/dev/null 2>&1 || return 0
-  while read -r pane lab; do
-    [ "$lab" != "$1" ] || printf '%s\n' "$pane"
-  done < <(TMUX= tmux list-panes -a -F '#{pane_id} #{@lab}' 2>/dev/null)
+  while read -r pane lab checkout; do
+    if [ "$lab" = "$1" ] && lab_checkout_matches "$checkout" "$2"; then
+      printf '%s\n' "$pane"
+    fi
+  done < <(TMUX= tmux list-panes -a -F '#{pane_id} #{@lab} #{@lab_checkout}' 2>/dev/null)
 }
 
 # lab_caller_pane <self-socket> — which pane a script that takes over a pane
 # should act on. Call it after clearing TMUX, passing the socket field TMUX held
 # before ($TMUX is "<socket>,<pid>,<session>"), because the answer depends on
-# where we were started from and three places disagree about what "here" means:
-#
-#   the M-j popup       a tmux server of its own, so TMUX_PANE is not a pane of
-#                       the server we are about to drive at all → JUST_CALLER.
-#   a dispatch split    a `@# background` recipe runs in an ephemeral split of
-#                       the caller's window, on this same server. just.sh makes
-#                       it with -d, so it is never the active pane → JUST_CALLER.
-#   typed by hand       the pane in front of you, which is active. JUST_CALLER is
-#                       global and nothing clears it, so it names whichever pane
-#                       last opened a popup — stale, and not what you meant.
+# where we were started from. JUST_CALLER_PANE, which popup recipes carry, wins.
+# Else our own pane when active, as a hand-typed command's is; just.sh's dispatch
+# splits open detached, so they aren't. Else the global JUST_CALLER.
 lab_caller_pane() {
   local self_socket="$1"
+  if [ -n "${JUST_CALLER_PANE:-}" ]; then
+    lab_just_caller
+    return
+  fi
   if [ -n "${TMUX_PANE:-}" ] &&
      [ "$self_socket" = "$(tmux display-message -p '#{socket_path}' 2>/dev/null)" ] &&
      [ "$(tmux display-message -t "$TMUX_PANE" -p '#{pane_active}' 2>/dev/null)" = 1 ]; then

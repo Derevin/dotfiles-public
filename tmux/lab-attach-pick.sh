@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Pick a lab to attach. Lists the cwd project's labs (every project's outside a
 # repo), by default only those no pane shows yet — none tagged @lab with it on
-# the main tmux server. ctrl-a toggles to every lab, attached ones marked. Opens
-# on every lab when each is attached already, rather than on an empty list.
+# the main tmux server for that checkout. Ctrl-a toggles to every lab, with
+# attached labs marked. When each is attached, open on the full list.
 # A claimed lab's row carries its task's status, e.g. (active), and rows sort by
 # it, live work nearest the prompt and stale tasks farthest.
 #
-# Any @lab pane counts, so a lab shown only in an inflight window's shell is
-# attached too.
+# Inflight panes count as attached. Outside a repo, or for a tag
+# without a checkout, the name alone matches.
 #
 # Prints the chosen lab name on stdout, nothing on abort. The internal
 # subcommands (init/render/header/toggle) are how fzf calls back in; they are
@@ -63,12 +63,7 @@ state_rank() {
 case "${1:-}" in
 init)
     STATE=$2
-    # lab-lib.sh sits beside this script once installed; in the repo the tmux and
-    # script helpers are kept apart, and the private tmux scripts a level further.
-    for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts" "$SCRIPT_DIR/../public/scripts"; do
-        [ -f "$d/lab-lib.sh" ] && { source "$d/lab-lib.sh"; break; }
-    done
-    declare -F lab_resolve >/dev/null || { echo "lab-attach-pick: cannot find lab-lib.sh" >&2; exit 1; }
+    source "$SCRIPT_DIR/lab-view-lib.sh"
     { lab-list.sh --here 2>/dev/null || true; } | while read -r name; do
         [ -n "$name" ] || continue
         task_state "$name"
@@ -77,7 +72,14 @@ init)
     done | LC_ALL=C sort -s -t $'\t' -k1,1n -k2,2 | cut -f3- > "$STATE/labs"
     # The M-j popup is a tmux server of its own; the panes that matter are the
     # main one's.
-    { TMUX= tmux list-panes -a -F '#{@lab}' 2>/dev/null || true; } | sed '/^$/d' | sort -u > "$STATE/attached"
+    checkout=""
+    lab_here_checkout checkout || true
+    { TMUX= tmux list-panes -a -F '#{@lab} #{@lab_checkout}' 2>/dev/null || true; } |
+        while read -r name pane_checkout; do
+            if [ -n "$name" ] && lab_checkout_matches "$pane_checkout" "$checkout"; then
+                printf '%s\n' "$name"
+            fi
+        done | sort -u > "$STATE/attached"
     mode=all
     while IFS=$'\t' read -r name _; do
         [ -n "$name" ] || continue

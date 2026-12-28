@@ -305,7 +305,7 @@ restore() {
             tag=$(jq -r '.key' <<< "$row")
             value=$(jq -r '.value' <<< "$row")
             # A failed attach must not leave a plain shell claiming the lab.
-            [[ $tag != @lab && $tag != @backend ]] || continue
+            [[ $tag != @lab && $tag != @lab_checkout && $tag != @backend ]] || continue
             if [[ $tag == @just_caller ]]; then
                 value=${pane_map[${value:-missing}]:-}
                 [[ -n $value ]] || continue
@@ -318,6 +318,9 @@ restore() {
             # whatever its outcome.
             gate="sync.sh --wait $epoch;"
             cmd="lab-attach.sh --pane $p_id $(printf %q "$lab") --continue"
+            if value=$(jq -er '.tags["@lab_checkout"] // empty' <<< "$pane"); then
+                cmd="cd -- $(printf %q "$value") && project=\$(find-project.sh) && LAB_PROJECT_OVERRIDE=\$project $cmd"
+            fi
         elif value=$(jq -ce '.claude | select(.) | del(.pid, .start)' <<< "$pane"); then
             sessions=$(jq -c --arg pane "$p_id" --argjson claude "$value" '.[$pane] = $claude' <<< "$sessions") || return 1
             cmd=$(lab_claude_cmd --recorded-effort "$(jq -r '.label' <<< "$value")" --resume "$(jq -r '.id' <<< "$value")") || return 1

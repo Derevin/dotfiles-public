@@ -70,15 +70,11 @@ PostToolUse)
 
     now=$(date +%s)
     last=0
-    for f in "$dir/scratch"/* "$dir/nudged"; do
+    for f in "$dir/scratch"/* "$dir/nudged" "$dir/meta.json"; do
         [ -e "$f" ] || continue
         t=$(stat -c %Y "$f" 2>/dev/null) || continue
         [ "$t" -gt "$last" ] && last="$t"
     done
-    # Never written and never nudged: measure from spawn instead.
-    if [ "$last" = 0 ]; then
-        t=$(stat -c %Y "$dir/meta.json" 2>/dev/null) && last="$t"
-    fi
     [ "$last" != 0 ] || exit 0
     [ $(( now - last )) -gt "$NUDGE_SECS" ] || exit 0
 

@@ -7,7 +7,8 @@ dispatches them.
   - `@# background` opens a dispatch pane below the bottom-right pane of the caller's window, skipping existing dispatch panes and panes under five rows. It requests three rows and closes on success or holds on failure.
   - `@# background_takeover` uses background dispatch unless the caller is idle bash/zsh in a single-pane window, where it takes over the caller pane.
   - `@# host_only` runs on the host and skips worktree routing.
-  - `@# inline` runs on the host in the M-j popup, which closes on success and holds on failure. The recipe gets the caller pane as `$JUST_CALLER_PANE`.
+  - `@# inline` runs on the host in the M-j popup, which closes on success and holds on failure.
+  - A recipe run from the popup, inline or dispatched, gets the caller pane as `$JUST_CALLER_PANE`, read when the popup opens. So do choosers.
   - Without tmux, recipes run inline.
 - **Chooser convention**: `[private] _recipe-param` provides fzf values for a parameter. just.sh runs chooser in popup before dispatching. A chooser bodied `@# picker` instead owns its own fzf (own binds, live reload) and prints the choice; just.sh runs it attached to the popup, not piped into fzf (piping would pick twice). E.g. `_drop-lab-lab` → `lab-drop-pick.sh`.
 - **fzf `transform()` vs `case` patterns**: shell `case` uses `)` for patterns, which conflicts with fzf's parenthesis matching. Route complex transform logic through a script subcommand instead.

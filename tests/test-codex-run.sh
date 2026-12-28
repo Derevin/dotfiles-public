@@ -222,6 +222,12 @@ ok "refused after an item exit" "$rc" 76
 ok "refused after an item says why" "$(grep -c 'out of credits' <<<"$err")" 1
 ok "refused after an item exit recorded" "$(meta "$(cat "$TMP/late.id")" exit)" 76
 
+err=$(FAKE_CODEX=fail run --resume sid-1 -C "$TMP/work" <<<p 2>&1 >/dev/null); rc=$?
+ok "resume reports the current failure after a past refusal" \
+    "$rc:$(grep -c 'not logged in' <<<"$err")" "1:1"
+FAKE_CODEX=refused run --resume sid-1 -C "$TMP/work" <<<p >/dev/null 2>&1
+ok "resume reports a fresh usage refusal" "$?" 75
+
 # Silent: codex exits 0 with no final message, which is a failure too.
 err=$(echo p | FAKE_CODEX=silent run -C "$TMP/work" 2>&1 >"$TMP/silent.id"); rc=$?
 ok "silent exit" "$([ "$rc" -ne 0 ] && echo nonzero || echo zero)" nonzero

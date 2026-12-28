@@ -76,7 +76,14 @@ if [[ $- == *i* ]] && [[ ${TERM:-dumb} != dumb ]] && command -v tmux &>/dev/null
     _tmux_cleanup() {
         trap '' EXIT HUP TERM
         tmux kill-session -t "$$" 2>/dev/null
-        tmux -L popup kill-server 2>/dev/null
+        # A popup's client may still be detaching after the main session closes.
+        local attempt sessions
+        for attempt in {1..10}; do
+            sessions=$(tmux -L popup display-message -p '#{server_sessions}' 2>/dev/null) || return 0
+            [[ "$sessions" == 0 ]] && break
+            sleep 0.1
+        done
+        tmux -L popup if-shell -F '#{==:#{server_sessions},0}' kill-server 2>/dev/null
     }
     trap _tmux_cleanup EXIT HUP
 
@@ -113,7 +120,7 @@ PS
 
     # Post-loop: outer shell healthy here — reliable cleanup point
     [[ "$OSTYPE" == "msys" || "$OSTYPE" == "mingw"* ]] && _kill_conpty_orphans
-    tmux -L popup kill-server 2>/dev/null
+    _tmux_cleanup
     exit 0
 fi
 

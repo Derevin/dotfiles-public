@@ -33,7 +33,7 @@ pane_split_before() {
 }
 
 # pane_split [-h|-v] [-c <dir>] [-l <rows>] [-d] [--caller <pane>]
-#            [--lab <lab> --backend <backend>] <anchor> [cmd] [-- <split args>]
+#            [--lab <lab> --checkout <path> --backend <backend>] <anchor> [cmd] [-- <split args>]
 # An interactive split of <anchor>; prints the new pane id. Vertical splits pick
 # their side with pane_split_before.
 #
@@ -43,7 +43,7 @@ pane_split_before() {
 # @just_caller is what makes a pane an idle-reuse target for the next recipe, so
 # a hand-made split must ask before it becomes a landing spot.
 pane_split() {
-  local dir_flag=-v start_dir="" rows="" detach="" caller="" lab="" backend=""
+  local dir_flag=-v start_dir="" rows="" detach="" caller="" lab="" checkout="" backend=""
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|-v) dir_flag=$1; shift ;;
@@ -52,6 +52,7 @@ pane_split() {
       -d) detach=-d; shift ;;
       --caller) caller=$2; shift 2 ;;
       --lab) lab=$2; shift 2 ;;
+      --checkout) checkout=$2; shift 2 ;;
       --backend) backend=$2; shift 2 ;;
       *) break ;;
     esac
@@ -76,7 +77,10 @@ pane_split() {
 
   local pane
   pane=$(tmux "${args[@]}") || return 1
-  [ -n "$lab" ] && tmux set-option -pt "$pane" @lab "$lab"
+  if [ -n "$lab" ]; then
+    tmux set-option -pt "$pane" @lab "$lab"
+    tmux set-option -pt "$pane" @lab_checkout "$checkout"
+  fi
   [ -n "$backend" ] && tmux set-option -pt "$pane" @backend "$backend"
   [ -n "$caller" ] && tmux set-option -pt "$pane" @just_caller "$caller"
   printf '%s' "$pane"

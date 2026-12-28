@@ -9,6 +9,11 @@ if [[ "${1:-}" == "--help" ]]; then
     exit 0
 fi
 
+# Read once: another tab can overwrite the global while this picker is open.
+# Exported for the choosers and inline recipes, which run in this popup.
+CALLER_PANE_ID=$(TMUX= tmux show-environment -g JUST_CALLER 2>/dev/null | sed -n 's/^JUST_CALLER=//p')
+export JUST_CALLER_PANE=$CALLER_PANE_ID
+
 PROFILE=0
 if [ "${1:-}" = --profile ]; then
     profile_clock() {
@@ -825,22 +830,20 @@ if echo "$show" | grep -qE '^[[:space:]]*@?#[[:space:]]*host_only\b'; then
     HOST_ONLY=1
 fi
 
-# Read caller pane ID stashed by the M-j binding (tmux global env).
 # Clear TMUX so bare tmux commands reach the main (default) server,
 # not the popup server we're running inside.
 TMUX=
-CALLER_PANE_ID=$(tmux show-environment -g JUST_CALLER 2>/dev/null | cut -d= -f2-)
 
 # inline: run right here in the popup, on the host, and close it. For a one-shot
 # that only writes something, a dispatch split would just flash open and shut
-# over the caller. A failure holds the popup so its output can be read. The
-# caller pane rides along as JUST_CALLER_PANE, for this run only: the tmux global
-# outlives M-j, and a hand-run reading it would act on the last pane picked from.
+# over the caller. A failure holds the popup so its output can be read. An
+# inline recipe reads JUST_CALLER_PANE, not the tmux global, which outlives M-j
+# and may name a stale pane.
 if echo "$show" | grep -qE '^[[:space:]]*@?#[[:space:]]*inline\b'; then
     if [ "$source" = "global" ]; then
-        JUST_CALLER_PANE=$CALLER_PANE_ID just -g "$recipe" "${args[@]}" && exit 0
+        just -g "$recipe" "${args[@]}" && exit 0
     else
-        JUST_CALLER_PANE=$CALLER_PANE_ID just "$recipe" "${args[@]}" && exit 0
+        just "$recipe" "${args[@]}" && exit 0
     fi
     echo "[press any key to close]"
     read -n1
@@ -856,6 +859,7 @@ DIRENV_LOAD='command -v direnv >/dev/null && eval "$(direnv export bash)"; '
 
 # Dispatch to target pane if running inside tmux popup with caller context
 if [ -n "$CALLER_PANE_ID" ]; then
+    cmd="JUST_CALLER_PANE=$(lab_sq "$CALLER_PANE_ID") $cmd"
     # If the caller pane is bound to a containerized lab, route dispatch through
     # lab-shell so commands run inside the right container at the right cwd.
     # Global recipes always run on the host — by definition they're not project-local.
@@ -930,7 +934,7 @@ if [ -n "$CALLER_PANE_ID" ]; then
             tmux send-keys -t "$tagged_pane" "cd '$lab_dir' && $cmd" Enter
         elif lab_pane_busy "$main_pane"; then
             pane_split -v -d -l "$SPLIT_SIZE" --caller "$main_pane" \
-                --lab "$LAB" --backend "$LAB_BACKEND" \
+                --lab "$LAB" --checkout "$LAB_CHECKOUT" --backend "$LAB_BACKEND" \
                 "$main_pane" "lab-shell --interactive-after $LAB \"$cmd\"" >/dev/null
         else
             tmux send-keys -t "$main_pane" "cd '$lab_dir' && $cmd" Enter

@@ -22,13 +22,15 @@ tmux display-message -p '#{socket_path}' > "$HOME/saved"
 STUB
 chmod +x "$HOME/.local/bin/save-editor.sh"
 
-python3 - "$TMP" "$SCRIPT_DIR/../tmux/.tmux-popup.conf" <<'PY'
+python3 - "$TMP" "$SCRIPT_DIR/../tmux/.tmux-popup.conf" "$SCRIPT_DIR/../bash/.bashrc" <<'PY'
 import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
+import threading
 import time
 
 tmp = Path(sys.argv[1])
@@ -89,6 +91,35 @@ def send(client, command):
     client.stdin.flush()
 
 
+def detach_popup(client):
+    if client.poll() is None:
+        send(client, "detach-client")
+
+
+def detach_during_cleanup(client):
+    wait_for((Path.home() / "cleanup-queried").exists, "tab cleanup did not query the popup server")
+    detach_popup(client)
+
+
+def close_tab():
+    # Model the outer attach returning after its main-server session closes.
+    # Popup commands still reach the scratch popup server.
+    real_tmux = shutil.which("tmux")
+    shim = Path.home() / ".local/bin/tmux"
+    shim.write_text('#!/bin/sh\ncase "$1" in\n'
+                    '  -L) "$REAL_TMUX" "$@"; rc=$?\n'
+                    '      [ "$3" != display-message ] || touch "$HOME/cleanup-queried"\n'
+                    '      exit "$rc" ;;\n'
+                    '  has-session) exit 1 ;;\n'
+                    'esac\n')
+    shim.chmod(0o755)
+    env = dict(os.environ, TERM="xterm-256color", REAL_TMUX=real_tmux)
+    for key in ("IN_CONTAINER", "VSCODE_RESOLVING_ENVIRONMENT", "CODER_AGENT_TOKEN"):
+        env.pop(key, None)
+    subprocess.run(["bash", "--noprofile", "--rcfile", sys.argv[3], "-i"],
+                   env=env, input="", text=True, capture_output=True, check=True, timeout=5)
+
+
 try:
     expected_nice = None
     if has_slices():
@@ -118,6 +149,22 @@ try:
     assert second.wait(timeout=3) == 0, "M-w did not close the popup"
     assert socket and read("saved") == socket, "M-w did not save on the popup server"
     assert query("#{pid} #{server_sessions}") == f"{server_pid} 0", "M-w stopped the popup server"
+    close_tab()
+    assert not query("#{pid}"), "closing the only tab left the idle popup server running"
+
+    third, _ = open_popup("first")
+    close_tab()
+    assert third.poll() is None and query("#{server_sessions}") == "1", \
+        "closing a tab killed another tab's popup"
+    (Path.home() / "cleanup-queried").unlink()
+    detach = threading.Thread(target=detach_during_cleanup, args=(third,))
+    detach.start()
+    try:
+        close_tab()
+    finally:
+        detach.join()
+    assert third.wait(timeout=3) == 0
+    assert not query("#{pid}"), "closing the last tab left its popup server running"
     print("Popup server reuse, cwd, environment and bindings passed")
 finally:
     tmux("kill-server")

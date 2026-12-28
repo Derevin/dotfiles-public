@@ -2,7 +2,8 @@
 # Tests sync.sh's apply_repo following a renamed default branch: once origin
 # renames master → main, a clone still on master must end up on main, tracking
 # origin/main, without recreating master on origin. A branch whose upstream was
-# merely deleted must be left alone.
+# merely deleted must be left alone. Also tests what apply does after a dirty or
+# failed prefetch.
 #
 # Self-contained: each case clones its own bare origin. sync.sh runs its flow on
 # load, so only its functions are sourced.
@@ -10,7 +11,7 @@
 set -uo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-    echo "Test sync.sh following a remote default-branch rename."
+    echo "Test sync.sh following a remote default-branch rename, and applying after a skipped or failed prefetch."
     echo "Usage: test-sync-upstream-rename.sh"
     exit 0
 fi
@@ -19,12 +20,13 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/test-lib.sh"
 SYNC="$SCRIPT_DIR/../scripts/sync.sh"
 
-source <(sed -n '/^apply_repo() {/,/^}/p; /^follow_upstream_rename() {/,/^}/p' "$SYNC")
+source <(sed -n '/^prefetch_repo() {/,/^}/p; /^prefetch_one() {/,/^}/p; /^prefetch_subtrees() {/,/^}/p; /^apply_repo_and_subtrees() {/,/^}/p; /^prefetch_rc() {/,/^}/p; /^apply_repo() {/,/^}/p; /^apply_subtrees() {/,/^}/p; /^follow_upstream_rename() {/,/^}/p' "$SYNC")
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"
-mkdir -p "$HOME"
+tmpdir="$TMP/prefetch"
+mkdir -p "$HOME" "$tmpdir"
 git config --global push.default current
 git config --global fetch.prune true
 git config --global init.defaultBranch master
@@ -80,5 +82,29 @@ git -C "$CLONE" fetch -q
 out=$(apply_repo "$CLONE")
 ok "deleted: branch kept" "$(branch)" "feat"
 ok "deleted: reports no upstream" "$out" "clone: no upstream, skipping"
+
+setup dirty
+echo changed >> "$CLONE/a"
+(prefetch_one "$CLONE")
+out=$(apply_repo_and_subtrees "$CLONE")
+ok "dirty at both stages reports the dirty skip" "$out" "clone: dirty, skipping"
+
+(cd "$TMP/dirty/seed" && echo b > b && git add b && git commit -qm B && git push -q)
+(cd "$CLONE" && git checkout -- a)
+out=$(apply_repo_and_subtrees "$CLONE")
+ok "clean at apply fetches the update after dirty prefetch" \
+    "$out:$(cat "$CLONE/b" 2>/dev/null)" "clone: pulled:b"
+
+setup unreachable
+(cd "$TMP/unreachable/seed" && echo b > b && git add b && git commit -qm B && git push -q)
+mv "$ORIGIN" "$ORIGIN.away"
+(prefetch_one "$CLONE" 2>/dev/null)
+ok "a failed prefetch is not reported in sync" \
+    "$(apply_repo_and_subtrees "$CLONE" 2>/dev/null)" "clone: fetch failed"
+echo changed >> "$CLONE/a"
+(prefetch_one "$CLONE" 2>/dev/null)
+(cd "$CLONE" && git checkout -q -- a)
+ok "a failed fetch at apply is not reported in sync" \
+    "$(apply_repo_and_subtrees "$CLONE" 2>/dev/null)" "clone: fetch failed"
 
 report

@@ -58,4 +58,12 @@ mv "$TMP/away.git" "$MIRROR"
 ok "a mirror back in time for the apply is compared at its new tip" "$(apply)" $'repo/tool: ingested\nrc=0'
 ok "and what it moved to arrives" "$(cat "$REPO/tool/b" 2>/dev/null)" b
 
+prefetch
+echo '# dirty' >> "$REPO/.subtrees"
+prefetch
+(cd "$TMP/seed" && echo c > c && git add c && git commit -qm C && git push -q origin main)
+(cd "$REPO" && git checkout -- .subtrees)
+ok "clean at apply compares against the tip skipped by a dirty prefetch" \
+    "$(apply):$(cat "$REPO/tool/c" 2>/dev/null)" $'repo/tool: ingested\nrc=0:c'
+
 report

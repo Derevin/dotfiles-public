@@ -93,7 +93,7 @@ case "${1:-}" in
         [ -n "$id" ] || id=$(printf '%08x' "$((0x5e55100 + t))")
         # Which pane variables reached the launch itself, set or not.
         leaked=""
-        for v in TMUX TMUX_PANE LAB_PANE_ID CLAUDE_LABEL; do
+        for v in TMUX TMUX_PANE LAB_PANE_ID JUST_CALLER_PANE CLAUDE_LABEL; do
             [ -z "${!v+x}" ] || leaked+="$v "
         done
         argv=$(for a in ${args[@]+"${args[@]}"}; do printf '%s' "$a" | jq -Rs .; done | jq -cs .)

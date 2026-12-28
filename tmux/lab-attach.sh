@@ -69,6 +69,7 @@ CWD="$LAB_WORKTREE"
 
 tmux respawn-pane -k -c "$CWD" -t "$PANE" "lab-shell $(lab_sq "$LAB")"
 tmux set-option -pt "$PANE" @lab "$LAB"
+tmux set-option -pt "$PANE" @lab_checkout "$LAB_CHECKOUT"
 tmux set-option -pt "$PANE" @backend "$LAB_BACKEND"
 
 # Claude goes in by send-keys, after the pane exists at its final size:

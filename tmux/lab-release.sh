@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Revert a quadrant to a launchpad: a plain shell at the project's main
-# checkout, backend still set, no lab attached.
+# checkout with its lab and backend tags cleared.
 #
 # Releasing is not a teardown. The lab keeps running; only the view goes away.
 # The lab's Claude session keeps running. On Docker and Coder, cleanup reaps
@@ -29,6 +29,11 @@ export TMUX=
 LAB=$(tmux show-options -pvt "$PANE" @lab 2>/dev/null || true)
 [ -n "$LAB" ] || { echo "lab-release: pane is already a launchpad"; exit 0; }
 
+CHECKOUT=$(tmux show-options -pvt "$PANE" @lab_checkout 2>/dev/null || true)
+if [ -n "$CHECKOUT" ]; then
+    cd -- "$CHECKOUT"
+    LAB_PROJECT_OVERRIDE=$(lab_project_from_cwd)
+fi
 lab_resolve "$LAB" || exit 1
 
 # respawn-pane -k below kills the target pane's process group, ours included when
@@ -41,7 +46,7 @@ if [ "$PANE" = "${TMUX_PANE:-}" ] && [ -z "${LAB_RELEASE_DETACHED:-}" ]; then
     exit 0
 fi
 
-setsid lab-cleanup.sh "$LAB" "$PANE" </dev/null >/dev/null 2>&1 &
+LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" setsid lab-cleanup.sh "$LAB" "$PANE" </dev/null >/dev/null 2>&1 &
 
 # respawn-pane with no command re-runs the pane's ORIGINAL one, which attach set
 # to `lab-shell <lab>` — the release would hand the lab straight back, and
@@ -56,6 +61,7 @@ fi
 # frame in scrollback. exec keeps the launchpad as the pane's own process.
 tmux respawn-pane -k -c "$LAB_CHECKOUT" -t "$PANE" "clear; exec $LAUNCHPAD_CMD"
 tmux set-option -pu -t "$PANE" @lab
+tmux set-option -pu -t "$PANE" @lab_checkout
 
 # A launchpad names no backend, so the released lab's goes with it. Leaving one
 # behind would have the quadrant answering for a lab it no longer shows.

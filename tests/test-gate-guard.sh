@@ -76,6 +76,8 @@ deny 'sudo -ulocal /usr/bin/git commit --no-verify'
 deny 'command /usr/bin/sudo --user me --group=staff -- git commit --no-verify'
 deny '/usr/bin/git commit --no-verify -m x'
 deny "$(printf 'git add -A &&\n  git commit --no-verify -m x')"
+deny "$(printf 'while read -r f; do :; done < <(git ls-files)\ngit commit --no-verify -m x')"
+deny 'cmd > >(tee log); git commit -n'
 deny "$(printf 'cat > f <<EOF\nbody\nEOF\ngit commit --no-verify -m x')"
 deny 'if git commit -n -m x; then :; fi'
 deny '{ git push --no-verify; }'

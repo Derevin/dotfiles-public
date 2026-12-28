@@ -41,10 +41,18 @@ fi
 
 git fetch origin "$base"
 
-pr_state=$(gh pr view "$current" --json state -q .state 2>/dev/null) || pr_state=""
+pr=$(gh pr view "$current" --json state,headRefOid -q '[.state, .headRefOid] | @tsv' 2>/dev/null) || pr=""
+IFS=$'\t' read -r pr_state pr_head <<< "$pr"
 if [[ -n "$pr_state" ]]; then
     if [[ "$pr_state" != "MERGED" ]]; then
         echo "error: PR for $current is $pr_state, not MERGED" >&2
+        exit 1
+    fi
+    tip=$(git rev-parse "$current")
+    if [[ "$tip" != "$pr_head" ]] &&
+        ! git merge-base --is-ancestor "$tip" "origin/$base" &&
+        ! git merge-base --is-ancestor "$tip" "$pr_head" 2>/dev/null; then
+        echo "error: refusing to delete $current: local tip $tip is outside PR head $pr_head and origin/$base" >&2
         exit 1
     fi
 else

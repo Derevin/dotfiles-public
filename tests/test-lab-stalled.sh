@@ -617,7 +617,7 @@ ok "docker: each line names the session that runs, and whether it was told" "$RC
 ok "docker: a forgotten session goes on in a copy, at the effort it last had" \
     "$(box_sessions widget-dlab-001-cut '.[] | [.cwd, .name, .settings.env, .args]')" \
     "$(jq -cn --arg p "$DOCKER_PROMPT" --arg cwd "$TMP/Widget-dlab-001-cut" '[$cwd, "Widget-dlab-001-cut",
-        {CLAUDE_LABEL: "dlab-001", TMUX: "", TMUX_PANE: "", LAB_PANE_ID: "", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"},
+        {CLAUDE_LABEL: "dlab-001", TMUX: "", TMUX_PANE: "", LAB_PANE_ID: "", JUST_CALLER_PANE: "", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"},
         ["--effort", "high", "--continue", $p]]')"
 ok "docker: a session that died in a running container goes on under its own id" \
     "$(box_sessions widget-dlab-004-died '.[] | [.id, .pid != null, .settings.env.CLAUDE_LABEL, .args]')" \

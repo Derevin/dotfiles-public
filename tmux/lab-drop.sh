@@ -73,7 +73,7 @@ while read -r pane; do
         echo "dropping $NAME"
         exit 0
     fi
-done < <(lab_panes_showing "$NAME")
+done < <(lab_panes_showing "$NAME" "$LAB_CHECKOUT")
 
 # Release resolves the lab, so the backend still has to exist.
 for pane in ${PANES+"${PANES[@]}"}; do

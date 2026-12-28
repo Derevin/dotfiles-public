@@ -170,7 +170,7 @@ ok "the launch carries no pane variables" \
     "$(jq -r --arg id "$(session_of "$A")" '.[] | select(.id == $id) | .leaked | tojson' "$CLAUDE_STUB_DIR/roster.json")" '""'
 ok "the session has no pane of its own" \
     "$(jq -c --arg id "$(session_of "$A")" '.[] | select(.id == $id) | .settings.env' "$CLAUDE_STUB_DIR/roster.json")" \
-    "{\"CLAUDE_LABEL\":\"$A\",\"TMUX\":\"\",\"TMUX_PANE\":\"\",\"LAB_PANE_ID\":\"\"}"
+    "{\"CLAUDE_LABEL\":\"$A\",\"TMUX\":\"\",\"TMUX_PANE\":\"\",\"LAB_PANE_ID\":\"\",\"JUST_CALLER_PANE\":\"\"}"
 
 # --- a second view of the same lab ---------------------------------------------
 # Views connect to the lab's one session rather than each starting their own.
@@ -572,10 +572,15 @@ chmod +x "$TMP/bin/direnv" "$TMP/bin/fake-mock"
 
 G=$(lab-new.sh host 2>/dev/null)
 PB=$(new_pane)
-pane_split -v -d --caller "$PB" --lab "$G" --backend host \
-    "$PB" "lab-shell --interactive-after $G fake-mock" >/dev/null
+tag_only=$(pane_split -v -d --caller "$PB" --lab "$G" --checkout "$TMP/Widget" \
+    --backend host "$PB" 'sleep 30')
+ok "pane_split tags the checkout before the shell starts" "$(pane_opt "$tag_only" @lab_checkout)" "$TMP/Widget"
+tmux kill-pane -t "$tag_only"
+pane_split -v -d --caller "$PB" \
+    "$PB" "lab-shell --interactive-after $G \"JUST_CALLER_PANE='$PB' fake-mock\"" >/dev/null
 SB=$(split_of "$PB")
 wait_for test -f "$TMP/mock-running"
+ok "lab-shell tags its resolved checkout" "$(pane_opt "$SB" @lab_checkout)" "$TMP/Widget"
 tmux send-keys -t "$SB" C-c
 ok "interactive-after reaches its shell after a recipe's kill 0" \
     "$(yn wait_for grep -qx fake-mock "$HOME/.bash_history")" y
@@ -592,12 +597,13 @@ F=$(lab-new.sh host 2>/dev/null)
 rm -rf "$TMP/Widget-$F"
 
 P9=$(new_pane)
-pane_split -d "$P9" "lab-shell $F" >/dev/null
-S9=$(split_of "$P9")
+S9=$(pane_split -d --lab "$F" --checkout "$TMP/Widget" --backend host "$P9" 'sleep 30')
+tmux respawn-pane -k -t "$S9" "lab-shell $F"
 ok "a pane whose lab will not open says so" "$(yn wait_for pane_shows "$S9" 'no worktree at')" y
 ok "a pane whose lab will not open stays alive" "$(yn alive "$S9")" y
 ok "a pane whose lab will not open sheds the tag" "$(yn wait_for tag_cleared "$S9" @lab)" y
 ok "a pane whose lab will not open sheds the backend" "$(yn tag_cleared "$S9" @backend)" y
+ok "a pane whose lab will not open sheds the checkout" "$(yn tag_cleared "$S9" @lab_checkout)" y
 
 # --- the same lab in a dispatch pane holds instead of degrading ---------------
 # The other half of the rule above, and the half that carries the cost of being

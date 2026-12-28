@@ -193,6 +193,19 @@ discover() {
     fi
 }
 
+# A resume appends to the same rollout. Take the byte boundary before launching.
+rollout_start=1
+if [ "$MODE" = resume ]; then
+    discover
+    if [ -n "$rollout" ]; then
+        if rollout_size=$(stat -c %s -- "$rollout"); then
+            rollout_start=$((rollout_size + 1))
+        else
+            rollout_start=
+        fi
+    fi
+fi
+
 setsid "${cmd[@]}" <"$SCRATCH/prompt.md" >"$SCRATCH/events.jsonl" 2>"$SCRATCH/stderr.log" &
 cpid=$!
 # Bounded: each try walks the whole sessions tree, and a rollout that never
@@ -215,8 +228,9 @@ if [ "$rc" -ne 0 ]; then
     # Out of credits, or past a window the gate's last snapshot hadn't caught up
     # with. Before any item, Codex did nothing for a fallback to build on; past
     # one, the fallback continues what it started.
-    if [ -n "$rollout" ] \
-        && grep -qE '"codex_error_info": *"usage_limit_exceeded"' "$rollout" 2>/dev/null; then
+    if [ -n "$rollout" ] && [ -n "$rollout_start" ] \
+        && tail -c "+$rollout_start" -- "$rollout" 2>/dev/null \
+            | grep -E '"codex_error_info": *"usage_limit_exceeded"' >/dev/null; then
         if ! grep -qE '"type": *"item\.' "$SCRATCH/events.jsonl" 2>/dev/null; then
             rc=75
             die "codex refused the run over its usage limit, nothing ran: $reason" 75

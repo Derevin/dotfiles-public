@@ -59,6 +59,15 @@ ok "a review's triage survives the prune" "$(exists review/scratch/reports/triag
 ok "a review's reports survive the prune" "$(exists review/scratch/reports/code.md)" yes
 ok "reports without triage are pruned" "$(exists untriaged)" no
 
+post_tool() {
+    FORK_REGISTRY_NUDGE_SECS=600 "$FR" \
+        <<< '{"hook_event_name":"PostToolUse","agent_id":"resumed"}'
+}
+entry resumed open
+resumed="$FORK_REGISTRY_ROOT/resumed"
+touch -d '3 hours ago' "$resumed/scratch/note" "$resumed/nudged"
+ok "resumed fork with an old note is not idle" "$(post_tool)" ""
+
 # A script that hardcodes the path reaches the real registry from a test that moved it.
 named=$(cd "$(cd "$SCRIPT_DIR" && git rev-parse --show-toplevel)" &&
     git grep --untracked -n '\.claude/forks' -- '*.sh' '*.py' '*.rs' ':!tests/*' ':!*/tests/*')

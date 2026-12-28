@@ -32,8 +32,10 @@ cat > "$TMP/bin/tmux" <<'STUB'
 #!/usr/bin/env bash
 [ -z "${STUB_TMUX_FAIL:-}" ] || exit 1
 [ -z "${TMUX:-}" ] || exit 0
-[ "$*" = "list-panes -a -F #{@lab}" ] || exit 2
-cat "$STUB_PANES"
+case "$*" in
+    'list-panes -a -F #{@lab} #{@lab_checkout}') cat "$STUB_PANES" ;;
+    *) exit 2 ;;
+esac
 STUB
 chmod +x "$TMP/bin/lab-list.sh" "$TMP/bin/tmux"
 export PATH="$TMP/bin:$PATH"
@@ -121,5 +123,20 @@ O="$TMP/o"; mkdir -p "$O"
 "$PICK" init "$O"
 ok "labs order by task status then priority, stale last" "$(names "$O")" \
     "hlab-208-h hlab-207-g hlab-206-f hlab-205-e hlab-tmp1 hlab-204-d hlab-203-c hlab-202-b hlab-200-x hlab-201-a "
+
+git init -q "$TMP/proj"
+mkdir "$TMP/other"
+printf 'hlab-tmp1 %s\n' "$TMP/other" > "$STUB_PANES"
+(cd "$TMP/proj" && "$PICK" init "$O")
+ok "a namesake shown by another project does not hide this lab" \
+    "$(grep -c hlab-tmp1 <<< "$(names "$O")")" 1
+"$PICK" toggle "$O"
+ok "a namesake shown by another project is not marked attached here" "$(note "$O" hlab-tmp1)" ""
+(cd "$TMP/other" && "$PICK" init "$O")
+ok "outside a repo a pane hides its lab by name" "$(grep -c hlab-tmp1 <<< "$(names "$O")")" 0
+ln -s "$TMP/proj" "$TMP/proj-link"
+printf 'hlab-tmp1 %s\n' "$TMP/proj-link" > "$STUB_PANES"
+(cd "$TMP/proj" && "$PICK" init "$O")
+ok "a checkout tagged through a symlink is this project's" "$(grep -c hlab-tmp1 <<< "$(names "$O")")" 0
 
 report

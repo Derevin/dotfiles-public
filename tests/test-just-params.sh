@@ -96,7 +96,7 @@ case "$*" in
             drop) printf "drop thing:\n" ;;
             imp) printf "imp id:\n" ;;
             bg) printf "bg ids backend='':\n    @# host_only\n" ;;
-            note) printf "note:\n    @# inline\n" ;;
+            note) printf 'note:\n    @# %s\n' "${NOTE_DISPATCH:-inline}" ;;
             notefail) printf "notefail:\n    @# inline\n" ;;
         esac
         exit 0 ;;
@@ -153,11 +153,16 @@ esac
 [ "${*: -1}" = _drop-thing ] && { printf 'chosen-lab\n'; exit 0; }
 # An eligible-list chooser that happens to be empty (e.g. nothing in the status
 # it filters on) — present, but prints nothing.
-[ "${*: -1}" = _imp-id ] && exit 0
+[ "${*: -1}" = _imp-id ] && { echo "${JUST_CALLER_PANE:-}" > "${CHOOSER_CALLER:-/dev/null}"; exit 0; }
 # Any other private recipe is absent, and absent is what just says loudly.
 case "${*: -1}" in _*) echo "error: unknown recipe" >&2; exit 1 ;; esac
 [ "${*: -1}" = notefail ] && { echo "notefail broke"; exit 1; }
 [ "${*: -1}" = note ] && echo "CALLER=${JUST_CALLER_PANE:-}"
+if [[ "${*: -1}" == note && -n "${NOTE_LOG:-}" ]]; then
+    source "$LAB_VIEW_LIB"
+    printf '%s|%s|%s\n' "${JUST_CALLER_PANE:-}" "$(lab_caller_pane "${TMUX%%,*}")" \
+        "$(tmux display-message -t "$TMUX_PANE" -p '#{session_name}')" > "$NOTE_LOG"
+fi
 # The run. Each argument bracketed: an empty one has to be visible.
 printf 'RUN'; printf ' [%s]' "$@"; printf '\n'
 STUB
@@ -170,6 +175,9 @@ printf '%s\n' "$*" >> "${FZF_LOG:-/dev/null}"
 case "$*" in
     *--expect=*)
         cat > "$FZF_LIST"
+        if [[ -n "${CALLER_DURING_PICK:-}" ]]; then
+            TMUX= tmux set-environment -g JUST_CALLER "$CALLER_DURING_PICK"
+        fi
         if [ -n "${SLOW_DIR:-}" ]; then
             if [ -e "$SLOW_DIR/done" ]; then
                 echo ready > "$SLOW_DIR/paint"
@@ -384,5 +392,29 @@ ok "an inline recipe is told its caller pane" "$(grep -o 'CALLER=.*' <<< "$out")
 out=$(run '' notefail)
 ok "a failing inline recipe shows its output" "$(grep -c 'notefail broke' <<< "$out")" 1
 ok "a failing inline recipe holds the popup" "$(grep -c 'press any key' <<< "$out")" 1
+
+first=$(tmux display-message -p -t caller '#{pane_id}')
+second=$(tmux -S "$TMUX_TMPDIR/tmux-$(id -u)/default" new-session -d -P -F '#{pane_id}' -s other)
+out=$(CALLER_DURING_PICK="$second" run '' note)
+ok "a picker keeps its caller when another tab opens a picker" "$(grep -o 'CALLER=.*' <<< "$out")" "CALLER=$first"
+tmux set-environment -g JUST_CALLER "$first"
+CHOOSER_CALLER="$TMP/chooser-caller" CALLER_DURING_PICK="$second" run '' imp >/dev/null
+ok "a chooser opened after the list keeps the captured caller" "$(cat "$TMP/chooser-caller")" "$first"
+
+tmux set-environment -g PATH "$TMP/bin:$PATH"
+tmux set-environment -g NOTE_LOG "$TMP/dispatched-caller"
+tmux set-environment -g LAB_VIEW_LIB "$SCRIPT_DIR/../tmux/lab-view-lib.sh"
+tmux set-environment -g JUST_CALLER "$first"
+NOTE_DISPATCH=background CALLER_DURING_PICK="$second" run '' note >/dev/null
+for _ in {1..100}; do
+    [ ! -s "$TMP/dispatched-caller" ] || break
+    sleep 0.02
+done
+ok "dispatch split and takeover helper use the captured caller" \
+    "$(cat "$TMP/dispatched-caller" 2>/dev/null)" "$first|$first|caller"
+socket=$(tmux display-message -t "$second" -p '#{socket_path}')
+resolved=$(TMUX_PANE="$second" JUST_CALLER_PANE="$first" bash -c \
+    'source "$1"; lab_caller_pane "$2"' _ "$SCRIPT_DIR/../tmux/lab-view-lib.sh" "$socket")
+ok "an explicit recipe caller takes priority over an active pane" "$resolved" "$first"
 
 report

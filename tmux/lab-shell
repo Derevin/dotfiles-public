@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Open a shell in a lab.
 # Backend comes from the name's first letter: h → host, d → docker, c → coder.
-# Sets the @lab and @backend tmux pane options so just.sh routes recipe dispatch
-# correctly and lab-release.sh knows what the pane is showing.
+# Sets the @lab, @lab_checkout and @backend tmux pane options so just.sh routes
+# recipe dispatch correctly and lab-release.sh knows what the pane is showing.
 set -euo pipefail
 if [[ "${1:-}" == "--help" ]]; then
     echo "Open a shell in a lab: h -> host, d -> docker, c -> coder."
@@ -53,6 +53,7 @@ degrade_or_exit() {
     [ -z "$INNER_CMD" ] || [ "$INTERACTIVE_AFTER" -eq 1 ] || exit 1
     if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ]; then
         tmux set-option -pu -t "$TMUX_PANE" @lab 2>/dev/null || true
+        tmux set-option -pu -t "$TMUX_PANE" @lab_checkout 2>/dev/null || true
         tmux set-option -pu -t "$TMUX_PANE" @backend 2>/dev/null || true
     fi
     # Land in the project's main checkout where there is one. Failing to resolve
@@ -72,15 +73,16 @@ lab_resolve "$LAB" || degrade_or_exit "cannot resolve '$LAB'"
 DIRENV_LOAD='command -v direnv >/dev/null && eval "$(direnv export bash)"; '
 
 # Build the in-backend command for --interactive-after: run the recipe, append
-# it verbatim to the history file, then exec an interactive login shell. The
+# it to the history file, then exec an interactive login shell. The
 # recipe runs in a non-interactive `bash -lc` whose in-memory history is lost at
 # exec, so the seed goes through the history FILE, which the fresh login shell
 # reads at startup. HISTFILE is unset in `bash -lc`, so the fallback resolves to
 # the same path the interactive shell defaults to. The seed records the bare
-# recipe, so the env load never shows up under Up-arrow.
+# recipe: no env load, and no JUST_CALLER_PANE, which would pin a recalled line
+# to the old caller.
 seeded_interactive_cmd() {
     local seed
-    seed='printf '\''%s\n'\'' '"$(lab_sq "$1")"' >> "${HISTFILE:-$HOME/.bash_history}"'
+    seed='printf '\''%s\n'\'' '"$(lab_sq "${1#JUST_CALLER_PANE=* }")"' >> "${HISTFILE:-$HOME/.bash_history}"'
     # Ignore INT and TERM so the pane reaches `exec bash -l` whatever the recipe
     # does on Ctrl+C. The recipe shares this shell's process group (one bash -lc,
     # job control off), so a recipe that reaps itself with `kill 0` — mock's
@@ -90,6 +92,7 @@ seeded_interactive_cmd() {
 
 if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ]; then
     tmux set-option -pt "$TMUX_PANE" @lab "$LAB" 2>/dev/null || true
+    tmux set-option -pt "$TMUX_PANE" @lab_checkout "$LAB_CHECKOUT" 2>/dev/null || true
     tmux set-option -pt "$TMUX_PANE" @backend "$LAB_BACKEND" 2>/dev/null || true
 fi
 

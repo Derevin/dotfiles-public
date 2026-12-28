@@ -523,13 +523,13 @@ plant() {
 
 # A view's pane must not leak into the session: the launch runs without the
 # pane variables, and the session's env blanks them over the daemon's.
-S1=$(TMUX=/sock,1,0 TMUX_PANE=%3 LAB_PANE_ID=%3 CLAUDE_LABEL=stale settle '/plan-task 238')
+S1=$(TMUX=/sock,1,0 TMUX_PANE=%3 LAB_PANE_ID=%3 JUST_CALLER_PANE=%3 CLAUDE_LABEL=stale settle '/plan-task 238')
 ok "a fresh start launches one session" "$(running_in "$SW")" "${S1:-no session}"
 ok "the session is named after the worktree" "$(row "$S1" .name)" Proj-hlab-tmp4
 ok "a fresh start passes the prompt" "$(tail -1 "$LOGF")" "x|--effort medium /plan-task 238"
 ok "the launch runs without the pane variables" "$(row "$S1" '.leaked | tojson')" '""'
 ok "the session's env carries the label and no pane" "$(row "$S1" '.settings.env | tojson')" \
-    '{"CLAUDE_LABEL":"x","TMUX":"","TMUX_PANE":"","LAB_PANE_ID":""}'
+    '{"CLAUDE_LABEL":"x","TMUX":"","TMUX_PANE":"","LAB_PANE_ID":"","JUST_CALLER_PANE":""}'
 
 ok "resume takes the running session" "$(settle --continue)" "${S1:-no session}"
 ok "resume starts no second session" \

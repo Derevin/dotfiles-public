@@ -851,7 +851,14 @@ def _ensure_gh(dry_run, verbose):
         _write_root_file(keyring, key)
     if stale_sources:
         _write_root_file(sources, sources_text)
-    _apt_install(["gh"])
+    try:
+        _apt_install(["gh"])
+    except (OSError, subprocess.CalledProcessError):
+        # With both files current, Ubuntu's gh would pass for done on the next run.
+        written = [str(path) for path, stale in ((keyring, stale_key), (sources, stale_sources)) if stale]
+        if written:
+            subprocess.run(["sudo", "rm", "-f", "--", *written], check=False)
+        raise
 
 
 def _ensure_node(dry_run, verbose):

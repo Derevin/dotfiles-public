@@ -281,6 +281,7 @@ parse() {
                 if [[ ${s:i+1:1} == '(' ]]; then
                     parse "$s" $((i + 2)) ')' || return 1
                     i=$POS
+                    redir=0
                 elif [[ ${s:i:3} == '<<<' ]]; then
                     redir=1; i=$((i + 3))
                 elif [[ ${s:i:2} == '<<' ]]; then

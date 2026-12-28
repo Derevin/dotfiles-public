@@ -27,6 +27,7 @@ export PATH="$SCRIPT_DIR/../scripts:$SCRIPT_DIR/../tmux:$PATH"
 TMP=$(mktemp -d)
 CLEAN_PROJ_DIRS=()
 cleanup() {
+    tmux kill-server >/dev/null 2>&1 || true
     rm -rf "$TMP"
     [ "${#CLEAN_PROJ_DIRS[@]}" -gt 0 ] && rm -rf "${CLEAN_PROJ_DIRS[@]}"
 }
@@ -36,9 +37,9 @@ q() { git "$@" >/dev/null 2>&1; }
 
 # The user's real tmux server is not a test fixture. lab-claim.sh's last step
 # walks every pane on whatever server answers and respawns any whose @lab is the
-# name being claimed — and the names here, hlab-tmp1 and friends, are exactly the
-# ones lab-new.sh hands out for real. Point tmux at a socket dir of our own so no
-# server answers at all.
+# name being claimed, unless @lab_checkout names another checkout — and the names
+# here, hlab-tmp1 and friends, are exactly the ones lab-new.sh hands out for real.
+# Use a scratch socket directory.
 export TMUX_TMPDIR="$TMP/tmux"
 mkdir -p "$TMUX_TMPDIR"
 unset TMUX TMUX_PANE
@@ -50,7 +51,7 @@ unset TMUX TMUX_PANE
 #
 # The stub provisioner makes a file per container or workspace.
 # CODER_LIST overrides the workspace listing for fixtures with build status.
-mkdir -p "$TMP/bin" "$TMP/containers" "$TMP/workspaces"
+mkdir -p "$TMP/bin" "$TMP/containers" "$TMP/workspaces" "$TMP/docker-clients"
 for stub in docker coder uv; do
     printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >> "%s/stub.log"\n' \
         "$stub" "$TMP" > "$TMP/bin/$stub"
@@ -63,7 +64,28 @@ cd "$(dirname "$0")/../containers" || exit 1
 case "$1 $2" in
     "ps -a") ls ;;
     "container inspect") [ -z "${DOCKER_INSPECT_FAIL:-}" ] && [ -e "$3" ] ;;
-    "rm -f") rm "$3" 2>/dev/null ;;
+    "rm -f")
+        for client in ../docker-clients/"$3".*; do
+            [ -f "$client" ] || continue
+            read -r pid pane < "$client"
+            kill -KILL "$pid" 2>/dev/null
+            for _ in {1..100}; do
+                [ "$(tmux display-message -p -t "$pane" '#{pane_dead}' 2>/dev/null)" = 0 ] || break
+                sleep 0.02
+            done
+            rm "$client"
+        done
+        rm "$3" 2>/dev/null ;;
+    "exec -it")
+        shift 2
+        while [ "$1" = -e ]; do
+            case "$2" in LAB_PANE_ID=*) pane=${2#*=} ;; esac
+            shift 2
+        done
+        [ -f "$3" ] && [ -n "${pane:-}" ] || exit 1
+        printf '%s %s\n' "$$" "$pane" > "../docker-clients/$3.${pane#%}"
+        cd "$2" && exec bash --noprofile --norc -i ;;
+    start\ *) [ -f "$2" ] ;;
     *) exit 1 ;;
 esac
 STUB
@@ -994,10 +1016,117 @@ ok "here: the other project" "$(cd "$TMP/Widget" && lab-list.sh --here | tr '\n'
 ok "here: --long names the cwd project" "$(lab-list.sh --here --long | awk '{print $3}' | sort -u)" gadget
 ok "here: outside any repo lists every project" \
     "$(cd "$TMP" && lab-list.sh --here | tr '\n' ' ')" "$WT $WT2 "
+
+export HOME="$TMP/pane-home" XDG_CONFIG_HOME="$TMP/config" XDG_STATE_HOME="$TMP/state" XDG_CACHE_HOME="$TMP/cache"
+mkdir -p "$HOME"
+SOCKET="$TMUX_TMPDIR/tmux-$(id -u)/default"
+pane=$(tmux -S "$SOCKET" -f /dev/null new-session -d -P -F '#{pane_id}' -s widget -c "$TMP/Widget" 'bash --noprofile --norc -i')
+pane_tags() { tmux -S "$SOCKET" display-message -t "$1" -p '#{@lab}|#{@lab_checkout}'; }
+show_widget() {
+    (cd "$TMP/Widget" && lab-attach.sh --pane "$pane" "$WT" >/dev/null)
+}
+mkdir "$TMP/tag-only"
+printf '#!/bin/sh\nexec sleep 30\n' > "$TMP/tag-only/lab-shell"
+chmod +x "$TMP/tag-only/lab-shell"
+tmux set-environment -g PATH "$TMP/tag-only:$PATH"
+show_widget
+ok "attach tags the checkout alongside the lab name" "$(pane_tags "$pane")" "$WT|$TMP/Widget"
+tmux set-environment -g PATH "$PATH"
+cat > "$TMP/bin/lab-cleanup.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s\n' "$PWD" "$LAB_PROJECT_OVERRIDE" "$1" "$2" > "$HOME/cleanup"
+STUB
+chmod +x "$TMP/bin/lab-cleanup.sh"
+LAB_PROJECT_OVERRIDE=gadget lab-release.sh --pane "$pane" >/dev/null
+wait_for test -s "$HOME/cleanup"
+ok "release from another project returns the pane to its own checkout" \
+    "$(tmux display-message -pt "$pane" '#{pane_start_path}|#{@lab_checkout}')|$(cat "$HOME/cleanup")" \
+    "$TMP/Widget||$TMP/Widget|WIDGET|$WT|$pane"
+
+show_widget
+before=$(tmux display-message -pt "$pane" '#{pane_pid}')
+claim=$(lab-claim.sh "$GT" 301 2>/dev/null)
+ok "claim leaves the other project's namesake view alone" \
+    "$claim|$(tmux display-message -pt "$pane" '#{pane_pid} #{@lab}')" "hlab-301-polish-the-knobs|$before $WT"
+lab-drop.sh --force "$claim" >/dev/null
+GT=$(lab-new.sh host 2>/dev/null)
+show_widget
+before=$(tmux display-message -pt "$pane" '#{pane_pid}')
 lab-drop.sh --force "$GT" >/dev/null
+ok "drop leaves the other project's namesake view alone" \
+    "$(tmux display-message -pt "$pane" '#{pane_pid} #{@lab}')" "$before $WT"
 ok "shared name: drop takes the cwd's lab" "$([ -d "$TMP/Gadget-$GT" ] && echo y)" ""
 ok "shared name: and leaves the other's" "$([ -d "$TMP/Widget-$WT" ] && echo y)" y
 (cd "$TMP/Widget" && lab-drop.sh --force "$WT" >/dev/null && lab-drop.sh --force "$WT2" >/dev/null)
 cd "$TMP/Widget"
+
+# Reuse the index of a dropped lab whose stopped Claude still has a transcript.
+L=$(lab-new.sh host 2>/dev/null)
+old_history="$HOME/.claude/projects/$(enc "$TMP/Widget-$L")"
+old_sid=$(cd "$TMP/Widget-$L" && claude --bg --name "$L" | awk '{print $3}')
+mkdir -p "$old_history"
+echo old > "$old_history/$old_sid-0000-4000-8000-000000000000.jsonl"
+lab-drop.sh --force "$L" >/dev/null
+next=$(lab-new.sh host 2>/dev/null)
+: > "$CLAUDE_STUB_DIR/claude.log"
+lab-attach.sh --pane "$pane" "$next" --continue >/dev/null
+archive=$(find "$(dirname "$old_history")" -maxdepth 1 -name "${old_history##*/}-dropped-*" -type d)
+CLEAN_PROJ_DIRS+=("$old_history" "$archive")
+ok "reused tmp index opens a fresh session and keeps the old conversation" \
+    "$next|$(grep -c "^respawn|$old_sid$" "$CLAUDE_STUB_DIR/claude.log")|$(cat "$archive/$old_sid-0000-4000-8000-000000000000.jsonl" 2>/dev/null)" \
+    "$L|0|old"
+lab-drop.sh --force "$next" >/dev/null
+
+# All popup routes carry the pane that their command was launched from.
+probe='printf "%s|%s" "${POPUP_CALLER_PANE:-}" "$PWD"'
+other=$(tmux -S "$SOCKET" split-window -d -P -F '#{pane_id}' -t "$pane" 'bash --noprofile --norc -i')
+tmux set-environment -g DIFFVIEW_CALLER "$other"
+ok "plain popup receives the resolved caller" \
+    "$(lab-popup @DIFFVIEW_CALLER -- bash -c "$probe")" "$other|$TMP/Widget"
+
+cat > "$TMP/bin/ssh" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 != -O ]] || exit 0
+while [[ "$1" != -- ]]; do shift; done
+shift
+command=${1/cd \/workspace/cd "$CODER_POPUP_CWD"}
+env -u POPUP_CALLER_PANE bash -c "$command"
+STUB
+chmod +x "$TMP/bin/ssh"
+mkdir "$TMP/remote"
+tmux set-option -pt "$other" @lab clab-tmp1
+ok "Coder popup receives the caller through lab-run's remote command" \
+    "$(CODER_POPUP_CWD="$TMP/remote" lab-popup @DIFFVIEW_CALLER -- bash -c "$probe")" "$other|$TMP/remote"
+tmux set-option -pu -t "$other" @lab
+
+# Removing the Docker container also ends both live exec clients.
+task_file N263-keep-panes
+L=$(lab-new.sh docker 2>/dev/null)
+for view in "$pane" "$other"; do
+    lab-attach.sh --pane "$view" "$L" >/dev/null
+    wait_for test -s "$TMP/docker-clients/widget-$L.${view#%}"
+done
+tmux set-option -pt "$other" remain-on-exit failed
+ok "docker popup receives the caller and runs at the bind-mounted checkout" \
+    "$(lab-popup @DIFFVIEW_CALLER -- bash -c "$probe")" "$other|$TMP/Widget-$L"
+live_pane() { tmux display-message -pt "$1" '#{@lab}|#{pane_dead}|#{remain-on-exit}'; }
+out=$(lab-claim.sh "$L" 999 2>/dev/null); rc=$?
+ok "a rejected docker claim leaves both views running" \
+    "$rc|$out|$(live_pane "$pane")|$(live_pane "$other")" "1||$L|0|off|$L|0|failed"
+out=$(PROVISION_FAIL=1 lab-claim.sh "$L" 263 2>/dev/null); rc=$?
+ok "failed provisioning leaves dead panes tagged for retry" \
+    "$rc|$out|$(live_pane "$pane")|$(live_pane "$other")" "1||$L|1|on|$L|1|on"
+out=$(lab-claim.sh "$L" 263 2>/dev/null); rc=$?
+ok "retry revives both panes with the claimed lab and prints its name" \
+    "$rc|$out|$(live_pane "$pane")|$(live_pane "$other")" \
+    "0|dlab-263-keep-panes|dlab-263-keep-panes|0|off|dlab-263-keep-panes|0|off"
+
+host=$(lab-new.sh host 2>/dev/null)
+tmux set-environment -g PATH "$TMP/tag-only:$PATH"
+tmux set-window-option -g pane-base-index 1
+PATH="$TMP/tag-only:$PATH" TMUX="$(tmux -S "$SOCKET" display-message -pt "$pane" '#{socket_path},#{pid},0')" lab-inflight.sh
+ok "inflight tags each checkout as it opens the panes" \
+    "$(tmux list-panes -t widget:inflight -F '#{@lab}|#{@lab_checkout}' | sort)" \
+    "$(printf '%s|%s\n' "$out" "$TMP/Widget" "$host" "$TMP/Widget" | sort)"
 
 report

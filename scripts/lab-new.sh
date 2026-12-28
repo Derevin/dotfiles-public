@@ -56,6 +56,17 @@ for n in $(seq 1 99); do
 done
 [ -n "$NAME" ] || { echo "lab-new: no free ${LETTER}lab-tmp index" >&2; exit 1; }
 
+# Tmp indexes are reused and Claude keys conversations on the path, so --continue
+# would resume the dropped lab's. Keep that one under a name no lab resolves.
+history=$(lab_claude_project_dir "$LAB_CHECKOUT-$NAME")
+if [ -d "$history" ]; then
+    archive=$(mktemp -d "$history-dropped-XXXXXXXX") || exit 1
+    if ! mv -T -- "$history" "$archive"; then
+        rmdir -- "$archive"
+        exit 1
+    fi
+fi
+
 # The lock is closed for the call: a background process the provisioner leaves
 # would otherwise hold it after this script exits.
 lab_provision "$BACKEND" "$NAME" {lock_fd}>&- || exit 1

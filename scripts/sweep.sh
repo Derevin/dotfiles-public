@@ -218,7 +218,7 @@ run_sweep() (
     esac
     IFS= read -r session_id < /proc/sys/kernel/random/uuid
     start=$SECONDS
-    env -u CLAUDE_LABEL -u TMUX -u TMUX_PANE -u LAB_PANE_ID -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
+    env -u CLAUDE_LABEL -u TMUX -u TMUX_PANE -u LAB_PANE_ID -u JUST_CALLER_PANE -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
         -u CLAUDE_CODE_EFFORT_LEVEL \
         timeout --kill-after=1m 3h claude -p "$prompt" --model opus --effort medium --permission-prompts none \
         --session-id "$session_id" </dev/null >>"$log" 2>&1 || rc=$?

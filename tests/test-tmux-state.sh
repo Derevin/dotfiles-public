@@ -36,7 +36,11 @@ until [[ -f $CALLS.sync-release ]]; do sleep 0.05; done
 STUB
 cat > "$TMP/bin/lab-attach.sh" <<'STUB'
 #!/usr/bin/env bash
-printf 'lab-attach|%s|%s\n' "$TMUX_PANE" "$*" >> "$CALLS"
+printf 'lab-attach|%s|%s|%s|%s\n' "$TMUX_PANE" "$*" "$PWD" "${LAB_PROJECT_OVERRIDE:-}" >> "$CALLS"
+STUB
+cat > "$TMP/bin/find-project.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "${PWD##*/}"
 STUB
 cat > "$TMP/bin/taskania" <<'STUB'
 #!/usr/bin/env bash
@@ -141,6 +145,7 @@ id=22222222-aaaa-4000-8000-000000000002
 stray_id=33333333-aaaa-4000-8000-000000000003
 stray=$(tmux split-window -hd -t "$p3" -c "$TMP/b" -P -F '#{pane_id}')
 tmux set-option -pt "$stray" @lab hlab-stray
+tmux set-option -pt "$stray" @lab_checkout "$TMP/a repo"
 tmux set-option -pt "$stray" @backend host
 tmux send-keys -t "$stray" "CALLS='$TMP/stray-calls' claude-fixture $old_id $stray_id" Enter
 wait_for test -f "$TMP/stray-calls.registered" || exit 1
@@ -186,7 +191,7 @@ ok "restored topology skips the dispatch pane and keeps the labs window" \
     "$(tmux list-windows -F '#{window_panes} #{automatic-rename}')" $'1 0\n4 0\n1 0\n1 1'
 ok "the labs window keeps its quadrant" "$(tmux list-panes -t new:labs -F '#{@quadrant}')" 1
 ok "no pane is tagged as an attached lab before its attach" \
-    "$(tmux list-panes -a -F '#{@lab}#{@backend}' | sed '/^$/d')" ''
+    "$(tmux list-panes -a -F '#{@lab}#{@lab_checkout}#{@backend}' | sed '/^$/d')" ''
 new_claude=$(tmux list-panes -t new:work -F '#{pane_id} #{pane_left} #{pane_top}' | awk '$2==0 && $3==0 {print $1}')
 ok "recorded Claude occupies the left side" "$(tmux display-message -t "$new_claude" -p '#{pane_width} #{pane_height}')" "42 40"
 ok "both pane tags survive" \
@@ -198,9 +203,9 @@ ok "the right-side shell keeps its changed cwd" \
 ok "arbitrary tag survives" "$(tmux list-panes -a -F '#{@test}' | sed '/^$/d')" 'spaces "and";'
 touch "$CALLS.sync-release"
 wait_for grep -q '^lab-attach|' "$CALLS" || exit 1
-ok "the stray lab reattaches in its own pane and continues its conversation" \
-    "$(awk -F'|' '/^lab-attach\|/ { split($3, a, " "); print ($2 == a[2]), a[1], a[3], a[4] }' "$CALLS")" \
-    '1 --pane hlab-stray --continue'
+ok "the stray lab reattaches from its recorded checkout and continues its conversation" \
+    "$(awk -F'|' '/^lab-attach\|/ { split($3, a, " "); print ($2 == a[2]), a[1], a[3], a[4], $4, $5 }' "$CALLS")" \
+    "1 --pane hlab-stray --continue $TMP/a repo a repo"
 
 # A second interruption happens before Claude has a chance to register again.
 stop_server || exit 1

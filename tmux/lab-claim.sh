@@ -38,9 +38,32 @@ if [ "$LAB_BACKEND" = host ] && lab_session_inside "$LAB_WORKTREE"; then
 fi
 
 PANES=()
-while read -r pane; do PANES+=("$pane"); done < <(lab_panes_showing "$OLD")
+while read -r pane; do PANES+=("$pane"); done < <(lab_panes_showing "$OLD" "$LAB_CHECKOUT")
 
-NEW=$(LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" lab-rename.sh "$OLD" "$ID")
+declare -A remain=()
+if [ "$LAB_BACKEND" = docker ]; then
+    # Removing the container ends its exec clients before the panes are reattached.
+    for pane in "${PANES[@]}"; do
+        remain[$pane]=$(TMUX= tmux show-options -pqvt "$pane" remain-on-exit)
+        TMUX= tmux set-option -pt "$pane" remain-on-exit on
+    done
+fi
+
+if NEW=$(LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" lab-rename.sh "$OLD" "$ID"); then
+    :
+else
+    rc=$?
+    if [ "$LAB_BACKEND" = docker ] && lab_container_exists "$LAB_CONTAINER"; then
+        for pane in "${PANES[@]}"; do
+            if [ -n "${remain[$pane]}" ]; then
+                TMUX= tmux set-option -pt "$pane" remain-on-exit "${remain[$pane]}"
+            else
+                TMUX= tmux set-option -pu -t "$pane" remain-on-exit
+            fi
+        done
+    fi
+    exit "$rc"
+fi
 
 # The rename moved the worktree out from under a claim typed inside it, and
 # lab-attach falls back to the cwd to find an undeclared project.
@@ -51,6 +74,9 @@ for pane in ${PANES+"${PANES[@]}"}; do
         SELF="$pane"
     else
         LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" lab-attach.sh --pane "$pane" "$NEW" --continue
+        if [ "$LAB_BACKEND" = docker ]; then
+            TMUX= tmux set-option -pu -t "$pane" remain-on-exit
+        fi
     fi
 done
 # The caller respawns last so it cannot interrupt the other reattachments.

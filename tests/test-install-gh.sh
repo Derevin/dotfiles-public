@@ -39,6 +39,7 @@ class GhTest(unittest.TestCase):
         self.keyring = self.root / "etc/apt/keyrings/githubcli-archive-keyring.gpg"
         self.sources = self.root / "etc/apt/sources.list.d/github-cli.list"
         self.installed = True
+        self.fail_install = False
         self.served = KEY
         self.changes = []
         stack.enter_context(patch.object(installer, "Path", side_effect=lambda path: self.root / path.lstrip("/")))
@@ -56,8 +57,10 @@ class GhTest(unittest.TestCase):
         self.assertEqual(command[0], "sudo")
         self.changes.append(command[1:])
         if command[1] == "apt-get":
+            if self.fail_install and command[2] == "install":
+                raise subprocess.CalledProcessError(1, command)
             return subprocess.CompletedProcess(command, 0)
-        self.assertIn(command[1], ("mkdir", "tee"))
+        self.assertIn(command[1], ("mkdir", "tee", "rm"))
         return run(command[1:], **kwargs)
 
     def configure(self):
@@ -103,6 +106,26 @@ class GhTest(unittest.TestCase):
         self.assertFalse(self.keyring.exists())
         self.assertFalse(self.sources.exists())
         self.assertEqual(self.changes, [])
+
+    def test_retry_after_install_failure(self):
+        for stale_key, stale_sources in ((True, True), (True, False), (False, True)):
+            with self.subTest(stale_key=stale_key, stale_sources=stale_sources):
+                self.configure()
+                if stale_key:
+                    self.keyring.write_bytes(b"old key")
+                if stale_sources:
+                    self.sources.write_text("old source")
+                self.fail_install = True
+                with self.assertRaises(subprocess.CalledProcessError):
+                    installer._ensure_gh(dry_run=False, verbose=False)
+                self.assertEqual(self.keyring.exists(), not stale_key)
+                self.assertEqual(self.sources.exists(), not stale_sources)
+                self.fail_install = False
+                self.changes.clear()
+                installer._ensure_gh(dry_run=False, verbose=False)
+                self.assertEqual(self.changes[-2:], INSTALL)
+                self.assertEqual(self.keyring.read_bytes(), KEY)
+                self.assertEqual(self.sources.read_text(), SOURCES)
 
     def test_dry_run_changes_nothing(self):
         self.installed = False

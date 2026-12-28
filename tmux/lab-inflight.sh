@@ -47,11 +47,15 @@ tmux setw -t "$W" automatic-rename off
 
 FIRST=$(tmux display-message -t "$W.1" -p '#{pane_id}')
 tmux respawn-pane -k -t "$FIRST" "lab-shell $(lab_sq "${LABS[0]}")"
+lab_resolve "${LABS[0]}"
 tmux set-option -pt "$FIRST" @lab "${LABS[0]}"
+tmux set-option -pt "$FIRST" @lab_checkout "$LAB_CHECKOUT"
 
 for lab in "${LABS[@]:1}"; do
+    lab_resolve "$lab"
     ID=$(tmux split-window -t "$W" -P -F '#{pane_id}' "lab-shell $(lab_sq "$lab")")
     tmux set-option -pt "$ID" @lab "$lab"
+    tmux set-option -pt "$ID" @lab_checkout "$LAB_CHECKOUT"
     tmux select-layout -t "$W" tiled >/dev/null
 done
 

@@ -22,3 +22,11 @@ where …"); matching only the main clause still passes when a trim drops the re
 When a script calls a command inside a `while read` loop, the command's stand-in
 drains its stdin (`cat >/dev/null`). One that ignores stdin keeps the test green
 when the call loses its `</dev/null` and the real command eats the loop's list.
+
+When a script's call changes, its stand-in drops the arm for the replaced call and
+fails on it. A leftover arm keeps the test green when the script goes back to it.
+
+An event a test injects mid-run (a client detaching, a file changing) waits for a sign
+that the code under test has reached that point, such as a file its stand-in touches,
+never a timer: on a slow run the timer fires first, and the case passes without the
+code it covers.

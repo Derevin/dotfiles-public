@@ -10,7 +10,7 @@
 #     remote-tracking refs move), so it sits ahead of the re-exec/install gates
 #     without touching them: nothing is *applied* until dotfiles has merged,
 #     re-exec'd, and install has run. Apply then fast-forwards from the
-#     already-fetched refs and hits the network only for an actual push.
+#     already-fetched refs, fetching skipped repos if they have become clean.
 #
 # Ordering still holds: dotfiles applies and re-execs first (so new code wins),
 # then install clones any newly-declared siblings (a fresh clone is already
@@ -90,14 +90,13 @@ trap 'rm -rf "$tmpdir"; $SYNC_SSH_BASE -O exit -o ControlPath="$SYNC_SSH_SOCK" g
 # failures explicitly rather than leaning on `set -e`.
 
 # --- Prefetch (read-only): refresh remote-tracking refs in parallel ----------
-# Dirty repos are skipped just as apply skips them, so we never spend a fetch on
-# a repo whose result we would throw away.
+# A dirty skip (2) leaves the fetch to apply if the repo is clean by then.
 prefetch_repo() {
   local repo=$1
   [[ -d "$repo/.git" ]] || return 0
   cd "$repo" || return 1
   if ! git diff --quiet || ! git diff --cached --quiet; then
-    return 0
+    return 2
   fi
   git remote | grep -q . || return 0
   git fetch --quiet || return 1
@@ -105,7 +104,7 @@ prefetch_repo() {
 }
 
 # Fetch each subtree's remote tip into a private ref (refs/sync/<prefix>) so the
-# apply pass can compare trees without a fetch. Best-effort: a failure removes
+# apply pass can compare trees without a fetch. A failure or dirty skip removes
 # the ref, so apply fetches it itself instead of comparing against the tip an
 # earlier sync left there. A dedicated ref (not FETCH_HEAD) makes this safe to
 # run concurrently with the repo's own prefetch in the same working copy.
@@ -114,14 +113,16 @@ prefetch_subtrees() {
   local subtrees_file="$repo/.subtrees"
   [[ -f "$subtrees_file" ]] || return 0
   cd "$repo" || return 0
+  local prefix remote branch ref _ dirty=no
   if ! git diff --quiet || ! git diff --cached --quiet; then
-    return 0
+    dirty=yes
   fi
-  local prefix remote branch ref _
   while read -r prefix remote branch _; do
     case "$prefix" in '#'*|'') continue ;; esac
     ref="refs/sync/${prefix//\//-}"
-    git fetch --quiet "$remote" "+$branch:$ref" 2>/dev/null || git update-ref -d "$ref" || true
+    if [[ "$dirty" == yes ]] || ! git fetch --quiet "$remote" "+$branch:$ref" 2>/dev/null; then
+      git update-ref -d "$ref" || true
+    fi
   done < "$subtrees_file"
   return 0
 }
@@ -141,9 +142,14 @@ prefetch_one() {
 # --- Apply (mutating): fast-forward / push from the already-fetched refs ------
 apply_repo() {
   local repo=$1
+  local prefetch_status=${2:-0}
   local name
   name=$(basename "$repo")
 
+  if [[ "$prefetch_status" == 1 ]]; then
+    echo "$name: fetch failed"
+    return 1
+  fi
   if [[ ! -d "$repo/.git" ]]; then
     echo "$name: skipped (not a git repo)"
     return 1
@@ -152,6 +158,10 @@ apply_repo() {
 
   if ! git diff --quiet || ! git diff --cached --quiet; then
     echo "$name: dirty, skipping"
+    return 1
+  fi
+  if [[ "$prefetch_status" == 2 ]] && ! git fetch --quiet; then
+    echo "$name: fetch failed"
     return 1
   fi
 
@@ -239,8 +249,9 @@ apply_subtrees() {
     ref="refs/sync/${prefix//\//-}"
 
     # Compare the local prefix tree against the remote tip's tree. Prefer the
-    # prefetched ref; if it is absent (prefetch raced or failed), fetch it now:
-    # the merge below takes the tip from this ref, so it must be current.
+    # prefetched ref; if it is absent (prefetch raced, failed or skipped a dirty
+    # repo), fetch it now: the merge below takes the tip from this ref, so it
+    # must be current.
     if ! tip_tree=$(git rev-parse --verify --quiet "$ref^{tree}"); then
       if git fetch --quiet "$remote" "+$branch:$ref" 2>/dev/null; then
         tip_tree=$(git rev-parse "$ref^{tree}")
@@ -339,9 +350,7 @@ subtree_ingest() {
   return 1
 }
 
-# Record a repo's prefetch result so apply can tell "fetched, up to date" from
-# "fetch failed" instead of trusting a stale ref (which would falsely report ✓
-# when the remote was unreachable).
+# Apply needs to distinguish a fetched ref from a failed fetch or a dirty skip.
 prefetch_rc() {
   local f="$tmpdir/pf.$(basename "$1").rc" rc=0
   [[ -f "$f" ]] && read -r rc <"$f"
@@ -351,12 +360,10 @@ prefetch_rc() {
 # A repo and its subtrees touch the same working tree, so apply them in order;
 # different repos don't, so the jobs that call this run concurrently.
 apply_repo_and_subtrees() {
-  local repo=$1 rc=0
-  if [[ "$(prefetch_rc "$repo")" != 0 ]]; then
-    echo "$(basename "$repo"): fetch failed"
-    return 1
-  fi
-  apply_repo "$repo" || rc=1
+  local repo=$1 rc=0 prefetch_status
+  prefetch_status=$(prefetch_rc "$repo")
+  apply_repo "$repo" "$prefetch_status" || rc=1
+  [[ "$prefetch_status" == 1 ]] && return 1
   apply_subtrees "$repo" || rc=1
   return $rc
 }
@@ -418,12 +425,7 @@ wait
 #        script. SYNC_RERAN guards against infinite re-exec — one level only. ---
 cd ~/repos/dotfiles
 before=$(git rev-parse HEAD)
-if [[ "$(prefetch_rc ~/repos/dotfiles)" != 0 ]]; then
-  echo "dotfiles: fetch failed"
-  SYNC_ISSUES=1
-else
-  apply_repo ~/repos/dotfiles || SYNC_ISSUES=1
-fi
+apply_repo ~/repos/dotfiles "$(prefetch_rc ~/repos/dotfiles)" || SYNC_ISSUES=1
 after=$(git rev-parse HEAD)
 if [[ "$before" != "$after" ]]; then
   if [[ -n "${SYNC_RERAN:-}" ]]; then

@@ -58,6 +58,7 @@ if [ -z "$PANE" ] || [ $# -eq 0 ]; then
     exit 2
 fi
 
+export POPUP_CALLER_PANE="$PANE"
 LAB=$(tmux show-options -pvt "$PANE" @lab 2>/dev/null || true)
 
 if [ -z "$LAB" ]; then
@@ -77,4 +78,4 @@ if lab_resolve "$LAB" 2>/dev/null && [ "$LAB_BACKEND" = docker ] && [ -d "$LAB_W
     exec "$@"
 fi
 
-exec lab-run "$LAB" -- "$@"
+exec lab-run "$LAB" -- env "POPUP_CALLER_PANE=$PANE" "$@"
