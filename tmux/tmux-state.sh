@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Keep a rolling record per tmux server in ${XDG_STATE_HOME:-$HOME/.local/state}/tmux-state.
-# It holds the socket path, window layouts and names, pane tags and cwd, and
-# Claude session IDs. Replay skips dispatch panes. It types Claude resumes,
-# @restore commands and lab attaches into shells in their saved dirs.
+# It holds the socket path, window layouts and names, the active window, pane
+# tags and cwd, and Claude session IDs. Replay skips dispatch panes. It types
+# Claude resumes, @restore commands and lab attaches into shells in their saved
+# dirs.
 set -euo pipefail
 
 if [[ ${1:-} == --help ]]; then
@@ -143,11 +144,14 @@ pane_tags() {
 }
 
 snapshot() {
-    local table row w_id fixed layout name p_id remain cwd tags tmp panes_json
+    local table row w_id fixed focus layout name p_id remain cwd tags tmp panes_json
     local -A panes_by_window=() seen_panes=()
     local windows_json=()
 
-    table=$(tmux list-windows -a -F 'w #{window_id} #{automatic-rename} #{window_layout} #{window_name}' \
+    # The focus rank is the session's last use, then a digit: 2 for its active
+    # window, 1 for the one before. The active window can be missing from the
+    # record, as go's sync window is.
+    table=$(tmux list-windows -a -F 'w #{window_id} #{automatic-rename} #{session_activity}#{?window_active,2,#{window_last_flag}} #{window_layout} #{window_name}' \
         \; list-panes -a -F 'p #{window_id} #{pane_id} #{remain-on-exit} #{pane_current_path}') || return 1
     while IFS= read -r row; do
         [[ $row == p\ * ]] || continue
@@ -167,25 +171,26 @@ snapshot() {
 
     while IFS= read -r row; do
         [[ $row == w\ * ]] || continue
-        read -r _ w_id fixed layout _ <<< "$row"
+        read -r _ w_id fixed focus layout _ <<< "$row"
         name=${row#*" $layout "}
         panes_json=${panes_by_window[$w_id]:-}
         [[ -n $panes_json ]] || continue
         unset 'panes_by_window[$w_id]'
         # select-layout assigns the new panes to the old layout's leaves in
         # traversal order. list-panes can differ after a split-before or swap.
-        windows_json+=("$(jq -sc --arg name "$name" --arg fixed "$fixed" --arg layout "$layout" '
+        windows_json+=("$(jq -sc --arg name "$name" --arg fixed "$fixed" --argjson focus "$focus" --arg layout "$layout" '
             INDEX(.id) as $panes |
             [$layout | scan("[0-9]+x[0-9]+,[0-9]+,[0-9]+,([0-9]+)")[0] | $panes["%" + .]] as $ordered |
             select(($ordered | length) == length and all($ordered[]; . != null)) |
             select(any($ordered[]; .skip | not)) |
-            {name: $name, fixed: ($fixed == "0"), layout: $layout, panes: $ordered}
+            {name: $name, fixed: ($fixed == "0"), $focus, layout: $layout, panes: $ordered}
         ' <<< "$panes_json")") || return 1
     done <<< "$table"
 
     tmp=$(mktemp "$state_dir/.record.XXXXXX") || return 1
     if ! printf '%s\n' "${windows_json[@]}" | jq -sc --arg server "$server" --arg socket_path "$socket_path" \
-        '{$server, $socket_path, windows: .}' > "$tmp" || ! mv -f -- "$tmp" "$record"; then
+        '(map(.focus | select(. % 10 > 0)) | max) as $top |
+        {$server, $socket_path, windows: map(.active = (.focus == $top) | del(.focus))}' > "$tmp" || ! mv -f -- "$tmp" "$record"; then
         rm -f -- "$tmp"
         return 1
     fi
@@ -219,7 +224,7 @@ show_plan() {
 }
 
 restore() {
-    local window pane path result w_id p_id old_id tag value cmd row lab gate
+    local window pane path result w_id p_id old_id tag value cmd row lab gate current active=
     local args=() pending=() panes=() skipped=()
     local -A pane_map=() launches=()
     local target script_dir d
@@ -255,6 +260,7 @@ restore() {
                 result=$(tmux "${args[@]}") || return 1
                 read -r w_id p_id <<< "$result"
                 created+=("$w_id")
+                [[ $(jq -r '.active' <<< "$window") != true ]] || active=$w_id
                 if [[ $(jq -r '.fixed' <<< "$window") == true ]]; then
                     tmux set-option -w -t "$w_id" automatic-rename off || return 1
                 else
@@ -285,6 +291,13 @@ restore() {
             tmux kill-pane -t "$p_id" || return 1
         done
     done < <(jq -c '.windows[]' <<< "$plan")
+
+    # Go's sync window closes itself, and tmux then shows the last window, or the
+    # highest-numbered one if there is none. Visit the active window so it is last.
+    if [[ -n $active ]]; then
+        current=$(tmux display-message -t "$target:" -p '#{window_id}') || return 1
+        tmux select-window -t "$active" \; select-window -t "$current" || return 1
+    fi
 
     for pane in "${pending[@]}"; do
         p_id=$(jq -r '.new' <<< "$pane")

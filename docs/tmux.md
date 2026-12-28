@@ -56,16 +56,19 @@ paint shows stale/empty output until the job returns.
 
 On Linux, tmux hooks maintain one record per server under
 `${XDG_STATE_HOME:-~/.local/state}/tmux-state`. Shell cwd changes and Claude
-session hooks refresh it too. Records keep pane tags, cwd, layout, and exact
-Claude session IDs. The first snapshot can pick up live Claudes that started
-before the hooks were installed. Labs windows replay like any other, quadrant
-tags included. Dispatch panes are removed when rebuilding the layout. A pane attached to a lab
-reattaches it with `lab-attach.sh --continue`; under `--after-update` it waits
-for the whole sync, which also updates Claude inside the labs.
+session hooks refresh it too. Records keep pane tags, cwd, layout, the active
+window, and exact Claude session IDs. The first snapshot can pick up live
+Claudes that started before the hooks were installed. Labs windows replay like
+any other, quadrant tags included. Dispatch panes are removed when rebuilding
+the layout. A pane attached to a lab reattaches it with
+`lab-attach.sh --continue`; under `--after-update` it waits for the whole sync,
+which also updates Claude inside the labs.
 
 Inside tmux, run `tmux-state.sh show` or `tmux-state.sh restore --dry-run` to see
 what would reopen. `tmux-state.sh restore` appends windows from the newest usable
 record from a different server on the same socket path into the current session.
+Focus stays on the invoking window; the recorded active window becomes tmux's
+last window, so it shows once `just go`'s sync window closes.
 Claude uses the effort recorded in its project directory. A pane with an
 `@restore` command runs it in its saved cwd. A missing cwd opens a shell in the
 home directory.

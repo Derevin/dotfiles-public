@@ -124,6 +124,18 @@ record_dropped_window() {
 wait_for record_dropped_window
 ok "closed windows drop out of the record" "$?" 0
 
+recorded_active() { jq -r '.windows[] | select(.active) | .name' "$record_dir/"*.json; }
+record_is_active() { [[ $(recorded_active) == "$1" ]]; }
+# Attaching makes "old" the most recently used session. tmux keeps that time in
+# whole seconds, so move past the one that created "other".
+sleep 1.1
+tmux -C attach-session -t old </dev/null >/dev/null
+in_pane "$p1" "$STATE" snapshot
+ok "the active window comes from the most recently used session" "$(recorded_active)" work
+tmux select-window -t old:labs
+wait_for record_is_active labs
+ok "switching windows updates the recorded active window" "$(recorded_active)" labs
+
 old_id=11111111-aaaa-4000-8000-000000000001
 id=22222222-aaaa-4000-8000-000000000002
 stray_id=33333333-aaaa-4000-8000-000000000003
@@ -158,7 +170,12 @@ ok "preview omits the Claude in a stray lab pane" "$(grep -Fc "$stray_id" <<< "$
 ok "preview lists the stray lab for reattach" "$(grep -c 'lab hlab-stray$' <<< "$plan")" 1
 ok "dry run leaves the new server alone" "$(tmux list-windows | wc -l)" 1
 
+# Go holds its pane this way before replaying, which keeps it out of the record.
+tmux set-option -pt "$here" remain-on-exit failed
 in_pane "$here" "$STATE" restore --after-update 12345 || exit 1
+ok "replay keeps focus and lines up the recorded active window behind it" \
+    "$(tmux list-windows -F '#{?window_active,active #{window_name},#{?window_last_flag,last #{window_name},}}' | sed '/^$/d')" \
+    $'active here\nlast labs'
 gates_started() { [[ $(grep -c '^gate|' "$CALLS") -ge 2 && $(grep -c '^syncgate|' "$CALLS") -ge 1 ]]; }
 wait_for gates_started || exit 1
 ok "Claude launches wait for the host update and lab attaches for sync" \
@@ -249,5 +266,9 @@ TMUX="$foreign_tmux" TMUX_PANE=$foreign_pane "$STATE" snapshot || exit 1
 tmux -L foreign kill-server
 ok "a newer record on another socket leaves the replay plan alone" \
     "$(in_pane "$here" "$STATE" restore --dry-run)" "$same_socket_plan"
+
+tmux kill-window -t "$here"
+ok "after an interrupted replay, closing the invoking window lands on the active one" \
+    "$(tmux display-message -t last: -p '#{window_name}')" labs
 
 report
