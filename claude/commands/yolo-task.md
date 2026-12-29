@@ -19,6 +19,8 @@ Take a task from `todo/` to an `/implement-task` handoff. The planner uses the s
    - No open choice that `~/.claude/prompts/grill-round.md` would tier always ask.
    - A mistake is easy to undo: no data migration, publishing, permissions or secrets.
 
+   For a bug, grep for the same fault elsewhere before you decide. Each place that has it joins the change and counts toward the size, unless an open task (`taskania list`) already covers it.
+
    For a light task, write into the task file a short `## Plan` (the files, the change, the test that proves it) and one to three criteria under `## Acceptance`, per the rules in `~/.claude/commands/update-task.md`. Run `taskania planned <filename>`, skip step 5 and pass `--light` in step 6.
 
 5. **Plan.** Spawn one `general-purpose` subagent with `model: "fable"` and `effort: "medium"`, `/plan-task`'s lab settings — `model: "opus"` instead when `fable-usage.sh` prints more than 95. Prompt it: *Invoke `/yolo-plan` and follow it.*, then the task filename, `--claude` if this command's arguments carry it, and the user's step-3 framing if there was one. Keep its agent ID.
