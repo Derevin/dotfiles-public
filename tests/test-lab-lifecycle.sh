@@ -45,7 +45,7 @@ q() { git "$@" >/dev/null 2>&1; }
 # Use a scratch socket directory.
 export TMUX_TMPDIR="$TMP/tmux"
 mkdir -p "$TMUX_TMPDIR"
-unset TMUX TMUX_PANE
+unset TMUX TMUX_PANE LAB_PROJECT_OVERRIDE
 
 # Docker and coder are stubbed so the run is hermetic: coder list is a network
 # round trip that can hang with no timeout. uv too:
