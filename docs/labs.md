@@ -148,8 +148,12 @@ with a question first, marked `ASKS`, then those with unlanded work.
 A row is the lab's backend letter and number, its task's slug, and only what the
 heading leaves open: the task status when it isn't the usual one, why a lab is
 broken, and outside Working `*` for uncommitted changes and `+N` for commits
-ahead. Arrow keys move the cursor, Esc hides it, and `q` or
-Ctrl+C quits. Press `s` for the start menu: each project's todo and planned
+ahead. A lab whose task is stale is hidden, whatever its lane, and heading
+counts leave it out. `+N hidden` on a column's last line counts that project's
+hidden labs. Press `a` to show all in both columns, each stale lab in its lane
+marked `STALE`, and again to hide them.
+Arrow keys move the cursor, Esc hides it, and `q` or Ctrl+C quits.
+Press `s` for the start menu: each project's todo and planned
 tasks in its own column, under a row that creates a tmp lab. Arrow keys move
 between them. The menu stays open after a start, until Esc or a minute without a
 key. Enter starts a task with its project's default backend, or creates the tmp lab.
