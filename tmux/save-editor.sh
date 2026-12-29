@@ -96,6 +96,7 @@ fi
 remote=$(tmux display-message -p "${target[@]}" '#{@remote_micro}' 2>/dev/null)
 [[ -n "$remote" ]] || exit 0
 
+tmux copy-mode -q "${target[@]}"
 tmux send-keys "${target[@]}" F9
 
 # Killing the pane hangs up remote micro, so wait until the key has crossed: a

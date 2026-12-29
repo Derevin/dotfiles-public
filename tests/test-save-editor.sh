@@ -226,6 +226,15 @@ save_logged answers
 ok "a tagged pane gets F9, then a round trip, then time to write" "$(cat "$case_dir/calls")" \
     "$round_trip"$'\n'"ssh returned"$'\n'"sleep 0.2"
 
+open_pane tagged-copy-mode "$TMP/client/ssh" "$TMP/read-keys"
+target=$(tmux display-message -p '#{pane_id}')
+tmux set-option -p @remote_micro "$remote"
+tmux copy-mode -t "$target"
+tmux select-window -t scratch:tagged-ssh
+save_logged answers "$target"
+ok "a tagged pane in copy mode gets F9, then a round trip, then time to write" "$(cat "$case_dir/calls")" \
+    "$round_trip"$'\n'"ssh returned"$'\n'"sleep 0.2"
+
 open_pane master-gone "$TMP/client/ssh" "$TMP/read-keys"
 tmux set-option -p @remote_micro "$remote"
 save_logged gone
