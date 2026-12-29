@@ -128,4 +128,22 @@ done
 save-editor.sh
 check_keys x "suspended micro leaves the foreground reader alone"
 
+for scenario in targeted-direct targeted-nested; do
+    if [[ "$scenario" == targeted-direct ]]; then
+        open_pane "$scenario" micro "$TMP/read-keys"
+        editor_path="$TMP/no-ps:$PATH"
+    else
+        open_pane "$scenario" bash "$TMP/pane" nested micro "$TMP/read-keys"
+        editor_path="$PATH"
+    fi
+    target=$(tmux display-message -p '#{pane_id}')
+    target_dir=$case_dir
+    open_pane "$scenario-other" bash "$TMP/read-keys"
+    PATH="$editor_path" save-editor.sh "$target"
+    tmux send-keys -t "$target" -l 'x~'
+    wait_for_file "$target_dir/keys"
+    ok "$scenario receives F9" "$(cat "$target_dir/keys")" "$f9"
+    check_keys x "the current pane receives no F9 for $scenario"
+done
+
 report

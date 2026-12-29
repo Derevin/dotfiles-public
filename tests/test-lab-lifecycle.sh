@@ -27,6 +27,9 @@ export PATH="$SCRIPT_DIR/../scripts:$SCRIPT_DIR/../tmux:$PATH"
 TMP=$(mktemp -d)
 CLEAN_PROJ_DIRS=()
 cleanup() {
+    if [ -n "${popup_socket:-}" ]; then
+        tmux -S "$popup_socket" kill-server >/dev/null 2>&1 || true
+    fi
     tmux kill-server >/dev/null 2>&1 || true
     rm -rf "$TMP"
     [ "${#CLEAN_PROJ_DIRS[@]}" -gt 0 ] && rm -rf "${CLEAN_PROJ_DIRS[@]}"
@@ -1175,30 +1178,107 @@ ok "reused tmp index opens a fresh session and keeps the old conversation" \
 lab-drop.sh --force "$next" >/dev/null
 
 # All popup routes carry the pane that their command was launched from.
-probe='printf "%s|%s" "${POPUP_CALLER_PANE:-}" "$PWD"'
+probe='printf "%s|%s|%s|%s" "${POPUP_CALLER_PANE-unset}" "${POPUP_CALLER_SOCKET-unset}" "${POPUP_CALLER_SOCKET_PANE-unset}" "$PWD"'
 other=$(tmux -S "$SOCKET" split-window -d -P -F '#{pane_id}' -t "$pane" 'bash --noprofile --norc -i')
 tmux set-environment -g DIFFVIEW_CALLER "$other"
 ok "plain popup receives the resolved caller" \
-    "$(lab-popup @DIFFVIEW_CALLER -- bash -c "$probe")" "$other|$TMP/Widget"
+    "$(lab-popup @DIFFVIEW_CALLER -- bash -c "$probe")" "$other|unset|unset|$TMP/Widget"
 
 cat > "$TMP/bin/ssh" <<'STUB'
 #!/usr/bin/env bash
-[[ $1 != -O ]] || exit 0
+log="$(dirname "$0")/../ssh.log"
+printf '%s\n' "$*" >> "$log"
+case "$1 $2" in
+    '-O check') [[ "${SSH_MASTER_MISSING:-}" != yes ]]; exit ;;
+    '-O forward')
+        attempts=$(grep -c '^-O forward ' "$log")
+        if [[ "${SSH_REQUIRE_LOCK:-}" == yes ]] && flock -n "${6#ControlPath=}.popup-lock" true; then
+            exit 255
+        fi
+        [[ "$attempts" -gt "${SSH_FORWARD_FAILURES:-0}" ]] || { echo "remote forward failed" >&2; exit 255; }
+        exit 0
+        ;;
+    '-fN '*) exit 0 ;;
+    '-O '*) exit 2 ;;
+esac
 while [[ "$1" != -- ]]; do shift; done
 shift
+case "$1" in
+    'mkdir -p /tmp/tmux-1000 && chmod 700 /tmp/tmux-1000') [[ "${SSH_MKDIR_FAIL:-}" != yes ]]; exit ;;
+    'rm -f /tmp/tmux-1000/popup') exit 0 ;;
+esac
 command=${1/cd \/workspace/cd "$CODER_POPUP_CWD"}
-env -u POPUP_CALLER_PANE bash -c "$command"
+env -u POPUP_CALLER_PANE -u POPUP_CALLER_SOCKET -u POPUP_CALLER_SOCKET_PANE bash -c "$command"
 STUB
 chmod +x "$TMP/bin/ssh"
 mkdir "$TMP/remote"
 tmux set-option -pt "$other" @lab clab-tmp1
 ok "Coder popup receives the caller through lab-run's remote command" \
-    "$(CODER_POPUP_CWD="$TMP/remote" lab-popup @DIFFVIEW_CALLER -- bash -c "$probe")" "$other|$TMP/remote"
+    "$(CODER_POPUP_CWD="$TMP/remote" lab-popup @DIFFVIEW_CALLER -- bash -c "$probe")" "$other|unset|unset|$TMP/remote"
 tmux set-option -pu -t "$other" @lab
+
+popup_socket="${SOCKET%/*}/popup"
+popup_pane=$(tmux -S "$popup_socket" -f /dev/null new-session -d -P -F '#{pane_id}' -c "$TMP/Widget")
+popup_tmux=$(tmux -S "$popup_socket" display-message -p '#{socket_path},#{pid},0')
+ok "the main and popup servers share a pane id" "$popup_pane" "$pane"
+ok "legacy popup uses the main server even from a popup server" \
+    "$(TMUX="$popup_tmux" POPUP_CALLER_SOCKET="$popup_socket" POPUP_CALLER_SOCKET_PANE="$popup_pane" \
+        lab-popup @DIFFVIEW_CALLER -- bash -c "$probe")" "$other|unset|unset|$TMP/Widget"
+main_lab=$(tmux show-options -pvt "$pane" @lab 2>/dev/null)
+tmux set-option -pt "$pane" @lab clab-tmp2
+tmux -S "$popup_socket" set-option -pt "$popup_pane" @lab hlab-tmp1
+ok "same-server host tool gets the popup caller and keeps its cwd" \
+    "$(TMUX="$popup_tmux" lab-popup --same-server "$popup_pane" -- bash -c "$probe")" \
+    "|$popup_socket|$popup_pane|$TMP/Widget"
+tmux -S "$popup_socket" set-option -pt "$popup_pane" @lab clab-tmp1
+ok "same-server Coder tool gets the popup caller through the remote command" \
+    "$(TMUX="$popup_tmux" CODER_POPUP_CWD="$TMP/remote" lab-popup --same-server "$popup_pane" -- bash -c "$probe")" \
+    "|$popup_socket|$popup_pane|$TMP/remote"
+ok "lab-popup help lists the same-server flag" "$(yn bash -c 'lab-popup --help | rg -q -- --same-server')" y
+
+control="ControlPath=$HOME/.cache/lab-run-sshmux/widget-clab-tmp1.sock"
+remote="$control widget-clab-tmp1.coder --"
+check="-O check -o $control widget-clab-tmp1.coder"
+master="-fN -o ControlMaster=yes -o $control -o ControlPersist=30m -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -R /tmp/tmux-1000/default:/tmp/tmux-1000/default widget-clab-tmp1.coder"
+mkdir_ssh="-o $remote mkdir -p /tmp/tmux-1000 && chmod 700 /tmp/tmux-1000"
+forward="-O forward -R /tmp/tmux-1000/popup:/tmp/tmux-1000/popup -o $control widget-clab-tmp1.coder"
+remove="-o $remote rm -f /tmp/tmux-1000/popup"
+run_remote="-o $remote cd /workspace && exec printf reached"
+warning="lab-run: could not forward /tmp/tmux-1000/popup to widget-clab-tmp1.coder"
+check_forward() {
+    local label=$1 expected=$2 expected_err=$3 out rc
+    shift 3
+    : > "$TMP/ssh.log"
+    out=$(CODER_POPUP_CWD="$TMP/remote" env "$@" lab-run clab-tmp1 -- printf reached </dev/null 2>"$TMP/ssh.err"); rc=$?
+    ok "$label" "$rc|$out|$(cat "$TMP/ssh.err")|$(cat "$TMP/ssh.log")" \
+        "0|reached|$expected_err|$check"$'\n'"$expected"$'\n'"$run_remote"
+}
+check_forward "ordinary Coder launch keeps the default forward alone" "$master"$'\n'"$mkdir_ssh" "" \
+    -u POPUP_CALLER_SOCKET SSH_MASTER_MISSING=yes
+check_forward "new master forwards the popup socket after making its directory" "$master"$'\n'"$mkdir_ssh"$'\n'"$forward" "" \
+    SSH_MASTER_MISSING=yes POPUP_CALLER_SOCKET=/tmp/tmux-1000/popup
+check_forward "running master forwards the popup socket under its lock" "$mkdir_ssh"$'\n'"$forward" "" \
+    SSH_REQUIRE_LOCK=yes POPUP_CALLER_SOCKET=/tmp/tmux-1000/popup
+check_forward "a rejected forward clears the stale path and retries" "$mkdir_ssh"$'\n'"$forward"$'\n'"$remove"$'\n'"$forward" "" \
+    SSH_FORWARD_FAILURES=1 POPUP_CALLER_SOCKET=/tmp/tmux-1000/popup
+check_forward "a second rejected forward warns and still runs the tool" "$mkdir_ssh"$'\n'"$forward"$'\n'"$remove"$'\n'"$forward" "$warning" \
+    SSH_FORWARD_FAILURES=2 POPUP_CALLER_SOCKET=/tmp/tmux-1000/popup
+check_forward "a failed directory setup warns and still runs the tool" "$mkdir_ssh" "$warning" \
+    SSH_MKDIR_FAIL=yes POPUP_CALLER_SOCKET=/tmp/tmux-1000/popup
 
 # Removing the Docker container also ends both live exec clients.
 task_file N263-keep-panes
 L=$(lab-new.sh docker 2>/dev/null)
+tmux -S "$popup_socket" set-option -pt "$popup_pane" @lab "$L"
+ok "same-server Docker tool gets the popup caller at the bind-mounted checkout" \
+    "$(TMUX="$popup_tmux" lab-popup --same-server "$popup_pane" -- bash -c "$probe")" \
+    "|$popup_socket|$popup_pane|$TMP/Widget-$L"
+tmux -S "$popup_socket" kill-server
+if [ -n "$main_lab" ]; then
+    tmux set-option -pt "$pane" @lab "$main_lab"
+else
+    tmux set-option -pu -t "$pane" @lab
+fi
 for view in "$pane" "$other"; do
     lab-attach.sh --pane "$view" "$L" >/dev/null
     client="$TMP/docker-clients/widget-$L.${view#%}"
@@ -1207,7 +1287,7 @@ for view in "$pane" "$other"; do
 done
 tmux set-option -pt "$other" remain-on-exit failed
 ok "docker popup receives the caller and runs at the bind-mounted checkout" \
-    "$(lab-popup @DIFFVIEW_CALLER -- bash -c "$probe")" "$other|$TMP/Widget-$L"
+    "$(lab-popup @DIFFVIEW_CALLER -- bash -c "$probe")" "$other|unset|unset|$TMP/Widget-$L"
 live_pane() { tmux display-message -pt "$1" '#{@lab}|#{pane_dead}|#{remain-on-exit}'; }
 out=$(lab-claim.sh "$L" 999 2>/dev/null); rc=$?
 ok "a rejected docker claim leaves both views running" \

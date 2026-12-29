@@ -29,13 +29,16 @@ with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp) / "repo"
     directory.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("DIFFVIEW_", "FZF_"))
-           and k not in ("TMUX", "POPUP_CALLER_PANE")}
+           and k != "TMUX" and not k.startswith("POPUP_CALLER_")}
     env["TERM"] = "xterm-256color"
     env["HOME"] = str(directory.parent)
     env["XDG_CONFIG_HOME"] = str(directory.parent / "config")
     env["VISUAL"] = "true"
     env["TMUX_TMPDIR"] = str(directory.parent)
     tmux = ["tmux", "-S", str(directory / "tmux")]
+    caller_socket = directory / "caller"
+    caller = ["tmux", "-S", str(caller_socket)]
+    received = directory.parent / "received"
     sock = directory / "fzf.sock"
     curl = ["curl", "-fsS", "--unix-socket", str(sock), "http://localhost"]
     def run(*cmd):
@@ -62,6 +65,9 @@ with tempfile.TemporaryDirectory() as tmp:
         return run(*tmux, "capture-pane", "-p")
     def prompt(name):
         return screen().startswith(f"{name}>")
+    def send_error():
+        display = screen()
+        return "send: caller pane" in display and "unreachable from here" in display
     def preview_row(file):
         marker = f"{file} preview 001"
         return next((row for row, line in enumerate(screen().splitlines()) if marker in line), None)
@@ -95,6 +101,7 @@ with tempfile.TemporaryDirectory() as tmp:
                          and files_in(s) == expected)
         print(f"{bind}: query {query!r}, {after['matchCount']} of {total} rows")
     def send_round_trip(leave, message, query, expected):
+        selected = state()["current"]["text"].split("\x1f", 1)[1]
         key("Enter")
         wait_for(lambda s: not s["query"] and prompt("send") and files_in(s) == expected)
         if message:
@@ -104,6 +111,10 @@ with tempfile.TemporaryDirectory() as tmp:
         key(leave)
         wait_for(lambda s: s["query"] == query and prompt("diffview") and files_in(s) == expected)
         reload("w", query, expected)
+        return selected
+    def start_caller():
+        return run(*caller, "-f", "/dev/null", "new-session", "-d", "-P", "-F", "#{pane_id}",
+                   f"cat >> {shlex.quote(str(received))}").strip()
     def commit_target(subject):
         (directory / "history.txt").write_text(f"{subject}\n")
         run("git", "add", "history.txt")
@@ -157,9 +168,11 @@ with tempfile.TemporaryDirectory() as tmp:
     env["PATH"] = str(directory.parent / "bin") + ":" + env["PATH"]
     env["FZF_DEFAULT_OPTS"] = f"--listen={sock}"
     env["TMPDIR"] = str(directory.parent)
-    run(*tmux, "-f", "/dev/null", "new-session", "-d", "-x", "140", "-y", "35",
-        "-c", str(directory), shlex.quote(str(binary)))
+    env["POPUP_CALLER_SOCKET"] = str(caller_socket)
     try:
+        env["POPUP_CALLER_SOCKET_PANE"] = start_caller()
+        run(*tmux, "-f", "/dev/null", "new-session", "-d", "-x", "140", "-y", "35",
+            "-c", str(directory), shlex.quote(str(binary)))
         wait_for(lambda s: s["totalCount"] == len(files) and not s["reading"]
                  and preview_row("apple.txt") is not None)
         row = preview_row("apple.txt")
@@ -191,8 +204,27 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(lambda s: s["current"]["text"].endswith("\x1fapple2.txt")
                  and s["matches"][0]["text"].startswith("✓"))
 
-        for leave, message in (("Escape", "banana"), ("Enter", ""), ("Enter", "banana")):
+        for leave, message in (("Escape", "banana"), ("Enter", "")):
             send_round_trip(leave, message, "apple", apples)
+        selected = send_round_trip("Enter", "banana", "apple", apples)
+        wait_for(lambda s: received.read_text() == f"In {selected}: banana\n")
+
+        run(*caller, "kill-server")
+        key("Enter")
+        wait_for(lambda s: prompt("send") and not s["query"])
+        type_text("unreachable")
+        key("Enter")
+        wait_for(lambda s: prompt("diffview") and s["query"] == "apple"
+                 and files_in(s) == apples and send_error())
+
+        assert start_caller() == env["POPUP_CALLER_SOCKET_PANE"]
+        selected = state()["current"]["text"].split("\x1f", 1)[1]
+        key("Enter")
+        wait_for(lambda s: prompt("send") and not s["query"])
+        type_text("reachable")
+        key("Enter")
+        wait_for(lambda s: prompt("diffview") and not send_error()
+                 and received.read_text().splitlines()[-1] == f"In {selected}: reachable")
 
         open_targets()
         target_query = "^seed | 'more"
@@ -242,4 +274,5 @@ with tempfile.TemporaryDirectory() as tmp:
         reload("s", "")
     finally:
         sp.run(tmux + ["kill-server"], env=env, stderr=sp.DEVNULL)
+        sp.run(caller + ["kill-server"], env=env, stderr=sp.DEVNULL)
 PYTHON

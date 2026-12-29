@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# lab-popup <caller-pane-id|@VAR> -- <cmd> [args...]
+# lab-popup [--same-server] <caller-pane-id|@VAR> -- <cmd> [args...]
 #
 # Host-side popup-launch wrapper for tools that should follow the caller pane's
-# lab. Reads @lab from the caller pane via the main tmux server and routes by
-# backend:
+# lab. Reads @lab from the main tmux server, or from the current server with
+# --same-server, and routes by backend:
 #
 #   - No @lab (plain host pane), or an hlab: exec the command locally. The
 #     pane's cwd is the real one and the popup already opened there, so the
@@ -11,23 +11,23 @@
 #   - docker: the worktree is on the host — a dlab bind-mounts it at an
 #     identical path — so run the command on the HOST in that path. Same files,
 #     and crucially host tmux stays reachable: the container has no tmux server
-#     (compose mounts no tmux socket; IN_CONTAINER suppresses tmux), so a tool
-#     that send-keys back to the caller pane (e.g. diffview's "send") silently
-#     no-ops if run inside it. Equivalent to a host run, as the compose file
-#     intends.
+#     (compose mounts no tmux socket; IN_CONTAINER suppresses tmux). Tools
+#     like diffview need that socket to send keys back to their caller.
 #   - coder: the worktree is remote, so dispatch via lab-run, which runs the
 #     tool in the workspace and tunnels host tmux over its ssh master — so a
 #     send-keys back to the caller pane still lands.
 #
 # Caller forms:
-#   lab-popup %42 -- cmd ...                pane id directly
+#   lab-popup %42 -- cmd ...                pane id on the main server
+#   lab-popup --same-server %42 -- cmd ...  pane id on the current server
 #   lab-popup @DIFFVIEW_CALLER -- cmd ...   reads pane id from tmux global env var
 #                                           (needed under `display-popup -E`, which
 #                                           doesn't expand #{pane_id} formats)
 set -euo pipefail
+USAGE='lab-popup [--same-server] <caller-pane-id|@VAR> -- <cmd> [args...]'
 if [[ "${1:-}" == "--help" ]]; then
     echo "Popup-launch wrapper running a command in the caller pane's lab."
-    echo "Usage: lab-popup <caller-pane-id|@VAR> -- <cmd> [args...]"
+    echo "Usage: $USAGE"
     exit 0
 fi
 
@@ -41,12 +41,19 @@ done
 # degrades instead of stopping — a pane with no Claude, a recipe on the host.
 declare -F lab_resolve >/dev/null || { echo "lab-popup: cannot find lab-lib.sh" >&2; exit 1; }
 
+SAME_SERVER=false
+if [ "${1:-}" = --same-server ]; then
+    SAME_SERVER=true
+    shift
+fi
 PANE="${1:-}"
 shift || true
 if [ "${1:-}" = "--" ]; then shift; fi
 
-# Always talk to the main tmux server, not the popup one we're running inside.
-export TMUX=
+if ! $SAME_SERVER; then
+    export TMUX=
+    unset POPUP_CALLER_SOCKET POPUP_CALLER_SOCKET_PANE
+fi
 
 if [[ "$PANE" == @* ]]; then
     VAR="${PANE#@}"
@@ -54,11 +61,20 @@ if [[ "$PANE" == @* ]]; then
 fi
 
 if [ -z "$PANE" ] || [ $# -eq 0 ]; then
-    echo "lab-popup: usage: lab-popup <caller-pane-id|@VAR> -- <cmd> [args...]" >&2
+    echo "lab-popup: usage: $USAGE" >&2
     exit 2
 fi
 
-export POPUP_CALLER_PANE="$PANE"
+if $SAME_SERVER; then
+    # An empty legacy pane keeps older diffview from sending to the main server.
+    export POPUP_CALLER_PANE=
+    export POPUP_CALLER_SOCKET="${TMUX%%,*}"
+    export POPUP_CALLER_SOCKET_PANE="$PANE"
+    CALLER_ENV=("POPUP_CALLER_PANE=" "POPUP_CALLER_SOCKET=$POPUP_CALLER_SOCKET" "POPUP_CALLER_SOCKET_PANE=$PANE")
+else
+    export POPUP_CALLER_PANE="$PANE"
+    CALLER_ENV=("POPUP_CALLER_PANE=$PANE")
+fi
 LAB=$(tmux show-options -pvt "$PANE" @lab 2>/dev/null || true)
 
 if [ -z "$LAB" ]; then
@@ -78,4 +94,4 @@ if lab_resolve "$LAB" 2>/dev/null && [ "$LAB_BACKEND" = docker ] && [ -d "$LAB_W
     exec "$@"
 fi
 
-exec lab-run "$LAB" -- env "POPUP_CALLER_PANE=$PANE" "$@"
+exec lab-run "$LAB" -- env "${CALLER_ENV[@]}" "$@"
