@@ -22,6 +22,7 @@ printf '%s\n' "$(tmux display-message -p '#{socket_path}')" "${1:-}" > "$HOME/sa
 if [ -f "$HOME/select-on-save" ]; then
     tmux select-window -t "$(cat "$HOME/select-on-save")"
 fi
+[ ! -f "$HOME/refuse-save" ]
 STUB
 chmod +x "$HOME/.local/bin/save-editor.sh"
 cat > "$TMP/bin/lab-popup" <<'STUB'
@@ -83,7 +84,8 @@ def open_popup(name, program="exec sleep 15"):
         command + ["-C", "-f", sys.argv[2], "new-session",
                    'pwd > "$HOME/cwd"; printf "%s\\n" "$PATH" "$EDITOR" "$XDG_CACHE_HOME" '
                    '"$POPUP_FIXTURE" > "$HOME/client-env"; ' + program],
-        cwd=tmp / name, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True,
+        cwd=tmp / name, env=env, stdin=subprocess.PIPE,
+        stdout=(Path.home() / "client-out").open("a"), text=True,
     )
     clients.append(client)
     wait_for(lambda: read("cwd") == str(tmp / name), f"{name} popup did not start in its client's cwd")
@@ -230,6 +232,17 @@ time.sleep(15)
     wait_for(lambda: query("#{pane_in_mode}") == "1", "M-v did not enter copy mode")
     assert tmux("send-keys", "-X", "cancel").returncode == 0
     socket = query("#{socket_path}")
+    (Path.home() / "saved").unlink()
+    (Path.home() / "refuse-save").touch()
+    send(second, "send-keys -K M-w")
+    wait_for(lambda: read("saved"), "M-w did not try to save")
+    # The client runs this once the M-w binding has ended.
+    send(second, "set-option -g @after-refusal 1")
+    wait_for(lambda: query("#{@after-refusal}") == "1", "the refused M-w did not end")
+    assert query("#{pane_id}", *view_target) == view, "M-w closed a pane whose save was refused"
+    # A failing run-shell prints to the client, which on a terminal lands in the pane.
+    assert "returned" not in read("client-out"), "the refused M-w printed its exit status"
+    (Path.home() / "refuse-save").unlink()
     (Path.home() / "saved").unlink()
     send(second, "send-keys -K M-w")
     assert second.wait(timeout=3) == 0, "M-w did not close the popup"

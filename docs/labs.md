@@ -165,8 +165,9 @@ A started task leaves the list at once and returns if its start fails.
 Press `p` on a todo task to plan it. Press Enter to view the selected lab's session
 in a tmux popup. The popup opens at once and shows `Opening <lab>…` while a
 stopped session reopens its conversation, or the error if that fails. Alt+w
-closes the view, or first the diffview or micro window opened over it, and a
-session still starting carries on. Press Shift+Enter for the lab in a regular pane
+closes the view, or first the diffview or micro window opened over it (micro with
+unsaved changes takes a second press), and a session still starting carries on.
+Press Shift+Enter for the lab in a regular pane
 of its own instead: a new tmux window in Labania's session, named by the lab's number
 (`hlab-210`), which becomes current once the session is ready. If a pane already
 shows the lab, the key jumps to it as `g` does. The terminals send Shift+Enter as

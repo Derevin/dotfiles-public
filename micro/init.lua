@@ -51,6 +51,29 @@ function onSetActive(bp)
     recordSession(bp.Buf.AbsPath)
 end
 
+-- Alt+w (save-editor.sh) presses SaveAll and reads this report: how many panes
+-- still hold unsaved changes. Anything but 0 keeps micro open until a second
+-- press. A failed save leaves its buffer modified, as does a missing file name.
+function onSaveAll(bp)
+    local unsaved = 0
+    local tabs = micro.Tabs()
+    for i = 1, #tabs.List do
+        local panes = tabs.List[i].Panes
+        for j = 1, #panes do
+            local buf = panes[j].Buf
+            if buf ~= nil and buf:Modified() then -- nil in a terminal pane
+                unsaved = unsaved + 1
+            end
+        end
+    end
+    local f, err = os.Create(filepath.Join(config.ConfigDir, "save-report"))
+    if err ~= nil then
+        return -- no report: Alt+w keeps the pane open
+    end
+    f:WriteString(tostring(unsaved))
+    f:Close()
+end
+
 -- Telescope-style fuzzy finders: Ctrl-P = files, Ctrl-G = live grep.
 -- All fzf/rg logic lives in micro-fzf.sh; here we run it (micro suspends the
 -- screen so fzf owns the terminal), then open the selection.

@@ -18,10 +18,16 @@ and consult no key table. Use `-E` so the command's own quit key closes the popu
 own bindings, no prefix and no status bar. In a lab View, M-b/M-f/M-g open
 diffview and M-e opens micro in a second window. M-w saves the pane's editor and
 closes the pane, returning to the View or closing the popup when its last pane
-closes. For micro opened in a Coder lab, whose pane runs only `ssh`, `lab-popup`
-tags the pane `@remote_micro`; M-w then sends the save key and waits up to 2 s
-for the workspace to answer before closing; without an answer it still closes,
-and the main server shows "remote save not confirmed". Micro typed by hand in a
+closes. Micro has to report after the save key, within 2 s, that nothing is
+unsaved (`onSaveAll` in `micro/init.lua` writes `save-report` in its config
+directory). Otherwise the pane stays open with a message: "unsaved changes" for a
+failed save or a modified buffer with no file name, "save not confirmed" when no
+report came. A second M-w within 4 s closes without saving, even if a key has
+cleared the message; one in the first 0.3 s, pressed before it showed, does nothing. M-w in a main-server pane
+follows the same rule. For micro opened in a Coder lab, whose pane runs only
+`ssh`, `lab-popup` tags the pane `@remote_micro`; M-w then sends the save key and
+waits up to 2 s for the workspace to answer before closing; without an answer it
+still closes, and the main server shows "remote save not confirmed". Micro typed by hand in a
 Coder or Docker lab's shell is not saved. A tool that fails leaves its window
 open with the error until M-w. M-v enters copy mode. The server stays running
 between popups. New sessions inherit its first-start environment with client

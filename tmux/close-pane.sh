@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
 # Close pane with context-aware behavior (Alt+w).
 # 1. Zoomed  → unzoom
-# 2. Default → kill pane
+# 2. Default → save micro, then kill pane; the pane stays if the save is refused
 
 if [[ "${1:-}" == "--help" ]]; then
     echo "Close the current pane; a zoomed pane unzooms instead."
+    echo "A pane whose micro has unsaved changes stays open until a second call within 4 s."
     echo "Usage: close-pane.sh"
     exit 0
 fi
 
-ZOOMED=$(tmux display-message -p '#{window_zoomed_flag}')
+# Another client can change the active pane during the save, so name it throughout.
+PANE_ID=$(tmux display-message -p '#{pane_id}')
+ZOOMED=$(tmux display-message -p -t "$PANE_ID" '#{window_zoomed_flag}')
 
 # Zoomed → just unzoom
 if [[ "$ZOOMED" == "1" ]]; then
-    tmux resize-pane -Z
+    tmux resize-pane -Z -t "$PANE_ID"
     exit 0
 fi
 
 # Unclosable pane (e.g. overview originals) → no-op
-if [[ "$(tmux show-options -pv @unclosable 2>/dev/null)" == "1" ]]; then
+if [[ "$(tmux show-options -pv -t "$PANE_ID" @unclosable 2>/dev/null)" == "1" ]]; then
     exit 0
 fi
 
@@ -27,14 +30,14 @@ fi
 # kill-pane (the client has no signal proxying); lab-cleanup.sh SIGTERMs them by
 # their inherited LAB_PANE_ID tag. Detached so the pane closes instantly. The
 # lab itself is untouched — closing a pane is not a teardown.
-save-editor.sh
-LAB=$(tmux show-options -pv @lab 2>/dev/null)
+# Exit 0 on a refused save: run-shell would print a failure into the pane.
+save-editor.sh "$PANE_ID" || exit 0
+LAB=$(tmux show-options -pv -t "$PANE_ID" @lab 2>/dev/null)
 if [[ -n "$LAB" ]]; then
-    PANE_ID=$(tmux display-message -p '#{pane_id}')
-    CHECKOUT=$(tmux show-options -pv @lab_checkout 2>/dev/null)
+    CHECKOUT=$(tmux show-options -pv -t "$PANE_ID" @lab_checkout 2>/dev/null)
     SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
     if source "$SCRIPT_DIR/lab-view-lib.sh"; then
         lab_cleanup_pane "$LAB" "$PANE_ID" "$CHECKOUT"
     fi
 fi
-tmux kill-pane
+tmux kill-pane -t "$PANE_ID"
