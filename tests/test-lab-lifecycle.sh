@@ -1043,6 +1043,73 @@ ok "release from another project returns the pane to its own checkout" \
     "$(tmux display-message -pt "$pane" '#{pane_start_path}|#{@lab_checkout}')|$(cat "$HOME/cleanup")" \
     "$TMP/Widget||$TMP/Widget|WIDGET|$WT|$pane"
 
+open_cleanup_view() {
+    local view
+    view=$(tmux -S "$SOCKET" split-window -P -F '#{pane_id}' -t "$pane" 'bash --noprofile --norc -i') || return 1
+    tmux set-option -pt "$view" @lab "$1"
+    [ -z "$2" ] || tmux set-option -pt "$view" @lab_checkout "$2"
+    printf '%s\n' "$view"
+}
+cleanup_log() {
+    wait_for test -s "$HOME/cleanup"
+    cat "$HOME/cleanup" 2>/dev/null
+}
+finish_cleanup() {
+    # Keep the capture open until detached cleanup exits too.
+    local rc
+    rc=$("$@" 3>&1 >/dev/null; printf '%s' "$?")
+    return "$rc"
+}
+
+tmux set-environment -g PATH "$TMP/tag-only:$PATH"
+attach_replacing_widget() {
+    local old_lab=$1 project=$2 checkout=$3 new_lab=$4 view rc
+    view=$(open_cleanup_view "$old_lab" "$TMP/Widget")
+    rm -f "$HOME/cleanup"
+    LAB_PROJECT_OVERRIDE="$project" lab-attach.sh --pane "$view" "$new_lab" >/dev/null; rc=$?
+    ok "attach $checkout/$new_lab over Widget/$old_lab reaps the old lab" \
+        "$rc|$(pane_tags "$view")|$(cleanup_log)" \
+        "0|$new_lab|$TMP/$checkout|$TMP/Widget|widget|$old_lab|$view"
+    tmux kill-pane -t "$view"
+}
+attach_replacing_widget "$WT2" gadget Gadget "$GT"
+attach_replacing_widget "$WT" gadget Gadget "$GT"
+attach_replacing_widget "$WT" widget Widget "$WT2"
+
+ln -s "$TMP/Widget" "$TMP/Widget-alias"
+view=$(open_cleanup_view "$WT" "$TMP/Widget-alias")
+rm -f "$HOME/cleanup"
+LAB_PROJECT_OVERRIDE=widget finish_cleanup lab-attach.sh --pane "$view" "$WT"; rc=$?
+ok "reattaching the same lab through a checkout alias skips cleanup" \
+    "$rc|$(pane_tags "$view")|$(yn test -e "$HOME/cleanup")" "0|$WT|$TMP/Widget|n"
+tmux kill-pane -t "$view"
+tmux set-environment -g PATH "$PATH"
+
+for checkout in "$TMP/Widget" "" "$TMP/missing-checkout" "$TMP"; do
+    view=$(open_cleanup_view "$WT" "$checkout")
+    rm -f "$HOME/cleanup"
+    LAB_PROJECT_OVERRIDE=gadget finish_cleanup close-pane.sh; rc=$?
+    case "$checkout" in
+        "$TMP/Widget") reap=$(cleanup_log); expected="$TMP/Widget|widget|$WT|$view" ;;
+        "") reap=$(cleanup_log); expected="$TMP/Gadget|gadget|$WT|$view" ;;
+        *) reap=$(cat "$HOME/cleanup" 2>/dev/null); expected="" ;;
+    esac
+    ok "closing a lab pane with checkout '${checkout#"$TMP/"}' uses its own cleanup context" \
+        "$rc|$(tmux list-panes -t "$pane" -F '#{pane_id}')|$reap" "0|$pane|$expected"
+done
+
+mkdir "$TMP/broken-view"
+cp "$SCRIPT_DIR/../tmux/close-pane.sh" "$TMP/broken-view/"
+cat > "$TMP/broken-view/lab-view-lib.sh" <<'STUB'
+lab_cleanup_pane() { lab-cleanup.sh "$1" "$2"; }
+return 1
+STUB
+view=$(open_cleanup_view "$WT" "$TMP/Widget")
+rm -f "$HOME/cleanup"
+finish_cleanup "$TMP/broken-view/close-pane.sh"; rc=$?
+ok "closing still works when the view library fails to load" \
+    "$rc|$(tmux list-panes -t "$pane" -F '#{pane_id}')|$(yn test -e "$HOME/cleanup")" "0|$pane|n"
+
 show_widget
 before=$(tmux display-message -pt "$pane" '#{pane_pid}')
 claim=$(lab-claim.sh "$GT" 301 2>/dev/null)

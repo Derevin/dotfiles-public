@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Shared caller lookup for lab views. Source this file.
+# Shared functions for lab views. Source this file.
 
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-  echo "Define shared caller functions for lab views."
+  echo "Define shared functions for lab views."
   echo "Usage: source lab-view-lib.sh"
   exit 0
 fi
@@ -44,6 +44,19 @@ lab_pane_backend() {
   [ -n "$1" ] || return 0
   tmux show-options -pvt "$1" @backend 2>/dev/null || true
 }
+
+# lab_cleanup_pane <lab> <pane> <checkout> — detach cleanup in the tagged project.
+# An unresolvable checkout skips it: the bare name could reap another project's
+# namesake.
+lab_cleanup_pane() (
+  local project
+  if [ -n "$3" ]; then
+    cd -- "$3" 2>/dev/null || return 0
+    lab_project_from_cwd project || return 0
+    export LAB_PROJECT_OVERRIDE="$project"
+  fi
+  setsid lab-cleanup.sh "$1" "$2" </dev/null >/dev/null 2>&1 &
+)
 
 # lab_checkout_matches <a> <b> — an unknown (empty) checkout matches any.
 lab_checkout_matches() {

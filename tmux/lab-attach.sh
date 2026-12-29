@@ -56,8 +56,9 @@ fi
 # Reap whatever the pane was showing before: respawn-pane -k only SIGHUPs the
 # local docker-exec / coder-ssh client, orphaning everything behind it.
 PREV=$(tmux show-options -pvt "$PANE" @lab 2>/dev/null || true)
-if [ -n "$PREV" ] && [ "$PREV" != "$LAB" ]; then
-    setsid lab-cleanup.sh "$PREV" "$PANE" </dev/null >/dev/null 2>&1 &
+PREV_CHECKOUT=$(tmux show-options -pvt "$PANE" @lab_checkout 2>/dev/null || true)
+if [ -n "$PREV" ] && { [ "$PREV" != "$LAB" ] || ! lab_checkout_matches "$PREV_CHECKOUT" "$LAB_CHECKOUT"; }; then
+    lab_cleanup_pane "$PREV" "$PANE" "$PREV_CHECKOUT"
 fi
 
 # Host-side cwd of the pane process: popups (M-j, M-g) resolve the project

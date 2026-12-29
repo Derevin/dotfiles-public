@@ -31,6 +31,10 @@ save-editor.sh
 LAB=$(tmux show-options -pv @lab 2>/dev/null)
 if [[ -n "$LAB" ]]; then
     PANE_ID=$(tmux display-message -p '#{pane_id}')
-    setsid lab-cleanup.sh "$LAB" "$PANE_ID" </dev/null >/dev/null 2>&1 &
+    CHECKOUT=$(tmux show-options -pv @lab_checkout 2>/dev/null)
+    SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    if source "$SCRIPT_DIR/lab-view-lib.sh"; then
+        lab_cleanup_pane "$LAB" "$PANE_ID" "$CHECKOUT"
+    fi
 fi
 tmux kill-pane
