@@ -157,13 +157,15 @@ A started task leaves the list at once and returns if its start fails.
 Press `p` on a todo task to plan it. Press `v` to view the selected lab's session
 in a tmux popup. The popup opens at once and shows `Opening <lab>…` while a
 stopped session reopens its conversation, or the error if that fails. Alt+w
-closes the view, and a session still starting carries on. Press `d` on a lab to drop it. Press `g` to jump to a pane showing the
-selected lab, or see an error if no pane shows it.
+closes the view, and a session still starting carries on. Press `d` on a lab to
+drop it. The lab leaves the list at once and returns if the drop fails or a guard
+refuses it. The cursor takes the next lab, or the previous one at the end of the
+list. Press `g` to jump to a pane showing the selected lab, or see an error if no
+pane shows it.
 
 Actions overlap: no key waits for a running one, except that `v` opens one view
-at a time and none of a lab being dropped. The bottom line shows the newest
-action's progress or the latest result, and ` · N more running` counts the
-others still going. A success doesn't replace a failure shown there.
+at a time. The bottom line shows the newest action's progress or the latest
+result, and ` · N more running` counts the others still going. A success doesn't replace a failure shown there.
 When a guard refuses a drop, the bottom line asks whether to force it: `y`
 forces, `n` or Esc declines, and every other key keeps its usual job. Several
 refusals are asked one at a time, oldest first. With nothing running and no
