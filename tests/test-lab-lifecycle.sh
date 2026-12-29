@@ -1201,7 +1201,9 @@ task_file N263-keep-panes
 L=$(lab-new.sh docker 2>/dev/null)
 for view in "$pane" "$other"; do
     lab-attach.sh --pane "$view" "$L" >/dev/null
-    wait_for test -s "$TMP/docker-clients/widget-$L.${view#%}"
+    client="$TMP/docker-clients/widget-$L.${view#%}"
+    wait_for test -s "$client"
+    ok "lab-shell tags its Docker process with pane $view" "$(cut -d' ' -f2 "$client" 2>/dev/null)" "$view"
 done
 tmux set-option -pt "$other" remain-on-exit failed
 ok "docker popup receives the caller and runs at the bind-mounted checkout" \

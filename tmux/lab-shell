@@ -45,9 +45,9 @@ fi
 # stops routing recipes at a lab that is not there, and hand the pane a plain
 # host shell with the error sitting above the prompt.
 #
-# A bare inner command is the exception. That pane is a DISPATCH pane: its
-# remain-on-exit is what holds the error, and a shell there would neither run
-# the command nor ever close.
+# A bare inner command is the exception: a shell there would neither run the
+# command nor ever close. The caller holds the error on screen: a DISPATCH pane
+# by its remain-on-exit, a view popup (lab-view-popup.sh) by a prompt.
 degrade_or_exit() {
     echo "lab-shell: $1" >&2
     [ -z "$INNER_CMD" ] || [ "$INTERACTIVE_AFTER" -eq 1 ] || exit 1
@@ -96,8 +96,9 @@ if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ]; then
     tmux set-option -pt "$TMUX_PANE" @backend "$LAB_BACKEND" 2>/dev/null || true
 fi
 
-# Container busy-check uses LAB_PANE_ID — set to the tmux pane id when present.
-PANE_ID_FOR_CONTAINER="${TMUX_PANE:-}"
+# Busy checks use the pane id. Popup cleanup needs a tag from outside the
+# popup server, whose pane ids can match the main server's.
+PANE_ID_FOR_CONTAINER="${LAB_POPUP_TAG:-${TMUX_PANE:-}}"
 
 case "$LAB_BACKEND" in
     host)
@@ -125,8 +126,7 @@ case "$LAB_BACKEND" in
             || degrade_or_exit "cannot start container $CONTAINER" "$LAB_CHECKOUT"
 
         DOCKER_ENV=(-e "TERM=${TERM:-xterm-256color}")
-        # Propagate the multiplexer pane id so just.sh can detect busy
-        # panes by counting in-container processes that inherited it.
+        # just.sh and cleanup find in-container processes by this tag.
         if [ -n "$PANE_ID_FOR_CONTAINER" ]; then
             DOCKER_ENV+=(-e "LAB_PANE_ID=$PANE_ID_FOR_CONTAINER")
         fi
@@ -144,7 +144,7 @@ case "$LAB_BACKEND" in
         # Coder workspaces clone the repo at /workspace (set by coder_agent.dir).
         # cd there directly — no host-shape worktree symlink any more.
         EXT_ENV=""
-        [ -n "$PANE_ID_FOR_CONTAINER" ] && EXT_ENV="export LAB_PANE_ID='$PANE_ID_FOR_CONTAINER'; "
+        [ -n "$PANE_ID_FOR_CONTAINER" ] && EXT_ENV="export LAB_PANE_ID=$(lab_sq "$PANE_ID_FOR_CONTAINER"); "
         WORKDIR="/workspace"
         # coder ssh space-joins remote argv without re-quoting, so a bare
         # `bash -lc "<script>"` gets mangled — bash -lc grabs only the first

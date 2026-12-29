@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Claim an anonymous lab for a task and resume its conversation in every view.
+# Claim an anonymous lab for a task and resume its conversation in its panes
+# on the main server.
 #
 # Usage: lab-claim.sh <lab> <task-id>
 set -euo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-    echo "Claim an anonymous lab for a task and resume it in every pane showing it."
+    echo "Claim an anonymous lab for a task and resume it in its panes on the main server."
     echo "Usage: lab-claim.sh <lab> <task-id>"
     exit 0
 fi
@@ -28,7 +29,7 @@ lab_resolve "$OLD"
 PROJECT="$LAB_PROJECT"
 
 # Typed in the lab's own Claude, the claim would die with the session the rename
-# stops. A setsid copy is out of the stop's reach; it reattaches every view.
+# stops. A setsid copy is out of the stop's reach and can reattach the panes.
 # Its output goes nowhere, so a mistyped task id is caught here.
 if [ "$LAB_BACKEND" = host ] && lab_session_inside "$LAB_WORKTREE"; then
     lab_task_find "$PROJECT" "$ID" >/dev/null || exit 1

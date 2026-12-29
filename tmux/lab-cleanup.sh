@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kill the in-backend process tree left behind by a closing or released lab pane.
+# Kill the in-backend process tree left behind by a closing lab view.
 #
 # `tmux kill-pane` only SIGHUPs the LOCAL `docker exec` / `coder ssh` client.
 # That client has no signal proxying, so everything it started INSIDE the
@@ -13,14 +13,14 @@
 # Usage: lab-cleanup.sh <lab> <pane-id>
 #   lab:      a lab or legacy fixture; a host lab is a no-op (kill-pane reaps
 #             ordinary children itself)
-#   pane-id:  tmux pane id, e.g. %12  (matches LAB_PANE_ID set at launch)
+#   pane-id:  LAB_PANE_ID set at launch, e.g. %12 for a pane or a popup's tag
 #
 # Meant to be run detached — it sleeps through a SIGTERM grace period, so callers
 # background it (setsid … &) and the pane closes instantly.
 set -euo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-    echo "Kill the in-backend process tree of a closing or released lab pane (by LAB_PANE_ID)."
+    echo "Kill the in-backend process tree of a closing lab view (by LAB_PANE_ID)."
     echo "Usage: lab-cleanup.sh <lab> <pane-id>"
     exit 0
 fi

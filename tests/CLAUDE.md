@@ -34,3 +34,7 @@ code it covers.
 `diffview/tests/` stubs fzf: it proves which binds fzf is handed and what the
 subcommands print, not what a key does. A key whose action depends on the prompt is
 also driven through real fzf in `test-diffview-picker.sh`, in each prompt it acts in.
+
+A stand-in exits with the status the real command gives, checked by running it. A
+`tmux new-session` client exits 0 whatever its command returned; a stand-in that passes
+the command's status on keeps the test green while the script loses the failure.

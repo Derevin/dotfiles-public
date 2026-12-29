@@ -63,8 +63,8 @@ lab_checkout_matches() {
   [[ -z "$1" || -z "$2" || "$1" == "$2" || "$1" -ef "$2" ]]
 }
 
-# lab_panes_showing <lab> <checkout> — panes tagged with both. A pane without a
-# checkout tag matches by name.
+# lab_panes_showing <lab> <checkout> — main-server panes tagged with both.
+# A pane without a checkout tag matches by name.
 lab_panes_showing() {
   local pane lab checkout
   command -v tmux >/dev/null 2>&1 || return 0

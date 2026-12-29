@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Release every view of a lab and destroy it after checking for work it holds.
+# Release a lab's panes on the main server and destroy the lab after checking
+# for work it holds.
 #
 # --finished drops only a lab whose task is done or canceled.
 #
@@ -10,7 +11,7 @@
 set -euo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-    echo "Release every pane showing a lab, then destroy its worktree and container or workspace."
+    echo "Release the lab's panes on the main server, then destroy its worktree and container or workspace."
     echo "Usage: lab-drop.sh [--force | --finished] [--check] <lab>"
     exit 0
 fi
