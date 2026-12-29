@@ -54,7 +54,7 @@ unset TMUX TMUX_PANE LAB_PROJECT_OVERRIDE
 #
 # The stub provisioner makes a file per container or workspace.
 # CODER_LIST overrides the workspace listing for fixtures with build status.
-mkdir -p "$TMP/bin" "$TMP/containers" "$TMP/workspaces" "$TMP/docker-clients"
+mkdir -p "$TMP/bin" "$TMP/containers" "$TMP/workspaces" "$TMP/docker-clients" "$TMP/docker-home"
 for stub in docker coder uv; do
     printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >> "%s/stub.log"\n' \
         "$stub" "$TMP" > "$TMP/bin/$stub"
@@ -88,6 +88,12 @@ case "$1 $2" in
         [ -f "$3" ] && [ -n "${pane:-}" ] || exit 1
         printf '%s %s\n' "$$" "$pane" > "../docker-clients/$3.${pane#%}"
         cd "$2" && exec bash --noprofile --norc -i ;;
+    "exec -i")
+        shift 2
+        while [ "$1" = -e ]; do shift 2; done
+        [ "$1" = -w ] && [ -f "$3" ] || exit 1
+        backend_home="$PWD/../docker-home"
+        cd "$2" && shift 3 && exec env -u CLAUDE_CONFIG_DIR HOME="$backend_home" "$@" ;;
     start\ *) [ -f "$2" ] ;;
     *) exit 1 ;;
 esac
@@ -120,6 +126,7 @@ export PATH="$TMP/bin:$PATH"
 # would be asked about the real daemon. A session is started by hand where a
 # view would attach one.
 mkdir -p "$TMP/claude"
+stub_chrt "$TMP/bin"
 ln -s "$SCRIPT_DIR/claude-stub.sh" "$TMP/bin/claude"
 export CLAUDE_STUB_DIR="$TMP/claude" LAB_SESSION_WAIT=1
 start_session() { (cd "$TMP/Widget-$1" && claude --bg --name "$1" >/dev/null); }
@@ -519,6 +526,9 @@ q -C "$TMP/tasks" commit -m add-242
 q -C "$TMP/tasks" push
 L=$(lab-new.sh host 2>/dev/null)
 start_session "$L"
+refusal=$(TEST_POLICY=SCHED_IDLE lab-claim.sh "$L" 242 2>&1); rc=$?
+ok "an idle-class claim refuses before it stops the session or moves the worktree" \
+    "$rc|$(grep -c 'IDLE_RUN=0 <command>' <<<"$refusal")|$(session_state "$L")|$([ -d "$TMP/Widget-$L" ] && echo y)" "1|1|working|y"
 WORKER_KILLABLE=true WORKER_LINGER=30 setsid "$TMP/worker.sh" "$TMP/Widget-$L" "$TMP/claim.out" \
     lab-claim.sh "$L" 242 </dev/null >/dev/null 2>&1 &
 WPID=$!
@@ -886,6 +896,9 @@ mkdir -p "$OLDER"; echo older > "$OLDER/old.jsonl"
 touch -d '2020-01-01' "$OLDER"
 touch "$PROJ_NEW"
 
+refusal=$(TEST_POLICY=SCHED_IDLE TMUX_PANE=%9 lab-reconstruct.sh 238 2>&1 >/dev/null); rc=$?
+ok "an idle-class reconstruct refuses before it makes the lab" \
+    "$rc|$(grep -c 'IDLE_RUN=0 <command>' <<<"$refusal")|$([ -d "$TMP/Widget-$NEW" ] && echo y)" "1|1|"
 TMUX_PANE=%9 lab-reconstruct.sh 238 >/dev/null 2>&1
 ok "reconstruct recreates the worktree at the recovered name" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
 ok "reconstruct resumes the conversation in it" "$(cat "$TMP/attach.log")" "--pane %9 $NEW --continue"

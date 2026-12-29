@@ -28,6 +28,9 @@ fi
 lab_resolve "$OLD"
 PROJECT="$LAB_PROJECT"
 
+# The reattach at the end launches a session. By then the old one is stopped.
+if [ "$LAB_BACKEND" = host ]; then lab_refuse_idle_launch || exit 1; fi
+
 # Typed in the lab's own Claude, the claim would die with the session the rename
 # stops. A setsid copy is out of the stop's reach and can reattach the panes.
 # Its output goes nowhere, so a mistyped task id is caught here.

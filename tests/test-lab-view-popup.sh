@@ -19,6 +19,7 @@ export CLAUDE_STUB_DIR="$HOME" LAB_CONF="$TMP/lab.conf" LAB_TASKS_ROOT="$TMP/tas
 export LAB_SESSION_WAIT=1
 unset TMUX TMUX_PANE LAB_PROJECT_OVERRIDE
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$TMUX_TMPDIR" "$TMP"/{bin,Alpha,Beta,workspace}
+stub_chrt "$TMP/bin"
 mkdir -p "$TMP"/{Alpha-hlab-tmp1,Alpha-hlab-tmp2,alpha-dlab-tmp1,beta-dlab-tmp1,coder}
 export PATH="$TMP/bin:$SCRIPT_DIR/../scripts:$SCRIPT_DIR/../tmux:/usr/bin:/bin"
 cat > "$LAB_CONF" <<CONF

@@ -470,11 +470,11 @@ ok "Stop drops records once the store checkout is gone" \
 settings="$SCRIPT_DIR/../claude/settings.json"
 ok "Claude wires fork-registry to every PostToolUse event" \
     "$(jq 'any(.hooks.PostToolUse[]?; .matcher == "" and
-        any(.hooks[]?; .command == "~/.local/bin/fork-registry.sh"))' "$settings")" true
+        any(.hooks[]?; .command == "IDLE_RUN=0 ~/.local/bin/fork-registry.sh"))' "$settings")" true
 ok "Claude wires context-stop to PostToolUse for Edit and Write" \
     "$(jq 'any(.hooks.PostToolUse[]?; .matcher == "^(Edit|Write)$" and
-        any(.hooks[]?; .command == "~/.local/bin/context-stop.sh"))' "$settings")" true
+        any(.hooks[]?; .command == "IDLE_RUN=0 ~/.local/bin/context-stop.sh"))' "$settings")" true
 ok "Claude wires context-stop to Stop" \
-    "$(jq 'any(.hooks.Stop[]?.hooks[]?; .command == "~/.local/bin/context-stop.sh")' "$settings")" true
+    "$(jq 'any(.hooks.Stop[]?.hooks[]?; .command == "IDLE_RUN=0 ~/.local/bin/context-stop.sh")' "$settings")" true
 
 report

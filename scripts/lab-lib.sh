@@ -795,6 +795,29 @@ lab_session_docker_isolated() {
   '
 }
 
+# lab_session_ensure_idle_run <lab> — settings that name idle-run.sh without it on
+# PATH make every Bash call exit 127. A lab can see them through its symlink before
+# its installer runs, so link the script there, or fail the launch.
+lab_session_ensure_idle_run() {
+  lab_session_run "$1" bash -c '
+    command -v idle-run.sh >/dev/null && exit 0
+    settings=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json
+    [ -f "$settings" ] || exit 0
+    if grep -Eq "\"CLAUDE_CODE_SHELL_PREFIX\"[[:space:]]*:[[:space:]]*\"idle-run\.sh\"" "$settings"; then
+      target=$HOME/.local/bin/idle-run.sh
+      if settings=$(readlink -f "$settings") && [ -x "${settings%/*}/idle-run.sh" ] &&
+        mkdir -p "$HOME/.local/bin" &&
+        { ln -sT "${settings%/*}/idle-run.sh" "$target" 2>/dev/null || [ -x "$target" ]; }; then
+        exit 0
+      fi
+      printf "lab: idle-run.sh is missing in %s. Run the dotfiles installer in that lab.\n" "$1" >&2
+      exit 1
+    else
+      [ "$?" -eq 1 ]
+    fi
+  ' _ "$1"
+}
+
 # One daemon serves every lab on its backend. Settings carry the lab's .envrc
 # and override the identity inherited from the daemon.
 lab_session_settings() {
@@ -888,6 +911,17 @@ lab_session_inside() {
   return 1
 }
 
+# lab_refuse_idle_launch — fail from a SCHED_IDLE shell: a Claude daemon started
+# there keeps that class for life. Scripts that change a host lab before they
+# launch in it call this first.
+lab_refuse_idle_launch() {
+  local out
+  out=$(LC_ALL=C chrt -p "$$" 2>/dev/null) || return 0
+  [[ $out == *'scheduling policy: SCHED_IDLE'* ]] || return 0
+  echo 'lab: starting a Claude daemon here would make it idle-class. Rerun the whole command as IDLE_RUN=0 <command>.' >&2
+  return 1
+}
+
 # lab_session_settle <worktree> <label> [claude-arg...] — find or start a lab's
 # session and print its short id, for a view to attach to. Under a per-worktree
 # lock, so two views attaching at once cannot both launch.
@@ -902,6 +936,9 @@ lab_session_inside() {
 # on with the prompt. Its session is stopped first if it sits idle; with none in
 # the roster a copy takes the prompt. Fails when that session is not idle or
 # another one of the lab runs, so a zero exit means the prompt was delivered.
+#
+# On the host it refuses to launch from a SCHED_IDLE shell, before stopping
+# anything. --continue still returns a running session there.
 lab_session_settle() {
   local wt=$1 label=$2
   shift 2
@@ -927,6 +964,7 @@ lab_session_open() {
     lab_container_up "$LAB_CONTAINER" \
       || { echo "lab: cannot start container $LAB_CONTAINER" >&2; return 1; }
   fi
+  if [ "$LAB_BACKEND" != host ]; then lab_session_ensure_idle_run "$lab" || return 1; fi
   label=$(lab_head "$lab")
   if [ "$LAB_BACKEND" = host ]; then
     lab_session_settle "$LAB_WORKTREE" "$label" "$@"
@@ -996,7 +1034,6 @@ lab_session_settle_locked() {
     out=$(lab_session_run "$lab" bash -c "$(declare -f lab_claude_project_dir)"'
       [ ! -f "$(lab_claude_project_dir "$PWD")/$1.jsonl" ] || echo found' _ "$tell") || return 1
     [ -n "$out" ] || { echo "lab: conversation $tell is gone" >&2; return 1; }
-    lab_session_stop "$wt" "$lab" || return 1
     opts=(--recorded-effort)
     a=$(jq -r --arg sid "$tell" 'select(.sessionId == $sid) | .id' <<<"$rows") || return 1
     if [ -n "$a" ]; then args=(--resume "$tell" "${args[@]}"); else args=(--continue "${args[@]}"); fi
@@ -1017,11 +1054,13 @@ lab_session_settle_locked() {
     fi
     opts=(--recorded-effort)
     if [ "$id" = --continue ]; then args+=(--continue); id=""; fi
-  else
-    if [ -z "$lab" ] && lab_session_inside "$wt"; then
-      echo "lab: runs inside the Claude session of $wt, which a fresh start stops — run it from another shell" >&2
-      return 1
-    fi
+  elif [ -z "$lab" ] && lab_session_inside "$wt"; then
+    echo "lab: runs inside the Claude session of $wt, which a fresh start stops — run it from another shell" >&2
+    return 1
+  fi
+
+  if [ -z "$lab" ]; then lab_refuse_idle_launch || return 1; fi
+  if [ -n "$tell" ] || [ "$resume" = 0 ]; then
     lab_session_stop "$wt" "$lab" || return 1
   fi
 

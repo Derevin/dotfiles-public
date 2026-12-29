@@ -17,6 +17,59 @@ match per-segment — a prompt on a pipeline may be gating a sibling segment
 need a session restart; hook *script* edits apply immediately, but a new
 *command* file takes a minute to register.
 
+## Shell scheduling
+
+`CLAUDE_CODE_SHELL_PREFIX` wraps Bash tool calls, shell-form hooks, the status
+line and stdio MCP server startup. `idle-run.sh` runs the command and its
+children at `SCHED_IDLE` when `chrt` can set it. Sustained normal-class load,
+such as a build started in a pane, can nearly stall agent commands.
+
+Claude Code takes a prefix path literally, with no `~` or `$HOME` expansion.
+An argument-carrying prefix breaks stdio MCP startup. The bare name
+`idle-run.sh` resolves through `PATH`. The installer links it in
+`~/.local/bin`. Bash calls exit 127 wherever these settings load without the
+script on `PATH`.
+
+Add `IDLE_RUN=0` before a command to keep the session's CPU class. The wrapper
+looks for the literal `IDLE_RUN=0 ` anywhere in the assembled line because
+Claude adds shell setup before the command. The configured hooks opt out so
+the five-second gate guard can finish. `/continue-labs` opts out on reopen, and
+host lab launches, claims and rebuilds from an idle-class shell refuse and
+print the rerun.
+
+On WSL2, a nice-5 probe did a few milliseconds of CPU work, slept 20 ms, and
+read runqueue wait from `/proc/self/schedstat`. Each condition ran for five
+seconds. The two loaded conditions alternated order across rounds, with 36
+busy loops through `idle-run.sh` or at nice 10. Times are in milliseconds.
+
+| Round (starting load) | Load beside probe | Mean wait | p99 wait | On-CPU p50 | Wall p50 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 (0.50) | None | 0.000 | 0.008 | 3.454 | 3.496 |
+| | Idle | 0.597 | 9.162 | 4.061 | 4.164 |
+| | Nice 10 | 4.241 | 19.277 | 4.040 | 5.315 |
+| 2 (2.85) | None | 0.003 | 0.056 | 3.594 | 3.607 |
+| | Nice 10 | 4.539 | 21.625 | 3.990 | 5.161 |
+| | Idle | 0.612 | 6.242 | 4.172 | 4.389 |
+| 3 (2.95) | None | 0.031 | 0.027 | 3.643 | 3.631 |
+| | Idle | 0.411 | 7.027 | 3.889 | 3.938 |
+| | Nice 10 | 4.041 | 13.618 | 3.938 | 4.710 |
+
+Idle load cost 10–14% as much mean wait as nice-10 load in these rounds. A
+separate diagnostic run measured about 4× the on-CPU time with 36 busy loops
+of either class. CPU contention can still slow the work itself.
+
+With `RLIMIT_NICE=0`, leaving `SCHED_IDLE` requires privilege. A daemon started
+from an idle-class shell keeps that class for its lifetime. An sccache server
+started before the prefix applied stays normal-class; `sccache --stop-server`
+lets the next agent build restart it idle-class. For Claude, check
+`ps -eo pid=,cls=,args= | grep '[d]aemon run'`. `IDL` is idle-class, `TS` normal.
+To recover an idle-class Claude daemon, stop its sessions so it exits, then
+start a lab from a pane.
+
+The unprivileged way out is `systemd-run --user` without `--scope`: the user
+manager starts the service at `SCHED_OTHER`. Running Claude sessions pick up the
+prefix when restarted.
+
 ## Fork recovery
 
 `context: fork` commands run as subagents, so a fork that dies leaves its edits in

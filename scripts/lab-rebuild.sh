@@ -120,6 +120,9 @@ ENCCK=$(lab_claude_project_dir "$LAB_CHECKOUT"); ENCCK=${ENCCK##*/}
 NAME=${STRANDED[0]##*/}; NAME=${NAME#"${ENCCK}-"}
 [[ "$NAME" =~ ^${LETTER}lab-${ID}(-.+)?$ ]] || { echo "lab-rebuild: ${STRANDED[0]} does not decode to a task-$ID lab name" >&2; exit 1; }
 
+# Checked before the lab exists: a rerun would be refused for holding the task.
+if [ "$BACKEND" = host ]; then lab_refuse_idle_launch || exit 1; fi
+
 # Provision the backend at that exact name.
 lab_provision "$BACKEND" "$NAME" || exit 1
 

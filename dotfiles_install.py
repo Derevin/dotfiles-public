@@ -32,6 +32,7 @@ COMMON = [
     # Codex reads AGENTS.md, not CLAUDE.md: the same global rules reach it.
     ("claude/CLAUDE.md", ".codex/AGENTS.md"),
     ("claude/keybindings.json", ".claude/keybindings.json"),
+    ("claude/idle-run.sh", ".local/bin/idle-run.sh"),
     ("claude/settings.json", ".claude/settings.json"),
     ("claude/statusline.sh", ".claude/statusline.sh"),
     ("claude/skills/grill-me-with-docs", ".claude/skills/grill-me-with-docs"),

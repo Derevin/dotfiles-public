@@ -71,6 +71,10 @@ outliving any pane that shows it.
   and the `-bg` recipes do it for several tasks at once. `attach` gets you there
   later; rerunning a task recipe on that lab would restart its session instead.
   A container without the private mounts below can't run detached.
+  A host launch, claim or rebuild from `SCHED_IDLE` refuses and prints the `IDLE_RUN=0` rerun.
+- Docker and Coder launches put `~/.local/bin` on the daemon's `PATH`. If
+  the lab sees the shell prefix in its settings before its installer runs,
+  the launch links `idle-run.sh` from beside the settings file's target.
 - Docker labs need private mounts at `~/.claude/{daemon,jobs,sessions}` to
   isolate their session roster from the host. A container missing any mount
   uses a pane-owned Claude with agent view disabled. Releasing that pane stops
@@ -85,9 +89,9 @@ outliving any pane that shows it.
   `lab-stalled.sh` lists; those don't hold the shutdown back. Coder labs aren't
   watched.
 - `/continue-labs` gets labs working again after the PC was off, without opening
-  a pane. `lab-stalled.sh --reopen` reopens each session that died mid-work, and
-  those continue, along with the ones already reopened that had no turn since. It
-  only names a lab that sits idle mid-work, which may be between steps of a loop,
+  a pane. `IDLE_RUN=0 lab-stalled.sh --reopen` reopens each session that died
+  mid-work. Those continue, as do already-reopened labs with no turn since. It only
+  names a lab that sits idle mid-work, which may be between steps of a loop,
   and one that died with no record of what it was doing. A session that waits for
   you is not listed: one that died that way, or one whose turn you stopped, until
   you prompt it again.

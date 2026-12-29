@@ -53,6 +53,7 @@ export HOME="$TMP/home"
 mkdir -p "$HOME"
 
 mkdir -p "$TMP/bin" "$TMP/claude"
+stub_chrt "$TMP/bin"
 # A host lab's attach starts the lab's background session and types only the
 # attach into the pane; the stub keeps the roster that ties the two together.
 export CLAUDE_STUB_DIR="$TMP/claude" CLAUDE_STUB_LOG="$TMP/claude.log"

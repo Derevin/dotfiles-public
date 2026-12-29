@@ -38,6 +38,7 @@ if [ "$1" = respawn ]; then cat >/dev/null; fi
 if [ "$1" = respawn ] && [ "$2" = id-broken ]; then printf 'no such\nconversation\n' >&2; exit 1; fi
 exec "$CLAUDE_STUB" "$@"
 STUB
+stub_chrt "$TMP/bin"
 printf '#!/usr/bin/env bash\necho "$*" >> "$FIXTURE/tmux.log"\nexit 1\n' > "$TMP/bin/tmux"
 
 # box <container-or-workspace> <workdir> <cmd...> — run it in there, with what a
@@ -386,8 +387,19 @@ reset
 dead Widget-hlab-001-same one; turn one 09:00 working
 transcript Widget-hlab-001-same sid-one
 roster
-stalled --reopen
-ok "reopen: exit 0 when every lab came back" "$RC|$(cut -f4 <<<"$OUT")|$ERR" "0|id-one|"
+printf '%s\n' '{"env":{"CLAUDE_CODE_SHELL_PREFIX":"idle-run.sh"}}' > "$HOME/.claude/settings.json"
+# A PATH without an installed idle-run.sh, whatever this machine has.
+PATH="$TMP/bin:$SCRIPT_DIR/../scripts:$SCRIPT_DIR/../tmux:/usr/bin:/bin" stalled --reopen
+ok "host reopen leaves prefix installation to the host installer" "$RC|$(cut -f4 <<<"$OUT")|$ERR" "0|id-one|"
+
+reset
+dead Widget-hlab-001-same one; turn one 09:00 working
+transcript Widget-hlab-001-same sid-one
+roster
+TEST_POLICY=SCHED_IDLE stalled --reopen
+ok "idle-class host reopen refuses to start Claude and shows the rerun" \
+    "$RC|$OUT|$ERR|$(cat "$CLAUDE_STUB_DIR/claude.log")" \
+    '1||Widget-hlab-001-same: lab: starting a Claude daemon here would make it idle-class. Rerun the whole command as IDLE_RUN=0 <command>.|'
 
 reset
 dead Widget-hlab-001-same one; turn one 09:00 working
@@ -567,7 +579,7 @@ ok "workspaces: the running ones by the same rules, the others named as not chec
     line reopened Widget-clab-002-reopened name-reopened id-reopened - ''
     line died Widget-clab-003-forgotten Widget-clab-003-forgotten - - ''
     line unchecked Widget-clab-005-off - - - 'its workspace is stopped')"
-stalled --reopen
+TEST_POLICY=SCHED_IDLE stalled --reopen
 ok "a workspace that is not running, or no lab's, is never connected to" \
     "$(grep -c 'clab-005\|somebody' "$BOXES/ssh.log")" 0
 ok "Coder: each stalled lab is told as part of the reopen" "$RC|$ERR|$(cut -f1,2,5 <<<"$OUT")" "0||$(
@@ -645,7 +657,7 @@ row Widget-dlab-004-attached attached 1 busy working 10:59
 printf '%s\n' "${ROWS[@]}" | jq -s . > "$BOXES/widget-dlab-004-attached/on-start"
 ROWS=()
 stopped dlab-005-cut prompt tool
-stalled --reopen
+TEST_POLICY=SCHED_IDLE stalled --reopen
 ok "docker: a failure is one stderr line with its reason, after which the rest still run" \
     "$RC|$(cut -f1,2,5 <<<"$OUT")|$ERR" "1|$(line died Widget-dlab-005-cut told)|$(cat <<'REASONS'
 Widget-dlab-001-no-mounts: lab: its container has no private session mounts, so its Claude needs a pane: attach to it by hand
@@ -687,9 +699,9 @@ for listing in "" "not json" '{"message": "x"}'; do
         "$RC|$(grep -c '^coder: ' <<<"$ERR")" "1|1"
 done
 
-# A PATH without docker and coder, whatever this machine has.
+# A PATH without docker, coder or chrt, whatever this machine has.
 mkdir "$TMP/sys"
-for cmd in bash cat date dirname env find flock git grep head jq mktemp rm sed tail timeout tr; do
+for cmd in bash cat date dirname env find flock git grep head jq mktemp mv rm sed tail timeout tr; do
     ln -s "$(command -v "$cmd")" "$TMP/sys/$cmd"
 done
 ln -s "$TMP/bin/claude" "$TMP/sys/claude"
@@ -701,6 +713,9 @@ sed -i '/PREFIX/d' "$TMP/lab-no-prefix.conf"
 echo '[]' > "$BOXES/workspaces.json"
 LAB_CONF="$TMP/lab-no-prefix.conf" stalled
 ok "no project with docker or Coder labs: neither is asked" "$RC|$ERR" "0|"
+transcript Widget-hlab-001-same sid-one
+PATH="$TMP/sys:$SCRIPT_DIR/../scripts:$SCRIPT_DIR/../tmux" stalled --reopen
+ok "a host lab can reopen without chrt" "$RC|$ERR|$(cat "$CLAUDE_STUB_DIR/claude.log")" "0||respawn|id-one"
 
 # --- status -------------------------------------------------------------------
 

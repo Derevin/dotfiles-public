@@ -225,6 +225,6 @@ ok "--gate-files lists the gate files" "$("$GG" --gate-files | LC_ALL=C sort | t
 ok "Claude runs the hook before Bash, Edit and Write" \
     "$(jq -r '[.hooks.PreToolUse[] | .matcher + "=" + (.hooks[] | "\(.command) \(.timeout)")] | join("|")' \
         "$SCRIPT_DIR/../claude/settings.json")" \
-    'Bash=~/.local/bin/gate-guard.sh 5|Edit|Write=~/.local/bin/gate-guard.sh 5'
+    'Bash=IDLE_RUN=0 ~/.local/bin/gate-guard.sh 5|Edit|Write=IDLE_RUN=0 ~/.local/bin/gate-guard.sh 5'
 
 report

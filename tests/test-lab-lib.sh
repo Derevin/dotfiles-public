@@ -513,6 +513,7 @@ ok "scan reports backend, id and slug for each dir" \
 # The stub keeps a roster the way the daemon does, so lookup, launch and stop
 # run without a real Claude.
 mkdir -p "$TMP/bin" "$TMP/stub"
+stub_chrt "$TMP/bin"
 ln -s "$SCRIPT_DIR/claude-stub.sh" "$TMP/bin/claude"
 export PATH="$TMP/bin:$PATH" CLAUDE_STUB_DIR="$TMP/stub"
 SH="$TMP/session-home"
@@ -546,9 +547,15 @@ ok "the launch runs without the pane variables" "$(row "$S1" '.leaked | tojson')
 ok "the session's env carries the label and no pane" "$(row "$S1" '.settings.env | tojson')" \
     '{"CLAUDE_LABEL":"x","TMUX":"","TMUX_PANE":"","LAB_PANE_ID":"","JUST_CALLER_PANE":""}'
 
-ok "resume takes the running session" "$(settle --continue)" "${S1:-no session}"
+ok "resume from an idle shell takes the running session" "$(TEST_POLICY=SCHED_IDLE settle --continue)" "${S1:-no session}"
 ok "resume starts no second session" \
     "$(jq --arg cwd "$SW" '[.[] | select(.cwd == $cwd and .kind == "background")] | length' "$CLAUDE_STUB_DIR/roster.json")" 1
+
+before=$(cat "$LOGF")
+refusal=$(TEST_POLICY=SCHED_IDLE settle 2>&1); rc=$?
+ok "idle-class fresh start refuses without stopping or replacing the running session" \
+    "$rc|$refusal|$(running_in "$SW")|$(cat "$LOGF")" \
+    "1|lab: starting a Claude daemon here would make it idle-class. Rerun the whole command as IDLE_RUN=0 <command>.|$S1|$before"
 
 S2=$(settle)
 ok "a fresh start stops the running session" "$(row "$S1" .state)" stopped

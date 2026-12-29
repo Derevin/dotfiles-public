@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 Get every **stalled lab** working again after the PC was off, on the host, in docker or in a Coder workspace, so that its session is already underway when the user attaches. Invoking this is the go-ahead: ask for no confirmation, and open no pane. A lab whose turn the user stopped waits for them, so it is not stalled and the script does not list it: leave it alone.
 
-1. **Reopen.** Run `lab-stalled.sh --reopen` once, with a 10-minute timeout. Each stdout line is one lab, tab-separated: kind, lab, session name, short id, told, what it was doing. An `unchecked` line is a Coder workspace that is not running. By exit status:
+1. **Reopen.** Run `IDLE_RUN=0 lab-stalled.sh --reopen` once, with a 10-minute timeout. Each stdout line is one lab, tab-separated: kind, lab, session name, short id, told, what it was doing. An `unchecked` line is a Coder workspace that is not running. By exit status:
    - `0`: go on. With no line on stdout but `unchecked` ones, say "No stalled labs", name those as not checked, and end.
    - `1`: each stderr line is a lab that could not be checked or reopened, or `docker` or `coder` as a whole, with the reason. Go on with the stdout lines.
    - anything else: show stderr as the failure and end, with nothing sent.

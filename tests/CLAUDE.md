@@ -56,3 +56,9 @@ also driven through real fzf in `test-diffview-picker.sh`, in each prompt it act
 A stand-in exits with the status the real command gives, checked by running it. A
 `tmux new-session` client exits 0 whatever its command returned; a stand-in that passes
 the command's status on keeps the test green while the script loses the failure.
+
+A case for code that parses a file this repo ships feeds it the shipped file, linked or
+copied: a hand-written one stays green when the shipped format or value stops matching.
+
+A case that needs a command to be missing pins `PATH` for that run. The inherited one
+holds `~/.local/bin`, so once the installer links the command the case can't fail.

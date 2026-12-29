@@ -28,7 +28,7 @@ export FIXTURE=$TMP CLAUDE_STUB="$SCRIPT_DIR/claude-stub.sh"
 export XDG_RUNTIME_DIR="$TMP/run" LAB_SESSION_WAIT=1
 export LAB_CONF="$TMP/lab.conf" LAB_TASKS_ROOT="$TMP/tasks" LAB_PROJECT_OVERRIDE=widget
 export TEST_HOST_PATH=$PATH HOME="$TMP/host"
-unset TMUX TMUX_PANE
+unset TMUX TMUX_PANE CLAUDE_CONFIG_DIR
 mkdir -p "$TMP"/{run,bin,backend-bin,host,checkout,checkout-dlab-tmp1,workspace} "$TMP/tasks/widget/active"
 export PATH="$TMP/bin:$SCRIPT_DIR/../scripts:$SCRIPT_DIR/../tmux:$PATH"
 
@@ -52,17 +52,27 @@ cat > "$TMP/bin/backend" <<'STUB'
 backend=$1 workdir=$2
 shift 2
 export HOME="$FIXTURE/$backend" PATH="$FIXTURE/backend-bin"
+if [ "$backend" = coder ]; then export CLAUDE_CONFIG_DIR="$HOME/custom claude"; fi
 export CLAUDE_STUB_DIR="$HOME" CLAUDE_STUB_LOG="$HOME/claude.log"
 cd "$workdir" && exec "$@"
 STUB
 
 cat > "$TMP/backend-bin/claude" <<'STUB'
 #!/usr/bin/env bash
+if [[ " $* " == *' --bg '* || ${1:-} == respawn ]]; then
+    command -v idle-run.sh > "$HOME/prefix-at-launch"
+fi
 PATH=$TEST_HOST_PATH exec "$CLAUDE_STUB" "$@"
 STUB
 cat > "$TMP/backend-bin/mountpoint" <<'STUB'
 #!/usr/bin/env bash
 [ -f "$HOME/mount-${2##*/}" ]
+STUB
+export REAL_LN=$(command -v ln)
+cat > "$TMP/backend-bin/ln" <<'STUB'
+#!/usr/bin/env bash
+if [ "${TEST_PREFIX_RACE:-}" = 1 ]; then "$REAL_LN" "$@" || exit 1; fi
+exec "$REAL_LN" "$@"
 STUB
 
 cat > "$TMP/bin/docker" <<'STUB'
@@ -111,10 +121,14 @@ STUB
 
 chmod +x "$TMP/bin/"* "$TMP/backend-bin/"*
 # The backend has neither jq nor direnv. Claude's test stub alone can use host jq.
-for cmd in bash cat env grep seq sleep; do
+for cmd in bash cat env grep mkdir readlink seq sleep; do
     ln -s "$(command -v "$cmd")" "$TMP/backend-bin/$cmd"
 done
 mkdir -p "$TMP"/{docker,coder}
+mkdir -p "$TMP/docker/.claude" "$TMP/coder/custom claude"
+SHIPPED=$(cd "$SCRIPT_DIR/../claude" && pwd -P)
+ln -s "$SHIPPED/settings.json" "$TMP/docker/.claude/settings.json"
+ln -s "$SHIPPED/settings.json" "$TMP/coder/custom claude/settings.json"
 printf 'widget-clab-tmp1\n' > "$TMP/coder/name"
 cd "$TMP/checkout" || exit 1
 
@@ -133,6 +147,9 @@ case "$(keys)" in
 esac
 ok "legacy Docker launch disables the supervisor and skips the roster" \
     "$legacy|$([ ! -e "$TMP/docker/roster.json" ] && echo untouched)" "pane-owned|untouched"
+ok "legacy Docker gets the prefix before its pane-owned launch" \
+    "$(readlink "$TMP/docker/.local/bin/idle-run.sh")" "$SHIPPED/idle-run.sh"
+rm -f "$TMP/docker/.local/bin/idle-run.sh"
 
 # A restart can leave transcripts without any roster. Put the effort and
 # transcript only in the backend, where the launched command must expand PWD.
@@ -142,11 +159,13 @@ DPROJ=$(HOME="$TMP/docker" lab_claude_project_dir "$DWT")
 mkdir -p "$DPROJ"
 touch "$DPROJ/existing.jsonl" "$DWT/.envrc"
 echo medium > "$DPROJ/.effort"
-attach dlab-tmp1 --continue
+TEST_PREFIX_RACE=1 attach dlab-tmp1 --continue
 DID=$(row docker .id)
 ok "Docker resumes a transcript with no roster at the backend effort" \
     "$(row docker '.cwd + "|" + (.args | join(" "))')|$(keys)" \
     "$DWT|--effort medium --continue|stty rows 20 cols 80; claude attach $DID"
+ok "Docker can resolve the prefix when launching the daemon" \
+    "$(cat "$TMP/docker/prefix-at-launch")" "$TMP/docker/.local/bin/idle-run.sh"
 attach dlab-tmp1 --continue
 ok "a second Docker view reuses the backend session" \
     "$(jq length "$TMP/docker/roster.json" 2>/dev/null)|$(keys)" "1|stty rows 20 cols 80; claude attach $DID"
@@ -168,6 +187,8 @@ touch "$CPROJ/$(row coder .sessionId).jsonl"
 ok "Coder launches at the workspace cwd and attaches in its pane" \
     "$(row coder '.cwd + "|" + .name + "|" + (.args | last)')|$(keys)" \
     "$TMP/workspace|checkout-clab-tmp1|prompt with 'quotes'|stty rows 20 cols 80; claude attach $CID"
+ok "Coder can resolve the prefix when launching the daemon" \
+    "$(cat "$TMP/coder/prefix-at-launch")" "$TMP/coder/.local/bin/idle-run.sh"
 
 : > "$TMP/coder/queries"
 NEW=$(lab-rename.sh clab-tmp1 238)
@@ -179,6 +200,35 @@ attach "$NEW" --continue
 ok "Coder claim copies the conversation under the claimed name and label" \
     "$(row coder '.name + "|" + .settings.env.CLAUDE_LABEL + "|" + (.args | last)')|$([ "$(row coder .id)" != "$CID" ] && echo copied)" \
     "checkout-clab-238-a-task|clab-238|--continue|copied"
+
+rm -f "$TMP/coder/custom claude/settings.json" "$TMP/coder/.local/bin/idle-run.sh"
+cp "$SHIPPED/settings.json" "$TMP/coder/custom claude/settings.json"
+before=$(cat "$TMP/keys")
+rc=0
+err=$(attach "$NEW" --continue 2>&1) || rc=$?
+ok "a backend with an active prefix and no install source reports why it cannot attach" \
+    "$rc|$err|$(cat "$TMP/keys")" \
+    "1|lab: idle-run.sh is missing in $NEW. Run the dotfiles installer in that lab.|$before"
+
+mkdir -p "$TMP/coder/.local/bin"
+cp "$SHIPPED/idle-run.sh" "$TMP/coder/.local/bin/idle-run.sh"
+rc=0
+err=$(attach "$NEW" --continue 2>&1) || rc=$?
+ok "an installed prefix works with copied settings" "$rc|$err|$(keys)" \
+    "0||stty rows 20 cols 80; claude attach $(row coder .id)"
+
+rm "$TMP/coder/.local/bin/idle-run.sh"
+printf '{}\n' > "$TMP/coder/custom claude/settings.json"
+rc=0
+err=$(attach "$NEW" --continue 2>&1) || rc=$?
+ok "a backend without the prefix setting does not need the wrapper" "$rc|$err|$(keys)" \
+    "0||stty rows 20 cols 80; claude attach $(row coder .id)"
+
+rm "$TMP/coder/custom claude/settings.json"
+rc=0
+err=$(attach "$NEW" --continue 2>&1) || rc=$?
+ok "a backend without a settings file can attach" "$rc|$err|$(keys)" \
+    "0||stty rows 20 cols 80; claude attach $(row coder .id)"
 
 # An attach can start a daemon with the pane tag. Its tagged worker and
 # untagged intermediary both belong to the daemon; the tagged attach client
