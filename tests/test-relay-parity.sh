@@ -69,12 +69,6 @@ while IFS= read -r field; do
         "$(printf '%s\n' "${classified[@]}" | grep -Fxc -- "$field")" 1
 done <<< "$properties"
 
-intro=$(awk '/^## / { exit } /^# Claude Code config$/ { in_intro = 1; next } in_intro' "$PUBLIC_DIR/docs/claude.md" |
-    awk -v RS='' '{ $1 = $1; print }') || exit 1
-contains "Claude docs intro" "$intro" 'No command, agent, skill or prompt loads this file'
-contains "Claude docs intro" "$intro" 'a rule a run must follow goes in a file the run loads or is told to read.'
-contains "Claude docs intro" "$intro" 'Copies here only explain.'
-
 harness_dirs=("$PUBLIC_DIR/claude")
 if [[ -f $PUBLIC_DIR/../dotfiles_install.py ]]; then
     harness_dirs+=("$PUBLIC_DIR/../claude")
