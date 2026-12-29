@@ -155,8 +155,9 @@ between them. The menu stays open after a start, until Esc or a minute without a
 key. Enter starts a task with its project's default backend, or creates the tmp lab.
 A started task leaves the list at once and returns if its start fails.
 Press `p` on a todo task to plan it. Press `v` to view the selected lab's session
-in a tmux popup. A stopped session reopens its conversation, and Alt+w closes
-the view. Press `d` on a lab to drop it. Press `g` to jump to a pane showing the
+in a tmux popup. The popup opens at once and shows `Opening <lab>…` while a
+stopped session reopens its conversation, or the error if that fails. Alt+w
+closes the view, and a session still starting carries on. Press `d` on a lab to drop it. Press `g` to jump to a pane showing the
 selected lab, or see an error if no pane shows it.
 
 Actions overlap: no key waits for a running one, except that `v` opens one view

@@ -44,6 +44,8 @@ case "$1" in
         [ "$TMUX|$2|$3|$4|$6|$7|$8|$9|${10}|$#" = 'main|-c|/dev/pts/42|-d|-w|100%|-h|99%|-E|11' ] || exit 2
         printf 'popup|%s\n' "$5" >> "$FIXTURE/events"
         [ -z "${POPUP_FAIL:-}" ] || { echo 'popup client detached' >&2; exit 2; }
+        # A client told to close the popup exits 0 with the command unfinished.
+        [ -z "${CLOSED_EARLY:-}" ] || exit 0
         cd "$5" && bash -c "${11}"
         rc=$?
         printf 'closed\n' >> "$FIXTURE/events"
@@ -70,15 +72,22 @@ STUB
 
 cat > "$TMP/bin/claude" <<'STUB'
 #!/usr/bin/env bash
+# Starting a session is the slow part, so it waits for the popup to be up.
+await_popup() {
+    for _ in {1..150}; do
+        if grep -q '^popup|' "$FIXTURE/events"; then return; fi
+        /bin/sleep 0.02
+    done
+}
 case "$1" in
     attach)
         printf 'attach|%s|%s|%s\n' "$2" "$PWD" "${LAB_PANE_ID:-}" >> "$FIXTURE/events"
         [ -z "${LAB_PROJECT_OVERRIDE:-}" ] || printf 'attach override|%s\n' "$LAB_PROJECT_OVERRIDE" >> "$FIXTURE/events"
         [ -z "${ATTACH_FAIL:-}" ] || { echo 'attach refused' >&2; exit 7; }
         ;;
-    respawn) printf 'respawn|%s\n' "$2" >> "$FIXTURE/events" ;;
+    respawn) await_popup; printf 'respawn|%s\n' "$2" >> "$FIXTURE/events" ;;
     agents) ;;
-    *) printf 'launch|%s\n' "${LAB_PROJECT_OVERRIDE-unset}" >> "$FIXTURE/events" ;;
+    *) await_popup; printf 'launch|%s\n' "${LAB_PROJECT_OVERRIDE-unset}" >> "$FIXTURE/events" ;;
 esac
 exec "$CLAUDE_STUB" "$@"
 STUB
@@ -161,6 +170,11 @@ run_view() {
 }
 view() { TMUX=main TMUX_PANE=%8 run_view "$1"; }
 events() { cat "$TMP/events"; }
+opening() { printf 'Opening %s…\r\033[K' "$1"; }
+# failed_view <rc> <lab> <popup cwd> <error>
+failed_view() {
+    printf '%s|%s|%s%s\n[press Enter to close]|popup|%s\nclosed' "$1" "$4" "$(opening "$2")" "$4" "$3"
+}
 session() { jq -r 'last.id' "$1/roster.json" 2>/dev/null; }
 
 cd "$TMP/Alpha" || exit 1
@@ -174,44 +188,52 @@ view bad-name
 ok "resolution error reaches the caller" "$rc|$(cat "$TMP/err")|$(events)" \
     "1|lab: unknown backend for 'bad-name'|"
 LAB_PROJECT_OVERRIDE=alpha view hlab-tmp3
-ok "missing host worktree never opens a popup" "$rc|$(cat "$TMP/err")|$(events)" \
-    "1|lab: no worktree at $TMP/Alpha-hlab-tmp3|"
+ok "a missing host worktree is reported in the popup and to the caller" \
+    "$rc|$(cat "$TMP/err")|$(cat "$TMP/out")|$(events)" \
+    "$(failed_view 1 hlab-tmp3 "$TMP/Alpha" "lab: no worktree at $TMP/Alpha-hlab-tmp3")"
 
 LAB_PROJECT_OVERRIDE=alpha view hlab-tmp1
 id=$(session "$HOME")
-host_view=$(printf 'popup|%s\nattach|%s|%s|\nclosed' "$TMP/Alpha-hlab-tmp1" "$id" "$TMP/Alpha-hlab-tmp1")
-ok "fresh lab starts before the popup without a project override in Claude" "$rc|$(events)" \
-    "$(printf '0|launch|unset\n%s' "$host_view")"
+popup="popup|$TMP/Alpha-hlab-tmp1"
+attached=$(printf 'attach|%s|%s|\nclosed' "$id" "$TMP/Alpha-hlab-tmp1")
+ok "the popup opens before a fresh lab starts, without a project override in Claude" "$rc|$(events)" \
+    "$(printf '0|%s\nlaunch|unset\n%s' "$popup" "$attached")"
 pid=$(jq -r 'last.pid' "$HOME/roster.json")
 view hlab-tmp1
 ok "a running session is attached and survives close" "$rc|$(events)|$(jq -r 'last.pid' "$HOME/roster.json")" \
-    "0|$host_view|$pid"
-ok "a view that ends normally closes without a prompt" "$(cat "$TMP/out")" ""
+    "$(printf '0|%s\n%s|%s' "$popup" "$attached" "$pid")"
+ok "a view that ends normally closes without a prompt" "$(cat "$TMP/out")" "$(opening hlab-tmp1)"
 ATTACH_FAIL=1 view hlab-tmp1
 ok "a failure inside the popup holds it open under the error" "$(cat "$TMP/err")|$(cat "$TMP/out")" \
-    'attach refused|[press Enter to close]'
+    "attach refused|$(opening hlab-tmp1)[press Enter to close]"
 
 claude stop "$id" >/dev/null
 history=$(lab_claude_project_dir "$TMP/Alpha-hlab-tmp1")
 mkdir -p "$history"
 touch "$history/$(jq -r 'last.sessionId' "$HOME/roster.json").jsonl"
 view hlab-tmp1
-ok "a stopped conversation reopens before attaching the same id" "$rc|$(events)" \
-    "$(printf '0|respawn|%s\n%s' "$id" "$host_view")"
+ok "a stopped conversation reopens under the popup, then attaches the same id" "$rc|$(events)" \
+    "$(printf '0|%s\nrespawn|%s\n%s' "$popup" "$id" "$attached")"
 
 OTHER_SESSION=1 view hlab-tmp2
 ok "a client in a different session does not get the popup" "$rc|$(cat "$TMP/err")|$(events)" \
-    "1|lab-view-popup: no attached client for Labania's session|launch|unset"
+    "1|lab-view-popup: no attached client for Labania's session|"
+CLOSED_EARLY=1 view hlab-tmp2
+ok "closing the popup early still finishes starting the session" "$rc|$(cat "$TMP/err")|$(events)" \
+    "$(printf '0||popup|%s\nlaunch|unset' "$TMP/Alpha-hlab-tmp2")"
 
+check_failed_view() {
+    ok "$1" "$rc|$(cat "$TMP/err")|$(cat "$TMP/out")|$(events)" "$(failed_view "$2" "$3" "$TMP/Beta" "$4")"
+}
 LAB_PROJECT_OVERRIDE=beta DOCKER_DOWN=1 view dlab-tmp1
-ok "a Docker start failure reaches Labania before any popup" "$rc|$(cat "$TMP/err")|$(events)" \
-    "$(printf '1|docker: backend unavailable\nlab: cannot start container beta-dlab-tmp1|')"
+check_failed_view "a Docker start failure is reported in the popup and to Labania" 1 dlab-tmp1 \
+    $'docker: backend unavailable\nlab: cannot start container beta-dlab-tmp1'
 LAB_PROJECT_OVERRIDE=beta LEGACY=1 view dlab-tmp1
-ok "a shared Docker roster requires a hand attach" "$rc|$(cat "$TMP/err")|$(events)" \
-    '3|lab: its container has no private session mounts, so its Claude needs a pane: attach to it by hand|'
+check_failed_view "a shared Docker roster requires a hand attach" 3 dlab-tmp1 \
+    'lab: its container has no private session mounts, so its Claude needs a pane: attach to it by hand'
 LAB_PROJECT_OVERRIDE=beta CODER_DOWN=1 view clab-tmp1
-ok "an unreachable Coder backend never opens a popup" "$rc|$(cat "$TMP/err")|$(events)" \
-    '1|coder: backend unavailable|'
+check_failed_view "an unreachable Coder backend is reported in the popup and to Labania" 1 clab-tmp1 \
+    'coder: backend unavailable'
 
 wait_for_cleanup() {
     for _ in {1..100}; do
@@ -228,7 +250,7 @@ check_remote_view() {
     case "$tag" in ''|%*) ready=no ;; *) ready=yes ;; esac
     ok "$backend sizes its terminal and reaps only the popup's tag, after close" \
         "$rc|$ready|$(grep -v '^launch|' "$TMP/events")|$(cat "$TMP/out")" \
-        "$(printf '0|yes|popup|%s\nsize|rows 27 cols 114\nattach|%s|%s|%s\nclosed\ncleanup|BETA|%s|%s|' "$cwd" "$id" "$4" "$tag" "$lab" "$tag")"
+        "$(printf '0|yes|popup|%s\nsize|rows 27 cols 114\nattach|%s|%s|%s\nclosed\ncleanup|BETA|%s|%s|%s' "$cwd" "$id" "$4" "$tag" "$lab" "$tag" "$(opening "$lab")")"
 }
 
 # Both projects own dlab-tmp1 and neither has a host worktree.
