@@ -5,9 +5,10 @@ it prints a count and exits non-zero on failure. Assertions live in `test-lib.sh
 
 A test that starts a tmux server, or runs a script that calls `tmux`, pins
 `TMUX_TMPDIR` under its temp dir and unsets `TMUX`, so every bare `tmux` in it and
-the scripts under test reaches its own server, and its teardown `kill-server`
-can't reach yours. A stray call on the default socket kills the session you are
-working in.
+the scripts under test reaches its own server. That holds only while the dir exists:
+with it missing, tmux falls back to `/tmp` and reaches yours. So create the dir before
+the first `tmux` call, and in teardown run `kill-server` before `rm -rf`. A stray
+`kill-server` on the default socket kills the session you are working in.
 
 A command started in a tmux pane is still running when the script that started it
 returns: poll for what it writes (a stub's log line) with the test's `wait_for`, never

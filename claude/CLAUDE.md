@@ -29,7 +29,7 @@ No `git -C` or `git --git-dir`. Don't `cd` into another worktree; read it with `
 
 `pgrep -f` / `pkill -f` match the matcher's own command line — `pgrep -f ctest` in a shell whose argv contains "ctest" never goes false. Match exact name (`-x`), or exclude `$$`.
 
-`TMUX_TMPDIR` is ignored while `$TMUX` is set — a scratch-server call then hits the user's own server. Target a scratch tmux server with `-S <socket>`.
+`TMUX_TMPDIR` is ignored while `$TMUX` is set, and falls back to `/tmp` when its dir is missing — a scratch-server call then hits the user's own server. Target a scratch tmux server with `-S <socket>`, and kill it before deleting the socket's dir.
 
 ## Output handling
 
