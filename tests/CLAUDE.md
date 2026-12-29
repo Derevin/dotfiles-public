@@ -30,3 +30,7 @@ An event a test injects mid-run (a client detaching, a file changing) waits for 
 that the code under test has reached that point, such as a file its stand-in touches,
 never a timer: on a slow run the timer fires first, and the case passes without the
 code it covers.
+
+`diffview/tests/` stubs fzf: it proves which binds fzf is handed and what the
+subcommands print, not what a key does. A key whose action depends on the prompt is
+also driven through real fzf in `test-diffview-picker.sh`, in each prompt it acts in.

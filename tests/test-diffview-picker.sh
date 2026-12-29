@@ -10,9 +10,11 @@ fi
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 diffview=${1:-"$D/../../bin/diffview-linux"}
 fzf="$D/../../bin/fzf-linux"
+delta="$D/../../bin/delta-linux"
 [[ -x "$diffview" ]] || diffview=$(command -v diffview)
 [[ -x "$fzf" ]] || fzf=$(command -v fzf)
-python3 - "$diffview" "$fzf" <<'PYTHON'
+[[ -x "$delta" ]] || delta=$(command -v delta)
+python3 - "$diffview" "$fzf" "$delta" <<'PYTHON'
 import json
 import os
 from pathlib import Path
@@ -22,7 +24,7 @@ import sys
 import tempfile
 import time
 
-binary, fzf = (Path(arg).resolve() for arg in sys.argv[1:])
+binary, fzf, delta = (Path(arg).resolve() for arg in sys.argv[1:])
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp) / "repo"
     directory.mkdir()
@@ -51,14 +53,21 @@ with tempfile.TemporaryDirectory() as tmp:
             except sp.CalledProcessError:
                 pass
             time.sleep(.025)
-        screen = run(*tmux, "capture-pane", "-p")
-        raise AssertionError((last, screen))
+        raise AssertionError((last, screen()))
     def key(key):
         run(*tmux, "send-keys", key)
     def type_text(text):
         run(*tmux, "send-keys", "-l", "--", text)
+    def screen():
+        return run(*tmux, "capture-pane", "-p")
     def prompt(name):
-        return f"{name}>" in run(*tmux, "capture-pane", "-p")
+        return screen().startswith(f"{name}>")
+    def preview_row(file):
+        marker = f"{file} preview 001"
+        return next((row for row, line in enumerate(screen().splitlines()) if marker in line), None)
+    def move_selection(bind, position, file, row):
+        key(bind)
+        wait_for(lambda s: not s["reading"] and s["position"] == position and preview_row(file) == row)
     def files_in(state):
         return {row["text"].split("\x1f", 1)[1] for row in state["matches"]}
     def edit_filter(old, new, expected):
@@ -140,22 +149,43 @@ with tempfile.TemporaryDirectory() as tmp:
         commit_target(subject)
     for item in files:
         (directory / item).write_text("changed\n")
+    for item in apples:
+        (directory / item).write_text("".join(f"{item} preview {n:03}\n" for n in range(1, 81)))
     (directory.parent / "bin").mkdir()
     (directory.parent / "bin/fzf").symlink_to(fzf)
+    (directory.parent / "bin/delta").symlink_to(delta)
     env["PATH"] = str(directory.parent / "bin") + ":" + env["PATH"]
     env["FZF_DEFAULT_OPTS"] = f"--listen={sock}"
     env["TMPDIR"] = str(directory.parent)
     run(*tmux, "-f", "/dev/null", "new-session", "-d", "-x", "140", "-y", "35",
         "-c", str(directory), shlex.quote(str(binary)))
     try:
-        wait_for(lambda s: s["totalCount"] == len(files))
+        wait_for(lambda s: s["totalCount"] == len(files) and not s["reading"]
+                 and preview_row("apple.txt") is not None)
+        row = preview_row("apple.txt")
+        move_selection("Down", 1, "apple2.txt", row)
+        move_selection("Up", 0, "apple.txt", row)
+
+        open_targets()
+        wait_for(lambda s: preview_row("apple.txt") is not None)
+        row = preview_row("apple.txt")
+        move_selection("Down", 1, "apple.txt", row)
+        move_selection("Up", 0, "apple.txt", row)
+        key("Escape")
+        wait_for(lambda s: prompt("diffview"))
+        print("Up and Down moved the file and target selections by one row")
+
         edit_filter("", "apple", apples)
+        reload("Down", "apple", apples)
+        wait_for(lambda s: prompt("filter") and s["current"]["text"].endswith("\x1fapple2.txt"))
+        reload("Up", "apple", apples)
+        wait_for(lambda s: prompt("filter") and s["current"]["text"].endswith("\x1fapple.txt"))
         leave_filter()
         for bind in ("w", "s", "C-Up", "C-Down", "o", "x", "c"):
             reload(bind, "apple", apples)
-        reload("Right", "apple", apples)
+        reload("Down", "apple", apples)
         wait_for(lambda s: s["current"]["text"].endswith("\x1fapple2.txt"))
-        reload("Left", "apple", apples)
+        reload("Up", "apple", apples)
         wait_for(lambda s: s["current"]["text"].endswith("\x1fapple.txt"))
         reload("Tab", "apple", apples)
         wait_for(lambda s: s["current"]["text"].endswith("\x1fapple2.txt")
@@ -175,7 +205,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(lambda s: s["query"] == target_query and target_subjects(s) == targets)
         key("Escape")
         wait_for(lambda s: prompt("target"))
-        for bind in ("Right", "C-Up", "C-Down"):
+        for bind in ("Down", "C-Up", "C-Down"):
             # A new commit distinguishes a reload from the filtered list already on screen.
             subject = f"seed {bind}"
             commit_target(subject)
@@ -183,7 +213,7 @@ with tempfile.TemporaryDirectory() as tmp:
             key(bind)
             after = wait_for_targets(target_query, targets)
             print(f"{bind} kept the target filter after reload")
-        run(*tmux, "send-keys", *["Right"] * len(targets))
+        run(*tmux, "send-keys", *["Down"] * len(targets))
         wait_for(lambda s: s["current"] is not None and target_subject(s["current"]) == load_more)
         key("Enter")
         targets.add("seed older")
