@@ -61,10 +61,19 @@ with `Sweep failed: <why>`.
      class between them
    - setup, helpers and fixtures defined more than once, with every location
    - tests that pin a past bug, which must survive a rebuild as named cases
+   - each echo test, as `/test-echo-sweep` step 3 defines it (read its skill),
+     with what a finding there holds: name or quoted assertion, the source line
+     it echoes, and `drop` or `replace` with the effect to test. Leave out one
+     that a task already covers by that skill's step 4. If the covering task is
+     closed, the test was kept on purpose: treat it as an ordinary test, in the
+     inventory and in the proof
+   - each echo test left out because an open task covers it, by name or quoted
+     assertion, with that task's ID. It counts as a listed echo test for the
+     proof, but is no gain
 
-   An area with no overlap and no duplicated setup has little to gain. Go on to
-   the next-ranked area, up to three areas in one run. Stop at the first with
-   something to gain.
+   An area with no overlap, no duplicated setup and no uncovered echo test has
+   little to gain. Go on to the next-ranked area, up to three areas in one run.
+   Stop at the first with something to gain.
 
 5. **File.** If an area has something to gain, file one task with
    `taskania create --project <project> --body-file - "Rebuild tests: <area>"`
@@ -77,15 +86,20 @@ with `Sweep failed: <why>`.
      write: "For each listed behaviour, make one small change to the source that
      breaks it, run the current suite, note whether it fails, and restore the
      source. After the rebuild, replay the same changes against the new suite.
-     It must catch every break the old suite caught."
+     It must catch every break the old suite caught, except one that only a
+     listed echo test caught."
+   - if the inventory lists echo tests, this line: "The listed echo tests are
+     outside the proof, whatever the proof method above says: a break only they
+     caught may be missed after the rebuild."
    - these steps for the implementer:
      1. Record what the current tests catch, by the proof method.
      2. Write a new suite from the behaviour list, with shared setup and
-        table-driven cases. Do not trim the old one.
+        table-driven cases. Do not trim the old one. Write the test each
+        `replace` entry names and see it fail once against a broken source.
      3. Delete the old suite, measure again and compare. Nothing caught before
-        may be missed after.
+        may be missed after, except what only a listed echo test caught.
      4. Hand over the old-to-new mapping, with anything dropped on purpose and
-        why.
+        why, and any `replace` entry left without its test.
 
 6. **Record.** Append a line to the project's `SWEEPS.md` using the local date.
    Use `- YYYY-MM-DD test-bloat — area: <name> (<n> lines) — filed: <ID or none>`.

@@ -15,11 +15,18 @@ a bare `grep`. An earlier wait on another pane doesn't cover it.
 The log line can land before the command exits, so a case that needs the pane idle
 next also waits for its `#{pane_current_command}` to be the shell again.
 
-A test that greps command prose matches inside the paragraph or bullet that
-carries the rule; a section-wide match still passes when the wording sits in the
-wrong one.
-It also matches each exception or special case the rule carries ("unless …", "counts
-where …"); matching only the main clause still passes when a trim drops the rest.
+No test copies its expected value from the source or computes it by the same logic,
+unless something else fixes that value (a spec, another file, a past bug): it fails only
+when someone edits that line on purpose. Test the effect, or write none.
+
+So a test greps prose (a command, skill, agent, prompt or doc) only for text a script
+parses or another prompt is handed: a flag, a marker line, a path that must resolve. It
+matches inside the paragraph or bullet that carries the text; a section-wide match still
+passes when the text sits in the wrong one. Wording nothing depends on gets no test.
+
+A list of phrases or names dropped as wording can hold text something depends on: a
+marker a script parses, a heading another prompt reads, names that must match another
+file's list. Each of those keeps a case of its own.
 
 When a script calls a command inside a `while read` loop, the command's stand-in
 drains its stdin (`cat >/dev/null`). One that ignores stdin keeps the test green

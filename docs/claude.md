@@ -146,7 +146,20 @@ opt in with a tracked `.testsweep` at the repo root. The file's text is the
 project's proof method: how to show that a rebuilt suite catches everything the
 old one did. An empty file means breaking the code by hand. The sweep needs a
 clean default branch, inventories the tests of up to three areas and files at
-most one "Rebuild tests" task per run. It never rewrites tests itself.
+most one "Rebuild tests" task per run. Echo tests it lists are exempt from the
+proof. It never rewrites tests itself.
+
+A `test-echo` sweep, due seven days after its last run, looks for echo tests:
+the expected value is copied from the source or computed by the same logic, with
+no independent reason for it. It covers the projects `test-bloat` does, by the
+same tracked `.testsweep`, and needs a clean default branch. A run takes a slice
+of about 3000 lines, whole test files, never-read files first, then the least
+recently read. Each finding says to drop the test or replace it with a test of
+the effect. A project has at most one open "Drop echo tests" task: a run adds
+new findings to it, and files one only if none is open. A test a task already
+lists as an echo test isn't filed again, even once that task is closed. One
+added while someone was working on the task counts only while the task is open.
+The sweep never edits tests itself.
 
 A `build-cost` sweep, due 28 days after its last run, looks for the project's
 own functions and macros that make its build slow. It is Rust only and covers
@@ -170,9 +183,9 @@ recorded as fixed that returns is new unless another task covers it. The sweep
 never edits code itself.
 
 `~/repos/context/<project>/SWEEPS.md` records finished runs and drives
-quality module rotation, `claude-md` file rotation, `test-bloat` area ranking and
-`build-cost` hotspot ranking. Findings go to the project's task queue. Run
-output goes to `~/.local/state/sweeps/<project>-<kind>-<date>.log`.
+quality module rotation, `claude-md` and `test-echo` file rotation, `test-bloat`
+area ranking and `build-cost` hotspot ranking. Findings go to the project's task
+queue. Run output goes to `~/.local/state/sweeps/<project>-<kind>-<date>.log`.
 The runner records failures and skips in `runner.log` there. Each run's
 verdict, duration and Claude token counts go in `runs.log`.
 
@@ -180,7 +193,7 @@ A tracked `.nosweep` file opts its directory and everything below it out of
 every kind. Put the reason in the file.
 
 Use `just sweep <project> <kind>` or `sweep.sh <project> <kind>` to force
-`qa-context`, `quality`, `claude-md`, `test-bloat`, `build-cost` or
+`qa-context`, `quality`, `claude-md`, `test-bloat`, `test-echo`, `build-cost` or
 `implicit-state`. Forced runs bypass scheduling and usage gates. The applicable
 `.claudesweep`, `.testsweep`, `.buildsweep` or `.statesweep` opt-in and clean
 default branch requirements still apply.

@@ -18,7 +18,7 @@ Review the current branch's diff against its merge base. Works offline — no PR
    Always run:
 
    - **code-reviewer** — readability, naming, dead code, code smells
-   - **test-reviewer** — changed behaviour that could regress with no test failing: missing, weak, and stale tests, flaky patterns
+   - **test-reviewer** — changed behaviour that could regress with no test failing: missing, weak, and stale tests, flaky patterns; plus added tests that only echo the source
    - **silent-failure-reviewer** — swallowed errors, broad catches, unjustified fallbacks; its report is `reports/silent-failure.md`
    - **comment-reviewer** — added comments and prose: private-ADR references, narration, bloat, history-relative phrasing, claims the code contradicts; plus existing comments and docs the change made false
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-declare -A interval_days=([qa-context]=7 [quality]=7 [claude-md]=7 [test-bloat]=14 [build-cost]=28 [implicit-state]=28)
+declare -A interval_days=([qa-context]=7 [quality]=7 [claude-md]=7 [test-bloat]=14 [test-echo]=7 [build-cost]=28 [implicit-state]=28)
 # A kind listed here runs only where a project tracks its marker at the repo root.
-declare -A opt_in_marker=([claude-md]=.claudesweep [test-bloat]=.testsweep [build-cost]=.buildsweep [implicit-state]=.statesweep)
+declare -A opt_in_marker=([claude-md]=.claudesweep [test-bloat]=.testsweep [test-echo]=.testsweep [build-cost]=.buildsweep [implicit-state]=.statesweep)
 usage() {
     local -a kinds
     local IFS='|'
@@ -86,7 +86,7 @@ opted_in() (
 )
 
 needs_clean_default_branch() {
-    [[ $1 == quality || $1 == claude-md || $1 == test-bloat || $1 == build-cost || $1 == implicit-state ]]
+    [[ $1 == quality || $1 == claude-md || $1 == test-bloat || $1 == test-echo || $1 == build-cost || $1 == implicit-state ]]
 }
 
 on_clean_default_branch() (
@@ -213,6 +213,7 @@ run_sweep() (
         quality) prompt="/quality-sweep $project" ;;
         claude-md) prompt="/claude-md-sweep $project" ;;
         test-bloat) prompt="/test-bloat-sweep $project" ;;
+        test-echo) prompt="/test-echo-sweep $project" ;;
         build-cost) prompt="/build-cost-sweep $project" ;;
         implicit-state) prompt="/implicit-state-sweep $project" ;;
     esac
