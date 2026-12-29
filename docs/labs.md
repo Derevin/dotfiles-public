@@ -156,8 +156,11 @@ marked `STALE`, and before an `hlab`, `dlab` or `clab` row its backend letter,
 Arrow keys move the cursor, Esc hides it, and `q` or Ctrl+C quits.
 Press `s` for the start menu: each project's todo and planned
 tasks in its own column, under a row that creates a tmp lab. Arrow keys move
-between them. The menu stays open after a start, until Esc, `q` or a minute
-without a key. Enter starts a task with its project's default backend, or creates the tmp lab.
+between them. The open menu lists the tasks again every 5 seconds, and the cursor
+stays on its task. If a listing fails, its error shows on the column's last line,
+below the tasks of the last listing that succeeded, if any. The menu stays open
+after a start, until Esc, `q` or a minute without a key. Enter starts a task with
+its project's default backend, or creates the tmp lab.
 A started task leaves the list at once and returns if its start fails.
 Press `p` on a todo task to plan it. Press Enter to view the selected lab's session
 in a tmux popup. The popup opens at once and shows `Opening <lab>…` while a
