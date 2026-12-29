@@ -135,6 +135,7 @@ LINUX_ONLY = [
     ("tmux/lab-popup", ".local/bin/lab-popup"),
     ("tmux/lab-attach.sh", ".local/bin/lab-attach.sh"),
     ("tmux/lab-view-popup.sh", ".local/bin/lab-view-popup.sh"),
+    ("tmux/lab-view-window.sh", ".local/bin/lab-view-window.sh"),
     ("tmux/lab-attach-pick.sh", ".local/bin/lab-attach-pick.sh"),
     ("tmux/lab-release.sh", ".local/bin/lab-release.sh"),
     ("tmux/lab-inflight.sh", ".local/bin/lab-inflight.sh"),
