@@ -1234,6 +1234,59 @@ tmux -S "$popup_socket" set-option -pt "$popup_pane" @lab clab-tmp1
 ok "same-server Coder tool gets the popup caller through the remote command" \
     "$(TMUX="$popup_tmux" CODER_POPUP_CWD="$TMP/remote" lab-popup --same-server "$popup_pane" -- bash -c "$probe")" \
     "|$popup_socket|$popup_pane|$TMP/remote"
+
+# The popup pane is tagged only when it runs micro in a Coder workspace.
+# Its id also names a pane on the main server, which must stay untagged.
+cat > "$TMP/bin/micro-session.sh" <<'STUB'
+#!/bin/sh
+echo opened
+STUB
+cp "$TMP/bin/micro-session.sh" "$TMP/bin/micro"
+chmod +x "$TMP/bin/micro-session.sh" "$TMP/bin/micro"
+tag_after() {
+    local server=$1 lab=$2 out
+    shift 2
+    tmux -S "$popup_socket" set-option -pqu -t "$popup_pane" @remote_micro
+    tmux set-option -pqu -t "$popup_pane" @remote_micro
+    if [ "$server" = popup ]; then
+        tmux -S "$popup_socket" set-option -pt "$popup_pane" @lab "$lab"
+        set -- --same-server "$popup_pane" -- "$@"
+    else
+        tmux set-option -pt "$other" @lab "$lab"
+        set -- @DIFFVIEW_CALLER -- "$@"
+    fi
+    out=$(TMUX="${OWN_SERVER-$popup_tmux}" TMUX_PANE="${OWN_PANE-$popup_pane}" CODER_POPUP_CWD="$TMP/remote" \
+        lab-popup "$@" 2>&1)
+    printf '%s|%s|%s' "$out" "$(tmux -S "$popup_socket" show-options -pqvt "$popup_pane" @remote_micro)" \
+        "$(tmux show-options -pqvt "$popup_pane" @remote_micro)"
+}
+tag="widget-clab-tmp1.coder $HOME/.cache/lab-run-sshmux/widget-clab-tmp1.sock"
+ok "micro from a main-server Coder pane tags the popup pane" "$(tag_after main clab-tmp1 micro-session.sh)" "opened|$tag|"
+ok "micro from a Coder View tags the tool pane" "$(tag_after popup clab-tmp1 micro-session.sh)" "opened|$tag|"
+: > "$TMP/ssh.log"
+TMUX="$popup_tmux" save-editor.sh "$popup_pane"
+ok "save-editor.sh reaches the workspace through the tag" "$(cat "$TMP/ssh.log")" \
+    "-o ControlPath=${tag#* } -o ControlMaster=no -o ProxyCommand=false -o BatchMode=yes ${tag%% *} -- true"
+tool_pane=$(tmux -S "$popup_socket" split-window -d -P -F '#{pane_id}' -t "$popup_pane")
+out=$(OWN_PANE=$tool_pane tag_after popup clab-tmp1 micro-session.sh)
+ok "micro from a Coder View tags its own pane, not the View's" \
+    "$out|$(tmux -S "$popup_socket" show-options -pqvt "$tool_pane" @remote_micro)" "opened|||$tag"
+tmux -S "$popup_socket" kill-pane -t "$tool_pane"
+ok "micro by path tags the pane" "$(tag_after main clab-tmp1 "$TMP/bin/micro")" "opened|$tag|"
+ok "another Coder tool leaves the pane untagged" "$(tag_after main clab-tmp1 echo micro)" "micro||"
+ok "micro in a host lab leaves the pane untagged" "$(tag_after main hlab-tmp1 micro-session.sh)" "opened||"
+ok "micro in a Docker lab without a worktree fails as lab-run does, untagged" \
+    "$(tag_after main dlab-tmp77 micro-session.sh)" \
+    "$(lab-run dlab-tmp77 -- env "POPUP_CALLER_PANE=$other" micro-session.sh 2>&1)||"
+ok "micro in an unresolvable Coder lab fails as lab-run does, untagged" \
+    "$(LAB_PROJECT_OVERRIDE=nowhere tag_after main clab-tmp1 micro-session.sh)" \
+    "$(LAB_PROJECT_OVERRIDE=nowhere lab-run clab-tmp1 -- micro-session.sh 2>&1)||"
+ok "micro outside a tmux pane opens without a tag" "$(OWN_PANE='' tag_after main clab-tmp1 micro-session.sh)" "opened||"
+ok "a leftover pane id without a tmux server tags nothing" \
+    "$(OWN_SERVER='' tag_after main clab-tmp1 micro-session.sh)" "opened||"
+ok "a tag that cannot be set does not stop micro" "$(OWN_PANE=%999 tag_after main clab-tmp1 micro-session.sh)" "opened||"
+tmux set-option -pu -t "$other" @lab
+tmux -S "$popup_socket" set-option -pt "$popup_pane" @lab clab-tmp1
 ok "lab-popup help lists the same-server flag" "$(yn bash -c 'lab-popup --help | rg -q -- --same-server')" y
 
 control="ControlPath=$HOME/.cache/lab-run-sshmux/widget-clab-tmp1.sock"

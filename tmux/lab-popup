@@ -15,7 +15,8 @@
 #     like diffview need that socket to send keys back to their caller.
 #   - coder: the worktree is remote, so dispatch via lab-run, which runs the
 #     tool in the workspace and tunnels host tmux over its ssh master — so a
-#     send-keys back to the caller pane still lands.
+#     send-keys back to the caller pane still lands. Its pane shows only ssh, so
+#     one opened for micro gets an @remote_micro tag for save-editor.sh.
 #
 # Caller forms:
 #   lab-popup %42 -- cmd ...                pane id on the main server
@@ -50,6 +51,7 @@ PANE="${1:-}"
 shift || true
 if [ "${1:-}" = "--" ]; then shift; fi
 
+OWN_TMUX="${TMUX:-}"
 if ! $SAME_SERVER; then
     export TMUX=
     unset POPUP_CALLER_SOCKET POPUP_CALLER_SOCKET_PANE
@@ -89,9 +91,24 @@ fi
 # docker: run on the host at the bind-mounted worktree path (keeps host tmux
 # reachable). The dir check also guards an unresolvable lab — falls back to
 # lab-run, which fails the same way the in-backend path would.
-if lab_resolve "$LAB" 2>/dev/null && [ "$LAB_BACKEND" = docker ] && [ -d "$LAB_WORKTREE" ]; then
+RESOLVED=false
+if lab_resolve "$LAB" 2>/dev/null; then RESOLVED=true; fi
+if $RESOLVED && [ "$LAB_BACKEND" = docker ] && [ -d "$LAB_WORKTREE" ]; then
     cd "$LAB_WORKTREE"
     exec "$@"
+fi
+
+# Tag this pane, not the caller's. The tag carries the connection because
+# save-editor.sh lacks the project's cwd, without which resolving a Coder lab
+# can have to ask Coder which project owns it.
+if $RESOLVED && [ "$LAB_BACKEND" = coder ] && [ -n "$OWN_TMUX" ] && [ -n "${TMUX_PANE:-}" ]; then
+    case "${1##*/}" in
+        micro|micro-session.sh)
+            lab_coder_ssh
+            TMUX="$OWN_TMUX" tmux set-option -pt "$TMUX_PANE" @remote_micro \
+                "$LAB_SSH_HOST $LAB_SSH_SOCKET" >/dev/null 2>&1 || true
+            ;;
+    esac
 fi
 
 exec lab-run "$LAB" -- env "${CALLER_ENV[@]}" "$@"

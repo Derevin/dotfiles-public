@@ -417,6 +417,13 @@ lab_resolve() {
   LAB_CONTAINER="${LAB_PREFIX}${name}"
 }
 
+# lab_coder_ssh — after lab_resolve for a Coder lab: set LAB_SSH_HOST and
+# LAB_SSH_SOCKET, the ControlPath of the ssh master lab-run keeps for it.
+lab_coder_ssh() {
+  LAB_SSH_HOST="$LAB_CONTAINER.coder"
+  LAB_SSH_SOCKET="$HOME/.cache/lab-run-sshmux/$LAB_CONTAINER.sock"
+}
+
 # lab_project_paths <project> [cwd-project] — load config by project name.
 lab_project_paths() {
   local key

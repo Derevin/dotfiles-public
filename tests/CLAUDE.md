@@ -32,6 +32,10 @@ A case that proves something doesn't happen asserts the effect (a stand-in's log
 call), not that the output lacks the code's current mechanism (`execute-silent`). Once
 the code does it another way, that text never appears and the case can't fail.
 
+A case that proves which of two things a script picks (its own pane or the caller's)
+uses a different one for each and asserts the other is untouched. With one pane in both
+roles, picking the wrong one still passes.
+
 An event a test injects mid-run (a client detaching, a file changing) waits for a sign
 that the code under test has reached that point, such as a file its stand-in touches,
 never a timer: on a slow run the timer fires first, and the case passes without the

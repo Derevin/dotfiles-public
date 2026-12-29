@@ -60,14 +60,13 @@ case "$LAB_BACKEND" in
         exec docker exec "${DOCKER_FLAGS[@]}" -w "$LAB_WORKTREE" "$LAB_CONTAINER" "$@"
         ;;
     coder)
-        WORKSPACE="$LAB_CONTAINER"
-        HOST="$WORKSPACE.coder"
+        lab_coder_ssh
+        HOST="$LAB_SSH_HOST"
+        SOCKET="$LAB_SSH_SOCKET"
         # Coder workspaces clone the repo at /workspace (set by coder_agent.dir).
         # cd there directly — no host-shape worktree symlink any more.
         WORKDIR="/workspace"
-        SSHMUX_DIR="$HOME/.cache/lab-run-sshmux"
-        mkdir -p "$SSHMUX_DIR"
-        SOCKET="$SSHMUX_DIR/${WORKSPACE}.sock"
+        mkdir -p "$(dirname "$SOCKET")"
         REMOTE=(ssh -o "ControlPath=$SOCKET" "$HOST" --)
         # tmux refuses sockets in dirs with mode != 0700. Idempotent.
         SOCKET_DIR_SETUP='mkdir -p /tmp/tmux-1000 && chmod 700 /tmp/tmux-1000'
