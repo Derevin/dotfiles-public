@@ -7,6 +7,8 @@ if [[ ${1:-} == --help ]]; then
     exit 0
 fi
 
+command -v jq >/dev/null || exit 0
+
 payload=$(cat)
 session=$(jq -r '.session_id // empty' <<< "$payload")
 [[ $session =~ ^[[:alnum:]_-]+$ ]] || exit 0

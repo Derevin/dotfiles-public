@@ -363,6 +363,36 @@ stop() {
 
 hook_value() { jq -r "$1 // empty" <<< "$output" 2>/dev/null; }
 
+fixture no-jq
+no_jq_bin="$tmp/no-jq/bin"
+mkdir "$no_jq_bin" || exit 1
+for tool in bash cat env git mkdir mktemp mv realpath rm sort; do
+    executable=$(type -P "$tool") || exit 1
+    ln -s "$executable" "$no_jq_bin/$tool" || exit 1
+done
+
+invoke_without_jq() {
+    # Keep trailing newlines in the output captured by invoke.
+    invoke bash -c '
+        PATH=$1 "$2"
+        result=$?
+        printf "<end>"
+        exit "$result"
+    ' _ "$no_jq_bin" "$SCRIPT_DIR/../scripts/context-stop.sh" <<< "$1"
+}
+
+edit_payload=$(jq -nc --arg path "$store/alpha/GLOSSARY.md" \
+    '{session_id: "current", hook_event_name: "PostToolUse", tool_name: "Edit", tool_input: {file_path: $path}}') || exit 1
+edit_state="$fixture_home/state/context-edits"
+invoke_without_jq "$edit_payload"
+ok "Edit without jq exits silently and writes no record" \
+    "$status|$output|$(find "$edit_state" -type f 2>/dev/null | wc -l)" '0|<end>|0'
+
+record_edit current "$store/alpha/GLOSSARY.md"
+invoke_without_jq '{"session_id":"current","hook_event_name":"Stop","stop_hook_active":false}'
+ok "Stop without jq exits silently and preserves the edit record" \
+    "$status|$output|$(find "$edit_state" -type f | wc -l)" '0|<end>|1'
+
 fixture block
 echo draft > "$store/alpha/GLOSSARY.md"
 echo draft > "$store/beta/new.md"
