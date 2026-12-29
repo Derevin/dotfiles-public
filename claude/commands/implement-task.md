@@ -72,7 +72,7 @@ Codex implements by default. With `--claude` in the arguments, Claude does: pass
       - Each gap and claims-check line kept since step 5, one line each.
       - Each mark kept or recorded since step 5: `Deep review: no report`, `Exercise: no report`, `Lessons learned: no report`, `Rulings: not reported`, `Filed: not reported`. When only the second review or exercise has no report, append `(second run)`: the first run's result stands.
 
-   4. **Summary**: at most four bullets of one line each, the net of everything since you began implementing. Fold the review's fixes into that single picture rather than reporting only the step that finished last.
+   4. **Summary**: at most four bullets of one line each. The first recaps in one sentence the need or fault the task set out to address, not the change, for a reader who has forgotten the task. The rest say how it was solved and how it behaves now: the net of everything since you began implementing, with the review's fixes folded into that single picture.
 
    5. **Decided for you**: at most three of the kept rulings, as `R<n> <decision> — <why> — <cost if wrong>`, costliest if wrong first by your judgment, numbered from `R1`. Show a ruling only when it changes what the user can observe or departs from the plan, and undoing it takes more than a mechanical edit. That bar is high: fewer than three, or none, is normal. `/yolo-task` puts its `S<n>` lines above them. The labels run apart from the numbers below, so `3` and `R3` each name one thing.
 
