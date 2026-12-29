@@ -740,11 +740,10 @@ LAB_SESSION_WAIT="${LAB_SESSION_WAIT:-10}"
 # on any command that could start the daemon.
 LAB_SESSION_BLANK_ENV="${LAB_SESSION_BLANK_ENV:-}"
 
-# lab_session_unset — env's -u options for a lab session's launch: the label it
-# gets through --settings, and the blanks.
+# Keep the label, pane identity and project override out of the shared daemon.
 lab_session_unset() {
   local v
-  for v in CLAUDE_LABEL $LAB_SESSION_BLANK_ENV; do printf -- '-u %s ' "$v"; done
+  for v in CLAUDE_LABEL LAB_PROJECT_OVERRIDE $LAB_SESSION_BLANK_ENV; do printf -- '-u %s ' "$v"; done
 }
 
 # An empty lab runs locally. Parse JSON on the host so the backend needs no jq.

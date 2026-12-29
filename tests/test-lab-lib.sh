@@ -96,7 +96,22 @@ ok "caller's effort beats the recorded one" "$(lab_claude_cmd --recorded-effort 
 # label goes in through --settings and the view's pane variables are blanked there.
 ok "claude bg cmd" "$(cd "$TMP" && LAB_SESSION_BLANK_ENV='PA PB' &&
     lab_claude_cmd --bg Proj-hlab-tmp1 "$(lab_session_settings x)" x '/plan-task 039')" \
-    "env -u CLAUDE_LABEL -u PA -u PB claude --bg --name Proj-hlab-tmp1 --settings '{\"env\":{\"CLAUDE_LABEL\":\"x\",\"PA\":\"\",\"PB\":\"\"}}' --effort medium '/plan-task 039'"
+    "env -u CLAUDE_LABEL -u LAB_PROJECT_OVERRIDE -u PA -u PB claude --bg --name Proj-hlab-tmp1 --settings '{\"env\":{\"CLAUDE_LABEL\":\"x\",\"PA\":\"\",\"PB\":\"\"}}' --effort medium '/plan-task 039'"
+
+CLAUDE_ENV_BIN="$TMP/claude-env-bin"
+mkdir -p "$CLAUDE_ENV_BIN"
+cat > "$CLAUDE_ENV_BIN/claude" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s\n' "$1" "${LAB_PROJECT_OVERRIDE-unset}"
+STUB
+chmod +x "$CLAUDE_ENV_BIN/claude"
+ok "claude --bg strips the project override" \
+    "$(PATH="$CLAUDE_ENV_BIN:$PATH" LAB_PROJECT_OVERRIDE=ONE \
+        bash -c "$(lab_claude_cmd --bg Proj-hlab-tmp1 '{}' x)")" "--bg|unset"
+for verb in agents stop respawn; do
+    ok "claude $verb strips the project override" \
+        "$(PATH="$CLAUDE_ENV_BIN:$PATH" LAB_PROJECT_OVERRIDE=ONE lab_session_claude "" "$verb")" "$verb|unset"
+done
 
 # The lookup runs in the command's own shell, so these eval it from the worktree.
 # Writing the record via statusline.sh pins writer and reader to the same file.
