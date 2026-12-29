@@ -38,7 +38,7 @@ export LAB_CONF="$TMP/lab.conf"
 export LAB_TASKS_ROOT="$TMP/tasks"
 export TMUX_TMPDIR="$TMP/tmux" XDG_RUNTIME_DIR="$TMP/run"
 mkdir -p "$TMUX_TMPDIR" "$XDG_RUNTIME_DIR"
-unset TMUX
+unset TMUX LAB_PROJECT_OVERRIDE
 
 source "$SCRIPT_DIR/../scripts/lab-lib.sh"
 

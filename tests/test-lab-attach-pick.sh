@@ -41,6 +41,7 @@ chmod +x "$TMP/bin/lab-list.sh" "$TMP/bin/tmux"
 export PATH="$TMP/bin:$PATH"
 export TMUX=/tmp/popup-socket,1,0
 export STUB_LABS="$TMP/labs" STUB_PANES="$TMP/panes"
+unset LAB_PROJECT_OVERRIDE
 
 printf 'hlab-1-a\ndlab-2-b\nclab-3-c\n' > "$STUB_LABS"
 printf '\ndlab-2-b\n\ndlab-2-b\n' > "$STUB_PANES"

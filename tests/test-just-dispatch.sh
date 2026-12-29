@@ -33,7 +33,7 @@ trap cleanup EXIT
 
 export TMUX_TMPDIR="$TMP/tmux" XDG_RUNTIME_DIR="$TMP/run" HOME="$TMP/home"
 mkdir -p "$TMUX_TMPDIR" "$XDG_RUNTIME_DIR" "$HOME" "$TMP/bin"
-unset TMUX TMUX_PANE XDG_CONFIG_HOME
+unset TMUX TMUX_PANE XDG_CONFIG_HOME LAB_PROJECT_OVERRIDE
 
 export LOG="$TMP/log" TMUX_LOG="$TMP/tmux.log" BUSY="$TMP/busy" REAL_TMUX
 REAL_TMUX=$(command -v tmux)

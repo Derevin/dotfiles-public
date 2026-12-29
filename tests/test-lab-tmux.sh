@@ -38,7 +38,7 @@ q() { git "$@" >/dev/null 2>&1; }
 
 export TMUX_TMPDIR="$TMP/tmux" XDG_RUNTIME_DIR="$TMP/run"
 mkdir -p "$TMUX_TMPDIR" "$XDG_RUNTIME_DIR"
-unset TMUX TMUX_PANE
+unset TMUX TMUX_PANE LAB_PROJECT_OVERRIDE
 
 # Some pane assertions below call the library directly rather than through a
 # script — the library is the thing under test, not its callers.

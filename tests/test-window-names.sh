@@ -26,7 +26,7 @@ cleanup() {
 trap cleanup EXIT
 export TMUX_TMPDIR="$TMP/tmux" HOME="$TMP/home"
 mkdir -p "$TMUX_TMPDIR" "$HOME/repos/dotfiles" "$TMP/bin" "$TMP/Widget" "$TMP/Widget-hlab-tmp1" "$TMP/a.b"
-unset TMUX TMUX_PANE
+unset TMUX TMUX_PANE LAB_PROJECT_OVERRIDE
 
 # The panes' commands are not under test.
 for cmd in claude claude-update.sh sync.sh taskania labania lab-shell; do
