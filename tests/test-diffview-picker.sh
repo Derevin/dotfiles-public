@@ -95,6 +95,35 @@ with tempfile.TemporaryDirectory() as tmp:
         key(leave)
         wait_for(lambda s: s["query"] == query and prompt("diffview") and files_in(s) == expected)
         reload("w", query, expected)
+    def commit_target(subject):
+        (directory / "history.txt").write_text(f"{subject}\n")
+        run("git", "add", "history.txt")
+        run("git", "commit", "-qm", subject)
+    def target_subject(row):
+        return row["text"].split("\x1f", 1)[0].split(" (", 1)[0]
+    def target_subjects(state):
+        return {target_subject(row) for row in state["matches"]}
+    def open_targets():
+        key("g")
+        wait_for(lambda s: not s["reading"] and s["matchCount"] == s["totalCount"] and not s["query"]
+                 and s["current"] is not None
+                 and s["current"]["text"].endswith("\x1fHEAD") and prompt("target"))
+    def leave_targets(bind):
+        key(bind)
+        after = wait_for(lambda s: s["query"] == "apple" and s["totalCount"] == len(files)
+                         and files_in(s) == apples and prompt("diffview"))
+        # Typing outside the filter prompt leaves the saved filter intact.
+        type_text("=")
+        wait_for(lambda s: s["query"] == "apple=")
+        reload("s", "apple=", apples)
+        key("BSpace")
+        wait_for(lambda s: s["query"] == "apple")
+        print(f"{bind} restored the filter to {after['matchCount']} of {after['totalCount']} rows")
+    def wait_for_targets(query, expected, total=None):
+        return wait_for(lambda s: not s["reading"] and (total is None or s["totalCount"] == total)
+                        and s["query"] == query and s["matchCount"] == len(expected)
+                        and target_subjects(s) == expected and s["current"] is not None
+                        and target_subject(s["current"]) in expected)
     run("git", "init", "-q", "-b", "main")
     run("git", "config", "user.name", "Test")
     run("git", "config", "user.email", "t@example.com")
@@ -106,7 +135,9 @@ with tempfile.TemporaryDirectory() as tmp:
         (directory / item).write_text("seed\n")
     run("git", "add", ".")
     run("git", "commit", "-qm", "seed")
-    run("git", "commit", "-qm", "latest", "--allow-empty")
+    for n in range(22):
+        subject = {10: "seed older", 21: "seed latest"}.get(n, f"history {n}")
+        commit_target(subject)
     for item in files:
         (directory / item).write_text("changed\n")
     (directory.parent / "bin").mkdir()
@@ -133,29 +164,39 @@ with tempfile.TemporaryDirectory() as tmp:
         for leave, message in (("Escape", "banana"), ("Enter", ""), ("Enter", "banana")):
             send_round_trip(leave, message, "apple", apples)
 
-        for leave in ("Escape", "Enter", "Escape"):
-            key("g")
-            wait_for(lambda s: s["matchCount"] == s["totalCount"] and not s["query"]
-                     and s["current"] is not None
-                     and s["current"]["text"].endswith("\x1fHEAD") and prompt("target"))
-            if leave == "Escape":
-                key("/")
-                wait_for(lambda s: prompt("filter"))
-                type_text("^seed")
-                wait_for(lambda s: s["query"] == "^seed" and s["matchCount"] == 1
-                         and s["current"]["text"].startswith("seed "))
-                key("Escape")
-                wait_for(lambda s: prompt("target"))
-            key(leave)
-            after = wait_for(lambda s: s["query"] == "apple" and s["totalCount"] == len(files)
-                             and files_in(s) == apples and prompt("diffview"))
-            # Typing outside the filter prompt leaves the saved filter intact.
-            type_text("=")
-            wait_for(lambda s: s["query"] == "apple=")
-            reload("s", "apple=", apples)
-            key("BSpace")
-            wait_for(lambda s: s["query"] == "apple")
-            print(f"{leave} restored the filter to {after['matchCount']} of {after['totalCount']} rows")
+        open_targets()
+        target_query = "^seed | 'more"
+        load_more = "* Load 10 more"
+        targets = {"seed latest", load_more}
+        key("/")
+        wait_for(lambda s: prompt("filter"))
+        type_text(target_query)
+        # fzf can keep reporting "reading" after typing, until the next reload.
+        wait_for(lambda s: s["query"] == target_query and target_subjects(s) == targets)
+        key("Escape")
+        wait_for(lambda s: prompt("target"))
+        for bind in ("Right", "C-Up", "C-Down"):
+            # A new commit distinguishes a reload from the filtered list already on screen.
+            subject = f"seed {bind}"
+            commit_target(subject)
+            targets.add(subject)
+            key(bind)
+            after = wait_for_targets(target_query, targets)
+            print(f"{bind} kept the target filter after reload")
+        run(*tmux, "send-keys", *["Right"] * len(targets))
+        wait_for(lambda s: s["current"] is not None and target_subject(s["current"]) == load_more)
+        key("Enter")
+        targets.add("seed older")
+        wait_for_targets(target_query, targets, after["totalCount"] + 10)
+        print("Load 10 more kept the target filter after reload")
+        leave_targets("Escape")
+
+        open_targets()
+        commit_target("reopened target")
+        key("C-Up")
+        wait_for(lambda s: not s["reading"] and s["matchCount"] == s["totalCount"] and not s["query"]
+                 and "reopened target" in target_subjects(s))
+        leave_targets("Enter")
 
         query = "berry)+up"
         edit_filter("apple", query, {berry})
