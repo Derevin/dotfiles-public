@@ -389,7 +389,9 @@ declared_repos() {
 # Sibling repos whose repos.conf line carries a links= table — install creates
 # their symlinks from their own content (dotfiles_install.py's repo_link_layers),
 # so a pull that moves one means install must relink. Deduped across both confs,
-# like declared_repos. Optional conf args override the defaults (for tests).
+# like declared_repos. A root line without links= drops the public line's table at
+# install but still lists the repo here, at worst a redundant relink. Optional
+# conf args override the defaults (for tests).
 link_repos() {
   local -A seen
   local conf name _ rest

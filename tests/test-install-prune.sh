@@ -33,9 +33,8 @@ install() {
     HOME="$home" PYTHONPATH="$PUBLIC_DIR" python3 -B - "$@" <<'PY'
 import dotfiles_install as d
 
-d.LINUX_TARBALLS = []
 d.LINUX_URL_ARTIFACTS = []
-d.load_repos = lambda layers: ({}, {}, {})
+d.load_repos = lambda layers: {}
 d.verify_dotfiles_location = lambda root: None
 d.apply_gnome_keybindings = lambda *args: None
 d.reload_tmux_conf = lambda *args: None

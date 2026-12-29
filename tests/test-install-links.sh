@@ -65,16 +65,16 @@ def write_results():
             print(f"{key}={value}", file=out)
 
 
-core, extra, links = d.load_repos([d.Layer(tmp / "layer")])
-results["links_skillpak"] = links.get("skillpak")
-results["links_plain"] = links.get("plain")
-results["extra_both"] = int("skillpak" in extra and "plain" in extra)
+repos = d.load_repos([d.Layer(tmp / "layer")])
+results["links_skillpak"] = repos["skillpak"].links
+results["links_plain"] = repos["plain"].links
+results["extra_both"] = int(all(repos[name].tier == "extra" for name in ("skillpak", "plain")))
 
 pairs = d.parse_link_table(tmp / "repos/skillpak/dotfiles.links")
 results["npairs"] = len(pairs)
 results["pair0_src"], results["pair0_dst"] = pairs[0]
 
-layers = d.repo_link_layers(links)
+layers = d.repo_link_layers(repos)
 results["nlayers"] = len(layers)
 results["root_ok"] = int(layers[0].root == tmp / "repos/skillpak")
 
@@ -92,7 +92,7 @@ if [[ "$invalid_results" == 0 ]]; then
 fi
 
 ok "links= parsed"                 "${links_skillpak:-}" "dotfiles.links"
-ok "unmarked repo absent from map" "${links_plain:-}"    "None"
+ok "unmarked repo has no table"     "${links_plain:-}"    "None"
 ok "both repos are extra"          "${extra_both:-}"     "1"
 ok "table parsed two pairs"        "${npairs:-}"         "2"
 ok "pair src"                      "${pair0_src:-}"      ".claude/skills/myskill"
@@ -121,7 +121,7 @@ ok "malformed table rejected" "$bad_links_error" \
 
 # A repo marked with links= but not on disk contributes no layer (and no error).
 absent=$(HOME="$TMP" PYTHONPATH="$PUBLIC_DIR" python3 -B -c \
-  "import dotfiles_install as d; print(len(d.repo_link_layers({'ghost': 'dotfiles.links'})))" 2>/dev/null)
+  "import dotfiles_install as d; print(len(d.repo_link_layers({'ghost': d.Repo('extra', 'remote', 'dotfiles.links')})))" 2>/dev/null)
 ok "absent repo contributes nothing" "${absent:-}" "0"
 
 report

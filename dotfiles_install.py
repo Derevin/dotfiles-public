@@ -10,9 +10,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.error
 import urllib.request
 import zipfile
+from collections import namedtuple
 from pathlib import Path
 
 DOTFILES = Path(__file__).resolve().parent
@@ -112,14 +112,9 @@ WINDOWS_COPY = [
     ("wsl/.wslconfig", ".wslconfig"),
 ]
 
-# Tarballs extracted before symlinking (none in the public layer — add your own,
-# e.g. a pinned tool build). The extracted tree should be gitignored; the tarball
-# is the tracked artifact. (tarball relative to DOTFILES, extract dir, strip count)
-LINUX_TARBALLS = []
-
-# Like LINUX_TARBALLS, but the archive is downloaded at install instead of tracked
-# in git — for tools too big to vendor (>50MB). Extracted tree should be gitignored.
-# Supports .zip and .tar.* archives. (url, extract dir, strip count, sha256)
+# Archives downloaded at install instead of tracked in git, for tools too big to
+# vendor (>50MB). The extracted tree should be gitignored. Supports .zip and
+# .tar.* archives. (url, extract dir, strip count, sha256)
 LINUX_URL_ARTIFACTS = []
 
 LINUX_ONLY = [
@@ -207,17 +202,17 @@ REMOVED = [
 
 
 class Layer:
-    """One source root contributing mappings, tarballs, and a repos.conf. The
-    installer composes an ordered list of layers and links each in turn, so a
-    later layer wins on a dst collision. A standalone install is one layer (this
-    file's own dir); the private superproject adds its own via main(extra_layers)."""
+    """One source root contributing mappings, URL artifacts, and a repos.conf. The
+    installer merges the mappings of an ordered list of layers, a later layer
+    winning on a dst collision, then links the result. A standalone install starts
+    from one layer (this file's own dir); the private superproject adds its own via
+    main(extra_layers)."""
 
-    def __init__(self, root, common=(), windows_only=(), linux_only=(), tarballs=(), url_artifacts=(), removed=()):
+    def __init__(self, root, common=(), windows_only=(), linux_only=(), url_artifacts=(), removed=()):
         self.root = Path(root)
         self.common = list(common)
         self.windows_only = list(windows_only)
         self.linux_only = list(linux_only)
-        self.tarballs = list(tarballs)
         self.url_artifacts = list(url_artifacts)
         self.removed = list(removed)
 
@@ -231,7 +226,7 @@ class Layer:
 
 def own_layer():
     """The layer rooted at this installer's own directory."""
-    return Layer(DOTFILES, COMMON, WINDOWS_ONLY, LINUX_ONLY, LINUX_TARBALLS, LINUX_URL_ARTIFACTS, REMOVED)
+    return Layer(DOTFILES, COMMON, WINDOWS_ONLY, LINUX_ONLY, LINUX_URL_ARTIFACTS, REMOVED)
 
 
 def merge_mappings(layers):
@@ -279,13 +274,16 @@ def verify_dotfiles_location(install_root):
     sys.exit(1)
 
 
+# links: the repo's link table, relative to its root, or None (see repo_link_layers).
+Repo = namedtuple("Repo", "tier remote links")
+
+
 def load_repos(layers):
-    """Parse every layer's repos.conf into (core, extra, links). core and extra
-    map name -> remote (core always cloned, extra opt-in via --extra); links maps
-    name -> a link table relative to the repo root, from an optional `links=<path>`
-    flag (see repo_link_layers). sync.sh reads the same files. Later layers override
-    earlier ones on a name collision."""
-    core, extra, links = {}, {}, {}
+    """Parse every layer's repos.conf into name -> Repo. Tier core is always
+    cloned, extra is opt-in via --extra; an optional `links=<path>` flag names the
+    link table. On a name collision a later layer's line replaces the whole entry.
+    sync.sh reads the same files."""
+    repos = {}
     for layer in layers:
         manifest = layer.repos_conf
         if not manifest.exists():
@@ -295,33 +293,38 @@ def load_repos(layers):
             if not line or line.startswith("#"):
                 continue
             name, tier, remote, *flags = line.split()
-            if tier == "core":
-                core[name] = remote
-            elif tier == "extra":
-                extra[name] = remote
-            else:
+            if tier not in ("core", "extra"):
                 sys.exit(f"repos.conf: bad tier {tier!r} for {name!r} (want core|extra)")
+            links = None
             for flag in flags:
                 key, sep, val = flag.partition("=")
                 if key == "links" and sep and val:
-                    links[name] = val
+                    links = val
                 else:
                     sys.exit(f"repos.conf: bad flag {flag!r} for {name!r} (want links=<path>)")
-    return core, extra, links
+            repos[name] = Repo(tier, remote, links)
+    return repos
 
 
 def clone_repo(name: str, remote: str, dry_run: bool, verbose: bool = False):
+    """Clone a missing repo into ~/repos. False when the clone failed; the caller
+    carries on, so one unreachable remote doesn't cost the links."""
     if IS_WINDOWS:
-        return
+        return True
     dest = HOME / "repos" / name
     if dest.exists():
         if verbose:
             print(f"  skip ({name} already cloned) {dest}")
-        return
+        return True
     action(f"  clone {remote} -> {dest}")
     if not dry_run:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "clone", remote, str(dest)], check=True)
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "clone", remote, str(dest)], check=True)
+        except (subprocess.CalledProcessError, OSError) as e:
+            action(f"  warn: clone failed {remote}: {e}")
+            return False
+    return True
 
 
 def parse_link_table(path: Path):
@@ -341,7 +344,7 @@ def parse_link_table(path: Path):
     return mappings
 
 
-def repo_link_layers(repo_links, verbose=False):
+def repo_link_layers(repos, verbose=False):
     """A Layer per cloned repo that declares a `links=` table, so a repo too
     private or separate to live in this tree still installs its symlinks through
     the one link pipeline. Presence-gated: a repo not on disk (an --extra never
@@ -349,45 +352,20 @@ def repo_link_layers(repo_links, verbose=False):
     present. A declared-but-missing table warns rather than aborts, like the
     installer's other best-effort steps."""
     layers = []
-    for name, links_rel in repo_links.items():
+    for name, repo in repos.items():
+        if repo.links is None:
+            continue
         repo_root = HOME / "repos" / name
         if not repo_root.exists():
             if verbose:
                 print(f"  skip (repo {name} not cloned) {repo_root}")
             continue
-        table = repo_root / links_rel
+        table = repo_root / repo.links
         if not table.exists():
             action(f"  warn: links table not found {table}")
             continue
         layers.append(Layer(repo_root, common=parse_link_table(table)))
     return layers
-
-
-def extract_tarball(tarball: Path, extract_dir: Path, strip: int, dry_run: bool, verbose: bool = False):
-    marker = extract_dir / ".installed-from-mtime"
-    tarball_mtime = str(int(tarball.stat().st_mtime))
-    if marker.exists() and marker.read_text().strip() == tarball_mtime:
-        if verbose:
-            print(f"  skip (already extracted) {extract_dir}")
-        return
-
-    action(f"  extract {tarball} -> {extract_dir}")
-    if dry_run:
-        return
-
-    if extract_dir.exists():
-        shutil.rmtree(extract_dir)
-    extract_dir.mkdir(parents=True)
-    with tarfile.open(tarball, "r:*") as tf:
-        members = []
-        for m in tf.getmembers():
-            parts = Path(m.name).parts
-            if len(parts) <= strip:
-                continue
-            m.name = str(Path(*parts[strip:]))
-            members.append(m)
-        tf.extractall(extract_dir, members=members)
-    marker.write_text(tarball_mtime)
 
 
 def _extract_stripped(archive: Path, extract_dir: Path, strip: int):
@@ -422,13 +400,40 @@ def _extract_stripped(archive: Path, extract_dir: Path, strip: int):
             tf.extractall(extract_dir, members=members)
 
 
+DOWNLOAD_TIMEOUT = 60  # seconds without data from the server
+
+
+class Sha256Mismatch(OSError):
+    def __init__(self, url, digest):
+        super().__init__(f"sha256 mismatch for {url} (got {digest})")
+        self.digest = digest
+
+
+def download_verified(url, sha256, dest):
+    """Download url to the file dest and verify its sha256. Raises OSError on a
+    failed or stalled connection, an empty sha256 or a mismatch; a mismatch also
+    deletes dest. A malformed response, such as a chunked body cut short, raises
+    http.client.HTTPException, which is not an OSError."""
+    if not sha256:
+        raise OSError(f"no sha256 given for {url}")
+    req = urllib.request.Request(url, headers={"User-Agent": "dotfiles-installer"})
+    h = hashlib.sha256()
+    with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp, open(dest, "wb") as out:
+        for chunk in iter(lambda: resp.read(1 << 20), b""):
+            h.update(chunk)
+            out.write(chunk)
+    if h.hexdigest() != sha256:
+        os.unlink(dest)
+        raise Sha256Mismatch(url, h.hexdigest())
+
+
 def fetch_url_artifact(url, extract_dir: Path, strip: int, sha256: str, dry_run: bool, verbose: bool = False):
     """Download an archive from URL and extract it into extract_dir — for tools too
     big to vendor in git (>50MB). Idempotent via a marker recording (url, sha256):
     re-runs skip when unchanged, so the download only happens on first install or a
-    version bump. sha256 ('' to skip) is verified before extraction; on a network
-    error or hash mismatch we warn and leave any prior install intact, rather than
-    aborting the whole installer."""
+    version bump. sha256 is verified before extraction; on a network error or hash
+    mismatch we warn and leave any prior install intact, rather than aborting the
+    whole installer."""
     marker = extract_dir / ".installed-from-url"
     want = f"{url}\n{sha256}"
     if marker.exists() and marker.read_text() == want:
@@ -444,26 +449,40 @@ def fetch_url_artifact(url, extract_dir: Path, strip: int, sha256: str, dry_run:
     os.close(fd)
     tmp_path = Path(tmp_name)
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "dotfiles-installer"})
-        with urllib.request.urlopen(req) as resp, open(tmp_path, "wb") as out:
-            shutil.copyfileobj(resp, out)
-        if sha256:
-            h = hashlib.sha256()
-            with open(tmp_path, "rb") as f:
-                for chunk in iter(lambda: f.read(1 << 20), b""):
-                    h.update(chunk)
-            if h.hexdigest() != sha256:
-                action(f"  warn: sha256 mismatch for {url} — skipping (got {h.hexdigest()})")
-                return
+        download_verified(url, sha256, tmp_path)
         if extract_dir.exists():
             shutil.rmtree(extract_dir)
         extract_dir.mkdir(parents=True)
         _extract_stripped(tmp_path, extract_dir, strip)
         marker.write_text(want)
-    except (urllib.error.URLError, OSError) as e:
+    except Sha256Mismatch as e:
+        action(f"  warn: sha256 mismatch for {url} — skipping (got {e.digest})")
+    except OSError as e:
         action(f"  warn: failed to fetch {url}: {e}")
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+def _back_up(dst: Path, dry_run: bool) -> bool:
+    """Rename dst to the first free name among dst.bak, dst.bak.1, dst.bak.2, …
+    False when it can't be renamed, so must not be replaced."""
+    backup = dst.with_name(dst.name + ".bak")
+    n = 0
+    while os.path.lexists(backup):
+        n += 1
+        backup = dst.with_name(f"{dst.name}.bak.{n}")
+    if not dry_run:
+        try:
+            dst.rename(backup)
+        except OSError as e:
+            # Read-only bind-mounted file (e.g. ~/.gitconfig in a container) —
+            # renaming a mountpoint fails with EBUSY. os.path.ismount can't predict
+            # it when the bind source shares the parent's device, so catch the
+            # failure instead. Leave it; the mount is the intended content.
+            action(f"  skip (cannot replace: {e.strerror}) {dst}")
+            return False
+    action(f"  backup {dst} -> {backup}")
+    return True
 
 
 def link(src: Path, dst: Path, dry_run: bool, verbose: bool = False):
@@ -476,28 +495,17 @@ def link(src: Path, dst: Path, dry_run: bool, verbose: bool = False):
             return
         if needs_native:
             action(f"  replacing MSYS symlink with native: {dst}")
+        else:
+            action(f"  replace link {dst} (was -> {os.readlink(dst)})")
         if not dry_run:
             try:
                 dst.unlink()
             except OSError as e:
                 action(f"  skip (cannot replace: {e.strerror}) {dst}")
                 return
-
-    if dst.exists():
-        backup = dst.with_suffix(dst.suffix + ".bak")
-        if dry_run:
-            action(f"  backup {dst} -> {backup}")
-        else:
-            try:
-                dst.rename(backup)
-            except OSError as e:
-                # Read-only bind-mounted file (e.g. ~/.gitconfig in a container) —
-                # renaming a mountpoint fails with EBUSY. os.path.ismount can't predict
-                # it when the bind source shares the parent's device, so catch the
-                # failure instead. Leave it; the mount is the intended content.
-                action(f"  skip (cannot replace: {e.strerror}) {dst}")
-                return
-            action(f"  backup {dst} -> {backup}")
+    elif dst.exists():
+        if not _back_up(dst, dry_run):
+            return
 
     action(f"  link {dst} -> {src}")
     if not dry_run:
@@ -522,18 +530,38 @@ def link(src: Path, dst: Path, dry_run: bool, verbose: bool = False):
 
 def copy_file(src: Path, dst: Path, dry_run: bool, verbose: bool = False):
     """Materialize a real copy, replacing any symlink a prior install left — for
-    targets a symlink-following reader rejects (see WINDOWS_COPY)."""
+    targets a symlink-following reader rejects (see WINDOWS_COPY). A record of the
+    last copy's sha256 tells the installer's own older copy, overwritten, from a
+    file someone else wrote, backed up first."""
+    record = HOME / ".local/state/dotfiles/copied" / dst.relative_to(HOME)
+    data = src.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+
+    def write_record():
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(digest + "\n")
+
     if dst.is_symlink():
         if not dry_run:
             dst.unlink()
-    elif dst.is_file() and dst.read_bytes() == src.read_bytes():
-        if verbose:
-            print(f"  skip (copy up to date) {dst}")
-        return
+    elif dst.exists():
+        current = hashlib.sha256(dst.read_bytes()).hexdigest() if dst.is_file() else None
+        recorded = record.read_text().strip() if record.exists() else None
+        if current == digest:
+            # Adopt a copy that has no current record, or the next change to src
+            # would back it up as someone else's.
+            if recorded != digest and not dry_run:
+                write_record()
+            if verbose:
+                print(f"  skip (copy up to date) {dst}")
+            return
+        if (current is None or current != recorded) and not _back_up(dst, dry_run):
+            return
     action(f"  copy {dst} <- {src}")
     if not dry_run:
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, dst)
+        dst.write_bytes(data)
+        write_record()
 
 
 def prune(root: Path, dst_rels, dry_run: bool, verbose: bool = False):
@@ -812,12 +840,6 @@ GH_KEYRING_SHA = "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a81
 GH_SOURCES = "/etc/apt/sources.list.d/github-cli.list"
 
 
-def _fetch(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "dotfiles-installer"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return resp.read()
-
-
 def _ensure_gh(dry_run, verbose):
     keyring = Path(GH_KEYRING)
     sources = Path(GH_SOURCES)
@@ -845,11 +867,11 @@ def _ensure_gh(dry_run, verbose):
         return
 
     if stale_key:
-        key = _fetch(GH_KEYRING_URL)
-        digest = hashlib.sha256(key).hexdigest()
-        if digest != GH_KEYRING_SHA:
-            raise OSError(f"gh keyring sha256 mismatch (got {digest})")
-        _write_root_file(keyring, key)
+        with tempfile.TemporaryDirectory(prefix="dotfiles-gh-") as tmp:
+            download = os.path.join(tmp, "keyring.gpg")
+            download_verified(GH_KEYRING_URL, GH_KEYRING_SHA, download)
+            with open(download, "rb") as f:
+                _write_root_file(keyring, f.read())
     if stale_sources:
         _write_root_file(sources, sources_text)
     try:
@@ -941,7 +963,9 @@ def main(extra_layers=(), install_root=None, provision=None, prepare=None):
     layers = [own_layer(), *extra_layers]
     if install_root is None:
         install_root = DOTFILES
-    core_repos, extra_repos, repo_links = load_repos(layers)
+    repos = load_repos(layers)
+    core_repos = [name for name, repo in repos.items() if repo.tier == "core"]
+    extra_repos = [name for name, repo in repos.items() if repo.tier == "extra"]
 
     parser = argparse.ArgumentParser(description="Install dotfiles symlinks")
     parser.add_argument("--dry-run", action="store_true", help="Preview without making changes")
@@ -953,6 +977,8 @@ def main(extra_layers=(), install_root=None, provision=None, prepare=None):
         help="Also clone optional repos into ~/repos (choices: %(choices)s)",
     )
     args = parser.parse_args()
+    if IS_WINDOWS and args.extra:
+        parser.error("--extra: repos are not cloned on Windows")
 
     if args.dry_run:
         print("DRY RUN — no changes will be made\n")
@@ -984,25 +1010,17 @@ def main(extra_layers=(), install_root=None, provision=None, prepare=None):
     if provision is not None and not args.no_provision:
         provision(args.dry_run, args.verbose)
 
-    for name, remote in core_repos.items():
-        clone_repo(name, remote, args.dry_run, args.verbose)
-    for name in args.extra:
-        clone_repo(name, extra_repos[name], args.dry_run, args.verbose)
+    clone_failed = False
+    for name in [*core_repos, *args.extra]:
+        if not clone_repo(name, repos[name].remote, args.dry_run, args.verbose):
+            clone_failed = True
 
     # Repos that ship a links= table join as layers, after cloning so a just-cloned
     # --extra links in the same run. Presence-gated, so a bare re-run relinks only
     # repos on disk; the existing merge/link/prune pipeline does the rest.
-    layers = layers + repo_link_layers(repo_links, args.verbose)
+    layers = layers + repo_link_layers(repos, args.verbose)
 
     if not IS_WINDOWS:
-        for layer in layers:
-            for tar_rel, dir_rel, strip in layer.tarballs:
-                tarball = layer.root / tar_rel
-                if not tarball.exists():
-                    action(f"  warn: tarball not found {tarball}")
-                    continue
-                extract_tarball(tarball, layer.root / dir_rel, strip, args.dry_run, args.verbose)
-
         for layer in layers:
             for url, dir_rel, strip, sha in layer.url_artifacts:
                 fetch_url_artifact(url, layer.root / dir_rel, strip, sha, args.dry_run, args.verbose)
@@ -1031,6 +1049,8 @@ def main(extra_layers=(), install_root=None, provision=None, prepare=None):
 
     if _actions_taken == 0:
         print("install: ✓")
+    if clone_failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

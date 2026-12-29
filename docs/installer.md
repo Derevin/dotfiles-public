@@ -66,11 +66,10 @@ when the unpacked copy fails a smoke test.
 
 Anything over the 50MB vendoring cap is fetched from its upstream release at
 install time instead of being tracked in git. Declare it as
-`(url, extract-dir, strip, sha256)` in the layer's `LINUX_URL_ARTIFACTS`,
-paralleling `LINUX_TARBALLS`, with a mapping symlinking the extracted binary. The
-installer downloads, verifies the sha256, and extracts into a gitignored dir,
-staying idempotent via a local marker so re-runs need no network. A bump changes
-url and sha256 together.
+`(url, extract-dir, strip, sha256)` in the layer's `LINUX_URL_ARTIFACTS`, with a
+mapping symlinking the extracted binary. The installer downloads, verifies the
+sha256, and extracts into a gitignored dir, staying idempotent via a local marker
+so re-runs need no network. A bump changes url and sha256 together.
 
 ## System provisioning
 

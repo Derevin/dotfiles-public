@@ -13,6 +13,7 @@ python3 -B - "$SCRIPT_DIR/../dotfiles_install.py" <<'PY'
 from contextlib import ExitStack
 import hashlib
 import importlib.util
+import io
 from pathlib import Path
 import subprocess
 import sys
@@ -44,7 +45,8 @@ class GhTest(unittest.TestCase):
         self.changes = []
         stack.enter_context(patch.object(installer, "Path", side_effect=lambda path: self.root / path.lstrip("/")))
         stack.enter_context(patch.object(installer, "GH_KEYRING_SHA", hashlib.sha256(KEY).hexdigest()))
-        stack.enter_context(patch.object(installer, "_fetch", side_effect=lambda url: self.served))
+        stack.enter_context(patch.object(
+            installer.urllib.request, "urlopen", side_effect=lambda *args, **kwargs: io.BytesIO(self.served)))
         stack.enter_context(patch.object(installer, "action"))
         stack.enter_context(patch.object(installer.subprocess, "run", side_effect=self.run_command))
 
@@ -101,10 +103,22 @@ class GhTest(unittest.TestCase):
 
     def test_reject_key_mismatch(self):
         self.served = b"tampered"
-        with self.assertRaises(OSError):
+        with self.assertRaisesRegex(OSError, hashlib.sha256(b"tampered").hexdigest()):
             installer._ensure_gh(dry_run=False, verbose=False)
         self.assertFalse(self.keyring.exists())
         self.assertFalse(self.sources.exists())
+        self.assertEqual(self.changes, [])
+
+    def test_provision_warns_on_key_mismatch(self):
+        self.served = b"tampered"
+        others = ("_ensure_apt_packages", "_ensure_sysstat", "_ensure_earlyoom", "_ensure_node",
+                  "_ensure_claude_code", "_ensure_codex", "_check_cli_logins")
+        with patch.multiple(installer, IS_WINDOWS=False, **{name: lambda *args: None for name in others}), \
+                patch.object(installer.shutil, "which", return_value="/usr/bin/apt-get"):
+            installer.provision(dry_run=False, verbose=False)
+        printed = "\n".join(call.args[0] for call in installer.action.call_args_list)
+        self.assertRegex(printed, f"warn: _ensure_gh failed: .*{hashlib.sha256(b'tampered').hexdigest()}")
+        self.assertFalse(self.keyring.exists())
         self.assertEqual(self.changes, [])
 
     def test_retry_after_install_failure(self):
