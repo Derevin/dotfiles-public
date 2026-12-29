@@ -157,6 +157,8 @@ A started task leaves the list at once and returns if its start fails.
 Press `p` on a todo task to plan it. Press `d` on a lab to drop it. A guard
 refusal offers `y` to force the drop. Press `g` to jump to a pane showing the
 selected lab, or see an error if no pane shows it.
+The bar returns to key hints after 5 seconds for successes and 30 seconds for
+errors, except during an active action or a force prompt.
 
 Labania opens in the bottom-right of the dotfiles workspace when installed.
 
