@@ -86,7 +86,7 @@ chmod +x "$BIN/setsid" "$BIN/tmux" "$BIN/tmux-state.sh" "$BIN/sync.sh"
 # as in a pane, so the fake respawn's hangup cannot reach the test.
 run_go() {
     : > "$CALLS"
-    { "$REAL_SETSID" -w "$GO" >/dev/null 2>&1; } 2>/dev/null
+    { "$REAL_SETSID" -w "$GO" >/dev/null 2>"$TMP/go.err"; } 2>/dev/null
     GO_RC=$?
     for _ in $(seq 1 50); do
         grep -q '^sync:' "$CALLS" && { sleep 0.3; return 0; }
@@ -143,5 +143,14 @@ GO_REPLAYED=1 run_go
 ok "go after replay with only one window: runs sync rather than replaying" \
     "$(grep -E '^(tmux:set-option -so|tmux-state:restore|sync:)' "$CALLS")" \
     "$(printf '%s\n' 'tmux:set-option -so @tmux-state-replayed 1' 'sync:')"
+
+# --- pane-lib.sh missing: nothing to hand the pane over with, so no replay ----
+mkdir "$TMP/no-lib"
+cp "$GO" "$TMP/no-lib/go.sh"
+GO="$TMP/no-lib/go.sh" run_go
+ok "go without pane-lib.sh: runs sync in place and marks and restores nothing" \
+    "$(grep -E '^(tmux:set-option|tmux:respawn-pane|tmux-state:|sync:)' "$CALLS")" \
+    "$(printf '%s\n' 'tmux-state:show' 'sync:')"
+ok "go without pane-lib.sh: says so" "$(cat "$TMP/go.err")" 'go.sh: cannot find pane-lib.sh — not replaying'
 
 report

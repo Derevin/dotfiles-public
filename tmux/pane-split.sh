@@ -27,8 +27,8 @@ shift
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # pane-lib.sh sits beside this script once installed; in the repo the tmux and
-# script helpers are kept apart, and the private tmux scripts a level further.
-for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts" "$SCRIPT_DIR/../public/scripts"; do
+# script helpers are kept apart.
+for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts"; do
     [ -f "$d/pane-lib.sh" ] && { source "$d/pane-lib.sh"; break; }
 done
 declare -F pane_split >/dev/null || { echo "pane-split.sh: cannot find pane-lib.sh" >&2; exit 1; }

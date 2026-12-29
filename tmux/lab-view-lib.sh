@@ -13,7 +13,7 @@ if [[ ${BASH_SOURCE[0]} == */* ]]; then
   lab_view_dir=${BASH_SOURCE[0]%/*}
   lab_view_dir=${lab_view_dir:-/}
 fi
-for lab_lib_dir in "$lab_view_dir" "$lab_view_dir/../scripts" "$lab_view_dir/../public/scripts"; do
+for lab_lib_dir in "$lab_view_dir" "$lab_view_dir/../scripts"; do
   [ -f "$lab_lib_dir/lab-lib.sh" ] && { source "$lab_lib_dir/lab-lib.sh"; break; }
 done
 unset lab_view_dir lab_lib_dir

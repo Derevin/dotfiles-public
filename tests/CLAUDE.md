@@ -12,6 +12,8 @@ working in.
 A command started in a tmux pane is still running when the script that started it
 returns: poll for what it writes (a stub's log line) with the test's `wait_for`, never
 a bare `grep`. An earlier wait on another pane doesn't cover it.
+The log line can land before the command exits, so a case that needs the pane idle
+next also waits for its `#{pane_current_command}` to be the shell again.
 
 A test that greps command prose matches inside the paragraph or bullet that
 carries the rule; a section-wide match still passes when the wording sits in the

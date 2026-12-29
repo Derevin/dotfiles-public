@@ -52,8 +52,8 @@ TAKEOVER=0
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # lab-lib.sh sits beside this script once installed; in the repo the tmux and
-# script helpers are kept apart, and the private tmux scripts a level further.
-for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts" "$SCRIPT_DIR/../public/scripts"; do
+# script helpers are kept apart.
+for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts"; do
     if [ -f "$d/lab-lib.sh" ]; then
         source "$d/lab-lib.sh"
         source "$d/pane-lib.sh" || exit 1
@@ -65,12 +65,7 @@ done
 declare -F lab_resolve >/dev/null || { echo "workspace-dotfiles.sh: cannot find lab-lib.sh" >&2; exit 1; }
 
 if [[ -n "$TMUX" ]]; then
-    # Disambiguate window name: $BASE → ${BASE}2 → ${BASE}3 ...
-    while tmux list-windows -F '#{window_name}' | grep -qx "$WINDOW"; do
-        NUM="${WINDOW#"$BASE"}"
-        NUM="${NUM:-1}"
-        WINDOW="$BASE$((NUM + 1))"
-    done
+    WINDOW=$(next_window_name "$BASE") || exit 1
 
     pane_count=$(tmux list-panes -F x | wc -l)
     if [[ $pane_count -eq 1 ]]; then

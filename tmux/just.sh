@@ -95,11 +95,56 @@ run_just() {
     if [ "$scope" = global ]; then just -g "$@"; else just "$@"; fi
 }
 
-# `just --show` renders the header as `name p1 p2='default':`, and its params
-# are what the picker has to fill.
-recipe_params() {
-    printf '%s\n' "$2" | grep -m1 "^${1}\b" |
-        sed -n 's/^[^ ]* \(.*\):$/\1/p' | tr ' ' '\n' | grep -v '^[[:space:]]*$'
+# Per-recipe metadata comes from one jq-parsed `just --dump` per scope;
+# per-recipe `just --show` spawns make the listing visibly slow. Without jq, fall
+# back to per-recipe shows.
+HAVE_JQ=0
+command -v jq >/dev/null 2>&1 && HAVE_JQ=1
+dump_recipes() { run_just "$1" --dump --dump-format json 2>/dev/null; }
+
+# load_params <recipe> <dump> <show> — the params the picker has to fill, in
+# order: param_names, param_defaults, and param_kinds:
+#   required    no default
+#   literal     the default is its value
+#   expression  only just can evaluate it; the default is empty
+# Variadics are left out. Without jq or a dump, they come from the header
+# `just --show` renders as `name p1 p2='default':`; split on spaces, so a default
+# holding one is misread, every default counts as literal, and exported params
+# ($name) are left out too.
+load_params() {
+    local recipe=$1 dump=$2 show=$3 fields param i
+    param_names=() param_kinds=() param_defaults=()
+    if [ "$HAVE_JQ" -eq 1 ] && [ -n "$dump" ] && fields=$(jq -rj --arg name "$recipe" '
+            .recipes[$name] // .recipes[.aliases[$name].target // ""]
+            | [.parameters[]? | select((.kind // "singular") == "singular")
+                | .name,
+                  (.default | if . == null then "required"
+                              elif type == "string" then "literal"
+                              else "expression" end),
+                  (.default | if type == "string" then . else "" end)]
+            | @sh' <<< "$dump" 2>/dev/null); then
+        # @sh quotes every field, so this only splits them.
+        eval "fields=($fields)"
+        for ((i = 0; i < ${#fields[@]}; i += 3)); do
+            param_names+=("${fields[i]}")
+            param_kinds+=("${fields[i + 1]}")
+            param_defaults+=("${fields[i + 2]}")
+        done
+        return
+    fi
+    while IFS= read -r param; do
+        [[ "$param" == [\*+\$]* ]] && continue
+        param_names+=("${param%%=*}")
+        if [[ "$param" == *"="* ]]; then
+            param=${param#*=}
+            param_kinds+=(literal)
+            param_defaults+=("${param//\'/}")
+        else
+            param_kinds+=(required)
+            param_defaults+=("")
+        fi
+    done < <(printf '%s\n' "$show" | grep -m1 "^${recipe}\b" |
+        sed -n 's/^[^ ]* \(.*\):$/\1/p' | tr ' ' '\n' | grep -v '^[[:space:]]*$')
 }
 
 wait_for_fill() {
@@ -147,15 +192,21 @@ if [ "${1:-}" = --preview ]; then
             fill_file[$key]=${job:+"${JUST_FILL_INDEX%/*}/$job"}
         done < "$JUST_FILL_INDEX"
     fi
+    # The list's own dump, while it is there.
+    dump=""
+    if [ "$HAVE_JQ" -eq 1 ]; then
+        [ -z "${JUST_FILL_INDEX:-}" ] || dump=$(cat "${JUST_FILL_INDEX%/*}/$2.json" 2>/dev/null)
+        [ -n "$dump" ] || dump=$(dump_recipes "$2")
+    fi
+    load_params "${3:-}" "$dump" "$show"
     fills=""
-    while IFS= read -r param; do
-        [[ "$param" == [\*+\$]* ]] && continue
-        [[ "$param" == *"="* ]] || continue
-        name="${param%%=*}"
-        # Only a chooser's answer is worth a line: a default with nothing behind
-        # it is already shown, in the header, exactly as it will be passed.
+    for i in "${!param_names[@]}"; do
+        [ "${param_kinds[i]}" != required ] || continue
+        name=${param_names[i]}
+        # Only a chooser's answer is worth a line: the header already shows the
+        # default.
         param_fill "$2" "$3" "$name" "" && fills+=" ${name}=${fill}"
-    done < <(recipe_params "${3:-}" "$show")
+    done
     [ -n "$fills" ] && printf '\nenter passes:%s   (ctrl-o to choose)\n' "$fills"
     exit 0
 fi
@@ -166,8 +217,8 @@ SCRIPT_DIR=${BASH_SOURCE[0]}
 SCRIPT_DIR=${SCRIPT_DIR%/*}
 SCRIPT_DIR=${SCRIPT_DIR:-/}
 # lab-lib.sh sits beside this script once installed; in the repo the tmux and
-# script helpers are kept apart, and the private tmux scripts a level further.
-for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts" "$SCRIPT_DIR/../public/scripts"; do
+# script helpers are kept apart.
+for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts"; do
     if [ -f "$d/lab-lib.sh" ]; then
         source "$d/lab-lib.sh"
         source "$d/pane-lib.sh" || exit 1
@@ -233,6 +284,8 @@ lab_pane_busy() {
     [ "$count" -ne 1 ]
 }
 
+lab_pane_idle() { ! lab_pane_busy "$1"; }
+
 # Is a host pane busy? pane_current_command names the foreground process, and
 # that name is "bash" both for an idle shell and for a bash script running in
 # it, where send-keys would be swallowed by the running program. The tty's
@@ -250,17 +303,6 @@ pane_busy() {
     [ "$tpgid" != "$pid" ]
 }
 
-# Hide per-repo recipes whose backing repo isn't checked out. A recipe opts in
-# with a `# requires-repo <name>` body marker (the `@#` form is a silent no-op);
-# we drop it from the listing when ~/repos/<name> is absent — so e.g. recipes
-# for a given repo only appear where that repo exists. Fails open: any parse
-# miss leaves the recipe visible.
-#
-# Per-recipe metadata (requires-repo marker, recipe identity for dedup) comes
-# from one jq-parsed `just --dump` per scope — per-recipe `just --show` spawns
-# make the listing visibly slow. Without jq, fall back to per-recipe shows.
-HAVE_JQ=0
-command -v jq >/dev/null 2>&1 && HAVE_JQ=1
 # A preselected recipe needs no rows: with jq, the dump answers for it.
 PICK_DIRECT=0
 [ -n "$PICK_SCOPE" ] && [ "$HAVE_JQ" -eq 1 ] && PICK_DIRECT=1
@@ -274,6 +316,11 @@ split_listing() {
     [[ "$flags" == *f* ]] || set +f
 }
 
+# Hide per-repo recipes whose backing repo isn't checked out. A recipe opts in
+# with a `# requires-repo <name>` body marker (the `@#` form is a silent no-op);
+# we drop it from the listing when ~/repos/<name> is absent — so e.g. recipes
+# for a given repo only appear where that repo exists. Fails open: any parse
+# miss leaves the recipe visible.
 drop_missing_repos() {
     local scope="$1" line name show repo kept=""
     local -a rows
@@ -284,11 +331,7 @@ drop_missing_repos() {
             repo=${recipe_req[$scope|$name]:-}
             [ "$repo" = "-" ] && repo=""
         else
-            if [ "$scope" = global ]; then
-                show=$(just -g --show "$name" 2>/dev/null)
-            else
-                show=$(just --show "$name" 2>/dev/null)
-            fi
+            show=$(run_just "$scope" --show "$name" 2>/dev/null)
             repo=$(printf '%s\n' "$show" | sed -nE 's/^[[:space:]]*@?#[[:space:]]*requires-repo[[:space:]]+([^[:space:]]+).*/\1/p' | head -1)
         fi
         if [ -n "$repo" ] && [ ! -d "$HOME/repos/$repo" ]; then
@@ -438,7 +481,6 @@ strip_directives='s/[[:space:]]+#[[:space:]]*(background_takeover|background|hos
 list_recipes() {
     run_just "$1" --list --list-heading '' --list-prefix '' 2>/dev/null | sed -E "$strip_directives"
 }
-dump_recipes() { run_just "$1" --dump --dump-format json 2>/dev/null; }
 
 [ "$PROFILE" -eq 0 ] || profile_stage startup
 project="" global="" show_pid=""
@@ -572,7 +614,7 @@ if [ -n "$global" ] && [ -n "$project" ]; then
             [ -n "${recipe_json[project|$name]:-}" ] &&
                 [ "${recipe_json[project|$name]}" = "${recipe_json[global|$name]:-}" ] || continue
         else
-            [ "$(just --show "$name" 2>/dev/null)" = "$(just -g --show "$name" 2>/dev/null)" ] || continue
+            [ "$(run_just project --show "$name" 2>/dev/null)" = "$(run_just global --show "$name" 2>/dev/null)" ] || continue
         fi
         project=$(echo "$project" | awk -v r="$name" '$1 != r')
     done
@@ -660,17 +702,15 @@ else
     recipe=$(echo "$selection" | awk '{print $2}')
 fi
 
-# Get recipe parameters from `just --show`
 if [ -n "$show_pid" ]; then
     wait "$show_pid"
     show=$(< "$FILL_DIR/show")
-elif [ "$source" = "global" ]; then
-    show=$(just -g --show "$recipe" 2>/dev/null)
 else
-    show=$(just --show "$recipe" 2>/dev/null)
+    show=$(run_just "$source" --show "$recipe" 2>/dev/null)
 fi
 
-params=$(recipe_params "$recipe" "$show")
+if [ "$source" = global ]; then dump=${gdump:-}; else dump=${pdump:-}; fi
+load_params "$recipe" "$dump" "$show"
 
 # Ctrl-o runs this recipe's choosers again, so its fills finish first. Otherwise
 # param_fill waits for each default as it is passed, and a chooser ahead of it
@@ -684,131 +724,134 @@ if [ "$ASK_OPTIONAL" -eq 1 ]; then
     stop_fills
 fi
 
-args=()
-if [ -n "$params" ]; then
-    for param in $params; do
-        # Skip variadic params (*args, +args, $args)
-        [[ "$param" == [\*+\$]* ]] && continue
+ask_expression() {
+    printf '%s [expression default]: ' "$1"
+    read -r val
+}
 
-        # Extract parameter name and default
-        if [[ "$param" == *"="* ]]; then
-            name="${param%%=*}"
-            default="${param#*=}"
-            default="${default//\'/}"
-            has_default=1
-        else
-            name="$param"
-            default=""
-            has_default=0
-        fi
+# omitted[i] marks an expression default nothing filled: just applies it, if the
+# argument can be left out.
+args=() omitted=()
+for i in "${!param_names[@]}"; do
+    name=${param_names[i]}
+    kind=${param_kinds[i]}
+    default=${param_defaults[i]}
 
-        # A param the recipe gives a default is filled, not asked: the default
-        # is the answer nearly every time, and a chooser for it is a popup with
-        # one likely outcome. ctrl-o on the recipe is where the other answers
-        # live — for an empty default, the recipe's own fallback decides.
-        if [ "$has_default" -eq 1 ] && [ "$ASK_OPTIONAL" -eq 0 ]; then
-            param_fill "$source" "$recipe" "$name" "$default"
-            args+=("$fill")
-            continue
-        fi
+    # A param the recipe gives a default is filled, not asked: the default
+    # is the answer nearly every time, and a chooser for it is a popup with
+    # one likely outcome. ctrl-o on the recipe is where the other answers
+    # live — for an empty default, the recipe's own fallback decides. An
+    # expression default nothing filled may still be asked for below.
+    if [ "$kind" != required ] && [ "$ASK_OPTIONAL" -eq 0 ]; then
+        param_fill "$source" "$recipe" "$name" "$default" || [ "$kind" = literal ] || omitted[i]=1
+        args+=("$fill")
+        continue
+    fi
 
-        # Check for chooser recipe: _recipe-param (provides fzf values). With
-        # the dump maps, existence is a map lookup and the chooser's output
-        # streams straight into fzf — the picker opens before slow probes
-        # (docker/coder) finish. An empty-output chooser falls through to the
-        # typed prompt: --exit-0 auto-closes the empty fzf, and the tee'd file
-        # distinguishes "chooser produced nothing" from "user cancelled".
-        chooser="_${recipe}-${name}"
-        chooser_empty=0
+    # Check for chooser recipe: _recipe-param (provides fzf values). With
+    # the dump maps, existence is a map lookup and the chooser's output
+    # streams straight into fzf — the picker opens before slow probes
+    # (docker/coder) finish. An empty-output chooser falls through to the
+    # typed prompt: --exit-0 auto-closes the empty fzf, and the tee'd file
+    # distinguishes "chooser produced nothing" from "user cancelled".
+    chooser="_${recipe}-${name}"
+    chooser_empty=0
 
-        # A chooser marked `@# picker` owns its own interactive UI and prints the
-        # chosen value; run it attached to the popup and take its stdout. Piping
-        # it into fzf like a value list would make the user pick twice.
-        if [ "$HAVE_JQ" -eq 1 ]; then
-            is_pick=${recipe_pick[$source|$chooser]:-}
-        elif [ "$source" = "global" ]; then
-            just -g --show "$chooser" 2>/dev/null | grep -qE '^\s*@?#\s*picker\b' && is_pick=true || is_pick=false
-        else
-            just --show "$chooser" 2>/dev/null | grep -qE '^\s*@?#\s*picker\b' && is_pick=true || is_pick=false
-        fi
-        if [ "$is_pick" = true ]; then
-            if [ "$source" = "global" ]; then val=$(just -g "$chooser" 2>/dev/null); else val=$(just "$chooser" 2>/dev/null); fi
-            [ -z "$val" ] && echo "aborted" && exit 0
-            args+=("$val")
-            continue
-        fi
+    # A chooser marked `@# picker` owns its own interactive UI and prints the
+    # chosen value; run it attached to the popup and take its stdout. Piping
+    # it into fzf like a value list would make the user pick twice.
+    if [ "$HAVE_JQ" -eq 1 ]; then
+        is_pick=${recipe_pick[$source|$chooser]:-}
+    else
+        run_just "$source" --show "$chooser" 2>/dev/null | grep -qE '^\s*@?#\s*picker\b' && is_pick=true || is_pick=false
+    fi
+    if [ "$is_pick" = true ]; then
+        val=$(run_just "$source" "$chooser" 2>/dev/null)
+        [ -z "$val" ] && echo "aborted" && exit 0
+        args+=("$val")
+        continue
+    fi
 
-        if [ "$HAVE_JQ" -eq 1 ]; then
-            chooser_def=${recipe_body[$source|$chooser]:-}
-            if [ -n "$chooser_def" ]; then
-                ctmp=$(mktemp)
-                if [ "$source" = "global" ]; then
-                    val=$(just -g "$chooser" 2>/dev/null | tee "$ctmp" | fzf --prompt "$name> " --exit-0)
-                else
-                    val=$(just "$chooser" 2>/dev/null | tee "$ctmp" | fzf --prompt "$name> " --exit-0)
-                fi
-                if [ -s "$ctmp" ]; then
-                    rm -f "$ctmp"
-                    [ -z "$val" ] && echo "aborted" && exit 0
-                    args+=("$val")
-                    continue
-                fi
+    if [ "$HAVE_JQ" -eq 1 ]; then
+        chooser_def=${recipe_body[$source|$chooser]:-}
+        if [ -n "$chooser_def" ]; then
+            ctmp=$(mktemp)
+            val=$(run_just "$source" "$chooser" 2>/dev/null | tee "$ctmp" | fzf --prompt "$name> " --exit-0)
+            if [ -s "$ctmp" ]; then
                 rm -f "$ctmp"
-                chooser_empty=1
-            fi
-        else
-            if [ "$source" = "global" ]; then
-                chooser_output=$(just -g "$chooser" 2>/dev/null)
-            else
-                chooser_output=$(just "$chooser" 2>/dev/null)
-            fi
-            if [ -n "$chooser_output" ]; then
-                val=$(echo "$chooser_output" | fzf --prompt "$name> ")
                 [ -z "$val" ] && echo "aborted" && exit 0
                 args+=("$val")
                 continue
             fi
-            # Tell a present-but-empty chooser apart from no chooser at all:
-            # only the former means "nothing eligible", the latter is free text.
-            if [ "$source" = "global" ]; then
-                just -g --show "$chooser" >/dev/null 2>&1 && chooser_empty=1
-            else
-                just --show "$chooser" >/dev/null 2>&1 && chooser_empty=1
-            fi
+            rm -f "$ctmp"
+            chooser_empty=1
         fi
-
-        # A chooser lists what is eligible; empty means nothing is. Say so and
-        # stop rather than dropping to the typed prompt below, which with no
-        # candidate to offer just reads as the picker having broken.
-        if [ "$chooser_empty" -eq 1 ]; then
-            echo "$recipe: nothing to pick for '$name' — the list is empty"
-            read -n1 -s -r
-            exit 0
-        fi
-
-        # Prompt for value
-        if [ -n "$default" ]; then
-            printf "%s [%s]: " "$name" "$default"
-            read -r val
-            [ -z "$val" ] && val="$default"
-        else
-            printf "%s: " "$name"
-            read -r val
+    else
+        chooser_output=$(run_just "$source" "$chooser" 2>/dev/null)
+        if [ -n "$chooser_output" ]; then
+            val=$(echo "$chooser_output" | fzf --prompt "$name> ")
             [ -z "$val" ] && echo "aborted" && exit 0
+            args+=("$val")
+            continue
         fi
-        args+=("$val")
+        # Tell a present-but-empty chooser apart from no chooser at all:
+        # only the former means "nothing eligible", the latter is free text.
+        run_just "$source" --show "$chooser" >/dev/null 2>&1 && chooser_empty=1
+    fi
+
+    # A chooser lists what is eligible; empty means nothing is. Say so and
+    # stop rather than dropping to the typed prompt below, which with no
+    # candidate to offer just reads as the picker having broken.
+    if [ "$chooser_empty" -eq 1 ]; then
+        echo "$recipe: nothing to pick for '$name' — the list is empty"
+        read -n1 -s -r
+        exit 0
+    fi
+
+    # Prompt for value
+    if [ "$kind" = expression ]; then
+        ask_expression "$name"
+        [ -n "$val" ] || omitted[i]=1
+    elif [ -n "$default" ]; then
+        printf "%s [%s]: " "$name" "$default"
+        read -r val
+        [ -z "$val" ] && val="$default"
+    else
+        printf "%s: " "$name"
+        read -r val
+        [ -z "$val" ] && echo "aborted" && exit 0
+    fi
+    args+=("$val")
+done
+
+# just fills defaults only from the end, so an argument can be left out when
+# every later one ends at its own default, or is an expression left out too (both
+# empty here). Any other is asked for.
+omittable() {
+    local j
+    for ((j = $1 + 1; j < ${#args[@]}; j++)); do
+        [ "${args[j]}" = "${param_defaults[j]}" ] || return 1
     done
-fi
+}
+for i in "${!args[@]}"; do
+    [ -n "${omitted[i]:-}" ] || continue
+    if omittable "$i"; then
+        args=("${args[@]:0:i}")
+        break
+    fi
+    ask_expression "${param_names[i]}"
+    [ -z "$val" ] && echo "aborted" && exit 0
+    args[i]=$val
+    unset "omitted[$i]"
+done
 stop_fills
 
 # Build the command string
-if [ "$source" = "global" ]; then
-    cmd="just -g '$recipe'"
-else
-    cmd="just '$recipe'"
-fi
+cmd="just "
+[ "$source" != global ] || cmd="just -g "
+cmd+=$(lab_sq "$recipe")
 for arg in "${args[@]}"; do
-    cmd+=" '$arg'"
+    cmd+=" $(lab_sq "$arg")"
 done
 
 # Check dispatch directives. Recognized as a `@#` body marker (silent no-op,
@@ -840,11 +883,7 @@ TMUX=
 # inline recipe reads JUST_CALLER_PANE, not the tmux global, which outlives M-j
 # and may name a stale pane.
 if echo "$show" | grep -qE '^[[:space:]]*@?#[[:space:]]*inline\b'; then
-    if [ "$source" = "global" ]; then
-        just -g "$recipe" "${args[@]}" && exit 0
-    else
-        just "$recipe" "${args[@]}" && exit 0
-    fi
+    run_just "$source" "$recipe" "${args[@]}" && exit 0
     echo "[press any key to close]"
     read -n1
     exit 1
@@ -856,6 +895,65 @@ fi
 # The send-keys paths need no such load: they type into an interactive pane that
 # already sits in the target dir. Backend dispatch is lab-shell's own business.
 DIRENV_LOAD='command -v direnv >/dev/null && eval "$(direnv export bash)"; '
+
+host_pane_idle() {
+    local cmd
+    cmd=$(tmux display-message -t "$1" -p '#{pane_current_command}')
+    [[ "$cmd" =~ ^(bash|zsh)$ ]] && ! pane_busy "$1"
+}
+
+# foreground_target <main> — print the idle pane a foreground recipe runs in: the
+# caller if it is a child of main, else main's first idle child, else main.
+# Prints nothing when all are busy.
+foreground_target() {
+    local main=$1 idle=host_pane_idle panes pid
+    # On the host a lab pane's command is always docker or coder.
+    [ -z "$LAB" ] || idle=lab_pane_idle
+    if [ "$CALLER_PANE_ID" != "$main" ] && $idle "$CALLER_PANE_ID"; then
+        printf '%s' "$CALLER_PANE_ID"
+        return
+    fi
+    panes=$(tmux list-panes -t "$main" -F '#{pane_id}') || return
+    for pid in $panes; do
+        [ "$(tmux show-options -pvt "$pid" @just_caller 2>/dev/null)" = "$main" ] || continue
+        if $idle "$pid"; then
+            printf '%s' "$pid"
+            return
+        fi
+    done
+    ! $idle "$main" || printf '%s' "$main"
+}
+
+# Run $cmd in an interactive pane: an idle one of the caller's, else a new child.
+foreground_dispatch() {
+    local main target dir=$PWD
+    # Docker sees the host path through its bind mount; coder uses /workspace.
+    [ -z "$LAB" ] || dir=$(lab_backend_dir)
+    # Children stay anchored to the pane they were first opened from. The tag
+    # outlives that pane; once it is closed, the child is its own main pane.
+    main=$(tmux show-options -pvt "$CALLER_PANE_ID" @just_caller 2>/dev/null)
+    [ -n "$main" ] \
+        && [ "$(tmux display-message -t "$main" -p '#{pane_id}' 2>/dev/null)" = "$main" ] \
+        || main=$CALLER_PANE_ID
+
+    target=$(foreground_target "$main")
+    if [ -z "$target" ]; then
+        local args=(-v -d -l "$SPLIT_SIZE" --caller "$main")
+        if [ -n "$LAB" ]; then
+            args+=(--lab "$LAB" --checkout "$LAB_CHECKOUT" --backend "$LAB_BACKEND"
+                "$main" "lab-shell --interactive-after $LAB $(lab_sq "$cmd")")
+        else
+            args+=(-c "$PWD" "$main")
+        fi
+        # An empty -t would type into whichever pane is active.
+        if ! target=$(pane_split "${args[@]}"); then
+            tmux display-message -t "$CALLER_PANE_ID" "just: no room for a pane to run '$recipe' in"
+            return 1
+        fi
+        [ -z "$LAB" ] || return 0
+    fi
+    tmux send-keys -t "$target" "cd $(lab_sq "$dir") && $cmd" Enter
+}
 
 # Dispatch to target pane if running inside tmux popup with caller context
 if [ -n "$CALLER_PANE_ID" ]; then
@@ -891,88 +989,24 @@ if [ -n "$CALLER_PANE_ID" ]; then
         # One arm for both markers: what separates them is takeover's willingness
         # to type into an idle caller, and a caller bound to a backend has no
         # host shell to type into.
-        pane_dispatch "$DISPATCH_ANCHOR" "lab-shell $LAB \"$cmd\""
+        pane_dispatch "$DISPATCH_ANCHOR" "lab-shell $LAB $(lab_sq "$cmd")"
     elif [[ $BACKGROUND_TAKEOVER -eq 1 ]]; then
         # Background-takeover: send to caller pane if idle bash in single-pane window; else dispatch pane
         c_win_panes=$(tmux display-message -t "$CALLER_PANE_ID" -p '#{window_panes}')
-        c_pane_cmd=$(tmux display-message -t "$CALLER_PANE_ID" -p '#{pane_current_command}')
-        if [[ $c_win_panes -eq 1 && "$c_pane_cmd" =~ ^(bash|zsh)$ ]] && ! pane_busy "$CALLER_PANE_ID"; then
-            tmux send-keys -t "$CALLER_PANE_ID" "cd '$PWD' && $cmd" Enter
+        if [[ $c_win_panes -eq 1 ]] && host_pane_idle "$CALLER_PANE_ID"; then
+            tmux send-keys -t "$CALLER_PANE_ID" "cd $(lab_sq "$PWD") && $cmd" Enter
         else
-            pane_dispatch "$DISPATCH_ANCHOR" "cd '$PWD' && $DIRENV_LOAD$cmd" "" "" "$PWD"
+            pane_dispatch "$DISPATCH_ANCHOR" "cd $(lab_sq "$PWD") && $DIRENV_LOAD$cmd" "" "" "$PWD"
         fi
     elif [[ $BACKGROUND -eq 1 ]]; then
-        pane_dispatch "$DISPATCH_ANCHOR" "cd '$PWD' && $DIRENV_LOAD$cmd" "" "" "$PWD"
-    elif [ -n "$LAB" ]; then
-        # Foreground in a lab backend. pane_current_command on the host
-        # is always 'docker' (or 'coder'), so use tmux options + in-backend
-        # env-based busy check:
-        #   - Normalize caller: if caller is itself a child pane, treat its
-        #     @just_caller as the "main" pane (so child→child dispatches stay
-        #     anchored to the original claude pane). The tag outlives that
-        #     pane; once it is closed, the child is its own main pane.
-        #   - Reuse an idle tagged child if one exists.
-        #   - Else, if main is busy, split a new child anchored to main.
-        #   - Else, send-keys directly to main's container bash.
-        # Backend-shaped cwd: docker uses host paths via bind mount, coder
-        # uses /workspace directly (no host-shape symlink there).
-        lab_dir=$(lab_backend_dir)
-        main_pane=$(tmux show-options -pvt "$CALLER_PANE_ID" @just_caller 2>/dev/null)
-        [ -n "$main_pane" ] \
-            && [ "$(tmux display-message -t "$main_pane" -p '#{pane_id}' 2>/dev/null)" = "$main_pane" ] \
-            || main_pane=$CALLER_PANE_ID
-
-        caller_target=$(tmux display-message -t "$main_pane" -p '#{session_name}:#{window_index}')
-        tagged_pane=""
-        while read -r pid; do
-            [[ "$(tmux show-options -pvt "$pid" @just_caller 2>/dev/null)" == "$main_pane" ]] || continue
-            lab_pane_busy "$pid" && continue
-            tagged_pane="$pid"; break
-        done < <(tmux list-panes -t "$caller_target" -F '#{pane_id}')
-
-        if [ -n "$tagged_pane" ]; then
-            tmux send-keys -t "$tagged_pane" "cd '$lab_dir' && $cmd" Enter
-        elif lab_pane_busy "$main_pane"; then
-            pane_split -v -d -l "$SPLIT_SIZE" --caller "$main_pane" \
-                --lab "$LAB" --checkout "$LAB_CHECKOUT" --backend "$LAB_BACKEND" \
-                "$main_pane" "lab-shell --interactive-after $LAB \"$cmd\"" >/dev/null
-        else
-            tmux send-keys -t "$main_pane" "cd '$lab_dir' && $cmd" Enter
-        fi
+        pane_dispatch "$DISPATCH_ANCHOR" "cd $(lab_sq "$PWD") && $DIRENV_LOAD$cmd" "" "" "$PWD"
     else
-        # Foreground (default): interactive dispatch to caller's pane
-        caller_info=$(tmux display-message -t "$CALLER_PANE_ID" \
-            -p '#{session_name}|#{window_index}|#{pane_index}|#{pane_current_command}')
-        IFS='|' read -r c_sess c_win_idx c_pane_idx c_pane_cmd <<< "$caller_info"
-        caller_target="$c_sess:$c_win_idx"
-
-        # Check for a tagged idle pane from a previous recipe run
-        tagged_pane=$(tmux list-panes -t "$caller_target" \
-            -F '#{pane_id} #{pane_current_command}' \
-            | while read -r pid pcmd; do
-                if [[ "$(tmux show-options -pvt "$pid" @just_caller 2>/dev/null)" == "$CALLER_PANE_ID" ]] \
-                    && [[ "$pcmd" =~ ^(bash|zsh)$ ]] && ! pane_busy "$pid"; then
-                    echo "$pid"; break
-                fi
-            done)
-        if [ -n "$tagged_pane" ]; then
-            tmux send-keys -t "$tagged_pane" "cd '$PWD' && $cmd" Enter
-        elif [[ "$c_pane_cmd" =~ ^(bash|zsh)$ ]] && ! pane_busy "$CALLER_PANE_ID"; then
-            tmux send-keys -t "$CALLER_PANE_ID" "cd '$PWD' && $cmd" Enter
-        else
-            target=$(pane_split -v -d -l "$SPLIT_SIZE" -c "$PWD" \
-                --caller "$CALLER_PANE_ID" "$CALLER_PANE_ID")
-            tmux send-keys -t "$target" "cd '$PWD' && $cmd" Enter
-        fi
+        foreground_dispatch
     fi
 else
     # No caller context (manual run): execute inline
     echo "--- just $recipe ${args[*]} ---"
-    if [ "$source" = "global" ]; then
-        just -g "$recipe" "${args[@]}"
-    else
-        just "$recipe" "${args[@]}"
-    fi
+    run_just "$source" "$recipe" "${args[@]}"
     echo ""
     echo "[press any key to close]"
     read -n1

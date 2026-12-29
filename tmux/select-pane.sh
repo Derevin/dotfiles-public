@@ -9,25 +9,29 @@ if [[ "${1:-}" == "--help" ]]; then
     exit 0
 fi
 
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# pane-lib.sh sits beside this script once installed; in the repo the tmux and
+# script helpers are kept apart.
+for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts"; do
+    [ -f "$d/pane-lib.sh" ] && { source "$d/pane-lib.sh"; break; }
+done
+declare -F pane_layout_cell >/dev/null || { echo "select-pane.sh: cannot find pane-lib.sh" >&2; exit 1; }
+
 n=$1
 
 case "$n" in
 [LRUD])
-    # select-pane wraps at the window edge, so the move needs an edge guard, and
-    # a zoomed pane spans the window: #{pane_at_left} and friends report it at
-    # all four edges. The layout string keeps the unzoomed geometry, so the guard
-    # reads off that; unzooming to run the test would make an edge press churn.
-    read -r pid layout <<<"$(tmux display-message -p '#{pane_id} #{window_layout}')"
-    root=${layout#*,}   # drop the checksum: <win-w>x<win-h>,0,0<cells>
-    rh=${root#*x}
-    # Cells are WxH,X,Y for containers, WxH,X,Y,pane-id for panes.
-    at_edge=$(grep -oE '[0-9]+x[0-9]+,[0-9]+,[0-9]+,[0-9]+' <<<"$layout" |
-        awk -F'[x,]' -v id="${pid#%}" -v rw="${root%%x*}" -v rh="${rh%%,*}" -v d="$n" '
-            $5 != id { next }
-            { print (d == "L") ? ($3 == 0) :
-                    (d == "U") ? ($4 == 0) :
-                    (d == "R") ? ($3 + $1 == rw) : ($4 + $2 == rh); exit }')
-    [[ $at_edge == 1 ]] && exit 0
+    # select-pane wraps at the window edge, so the move needs an edge guard;
+    # unzooming to run tmux's own edge test would make an edge press churn.
+    if cell=$(pane_layout_cell); then
+        read -r w h x y rw rh <<< "$cell"
+        case "$n" in
+            L) ((x == 0)) ;;
+            U) ((y == 0)) ;;
+            R) ((x + w == rw)) ;;
+            D) ((y + h == rh)) ;;
+        esac && exit 0
+    fi
     tmux select-pane -Z "-$n" 2>/dev/null || true
     ;;
 *)

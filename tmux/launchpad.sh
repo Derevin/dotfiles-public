@@ -20,6 +20,14 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     exit 0
 fi
 
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# pane-lib.sh sits beside this script once installed; in the repo the tmux and
+# script helpers are kept apart.
+for d in "$SCRIPT_DIR" "$SCRIPT_DIR/../scripts"; do
+    [ -f "$d/pane-lib.sh" ] && { source "$d/pane-lib.sh"; break; }
+done
+declare -F next_window_name >/dev/null || { echo "launchpad.sh: cannot find pane-lib.sh" >&2; exit 1; }
+
 DIR="${1:-}"
 [ -d "$DIR" ] || { echo "launchpad: no checkout at '${DIR}'" >&2; exit 1; }
 shift
@@ -33,11 +41,7 @@ done
 
 # A second labs window gets its own name, labs2, … so the two stay apart.
 if [[ -n "${TMUX:-}" ]]; then
-    while tmux list-windows -F '#{window_name}' | grep -qx "$WINDOW"; do
-        NUM="${WINDOW#labs}"
-        NUM="${NUM:-1}"
-        WINDOW="labs$((NUM + 1))"
-    done
+    WINDOW=$(next_window_name "$WINDOW")
     tmux new-window -n "$WINDOW" -c "$DIR"
 else
     if tmux has-session -t "$WINDOW" 2>/dev/null; then

@@ -63,4 +63,7 @@ ok "sole pane is blank" "$(arrow %0 "$S")" ""
 T3='abcd,200x50,0,0{66x50,0,0,0,66x50,67,0,1,65x50,134,0,2}'
 ok "middle of three columns is blank" "$(arrow %1 "$T3")" ""
 
+ok "a pane id is not matched by another's last digit" \
+    "$(arrow %1 'abcd,200x50,0,0{100x50,0,0,11,99x50,101,0,1}')" "→"
+
 report

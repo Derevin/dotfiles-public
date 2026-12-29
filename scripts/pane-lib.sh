@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared pane creation for the tmux scripts and bindings. Source, don't execute.
+# Shared pane and window helpers for the tmux scripts and bindings. Source, don't execute.
 #
 # Two kinds of pane, told apart by mechanism rather than by what they run:
 #
@@ -12,6 +12,33 @@
 # A dispatch pane is split empty, told to hold, and only then handed its
 # command. Handing it to split-window instead is a race a fast failure wins:
 # the pane self-destructs before set-option lands, taking the error with it.
+
+# next_window_name <base> — the first of <base>, <base>2, <base>3, … not open in
+# the current session.
+next_window_name() {
+  local base=$1 name=$1 n=1 open
+  open=$(tmux list-windows -F '#{window_name}') || return 1
+  while grep -qxF -- "$name" <<< "$open"; do
+    n=$((n + 1))
+    name=$base$n
+  done
+  printf '%s\n' "$name"
+}
+
+# pane_layout_cell — "<w> <h> <x> <y> <window-w> <window-h>" of the active pane.
+# A zoomed pane spans the window and reports itself at all four edges; the layout
+# string keeps the unzoomed cells.
+pane_layout_cell() {
+  local reply id layout root rh cell
+  reply=$(tmux display-message -p '#{pane_id} #{window_layout}') || return 1
+  read -r id layout <<< "$reply"
+  root=${layout#*,}   # drop the checksum: <window-w>x<window-h>,0,0<cells>
+  rh=${root#*x}
+  # Cells are WxH,X,Y for containers, WxH,X,Y,pane-id for panes.
+  cell=$(grep -oE '[0-9]+x[0-9]+,[0-9]+,[0-9]+,[0-9]+' <<< "$layout" | grep -m1 -- ",${id#%}$") || return 1
+  cell=${cell%,*}
+  printf '%s %s %s\n' "${cell//[x,]/ }" "${root%%x*}" "${rh%%,*}"
+}
 
 # pane_split_before <anchor> — "-b" to open above the anchor, "" for below.
 # The anchor's @split-dir tag decides; untagged, a small pane in the upper half

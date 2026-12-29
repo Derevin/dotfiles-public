@@ -28,10 +28,11 @@ single-quoted, silently emptying shell loop variables. Inline the commands inste
 of looping. Diagnose with `tmux show-hooks -g`, which shows the stored
 post-expansion form.
 
-**`run-shell` leaks in hooks.** The shell command text leaks into the active pane,
-both with `-b` and in the foreground; no redirect prevents it. Chain native tmux
-commands with `;` in an `if-shell` action instead — no shell subprocess, nothing
-leaks.
+**`run-shell` leaks in hooks.** Into the active pane, with `-b` too: whatever the
+command prints, and on a non-zero exit `'<command>' returned N`. Redirecting its
+output stops the first, `|| true` the second; a hook needs both
+(`cmd >/dev/null 2>&1 || true`). Where native tmux commands do the job, chain them
+with `;` in an `if-shell` action instead: no shell, nothing to leak.
 
 **Format expansion.** `run-shell` expands `#{...}` in its shell-command;
 `display-popup` does not. The double-expansion trap is

@@ -231,7 +231,7 @@ restore() {
     target=$(tmux display-message -t "${TMUX_PANE:-}" -p '#{session_id}') || return 1
     [[ -n $target ]] || return 1
     script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-    for d in "$script_dir" "$script_dir/../scripts" "$script_dir/../public/scripts"; do
+    for d in "$script_dir" "$script_dir/../scripts"; do
         if [[ -f $d/lab-lib.sh ]]; then
             source "$d/lab-lib.sh"
             break

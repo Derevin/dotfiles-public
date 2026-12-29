@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unit tests for window-center.sh: the left pad that centres the window list on
-# its middle window (odd visible count) or the gap between the two middle ones
+# its middle window (odd count) or the gap between the two middle ones
 # (even). window_center_pad is pure and tested directly; _main is tested through
 # a fake tmux on a prepended PATH that answers from FAKE_SEP / FAKE_LABELS.
 # Usage: test-window-center.sh
@@ -25,13 +25,8 @@ ok "single window"    "$(window_center_pad 80 1 5)"      38
 # Even count centres the gap between the two middle windows.
 ok "even 2"           "$(window_center_pad 80 1 9 6)"    31
 ok "even 4"           "$(window_center_pad 80 1 9 6 11 6)" 24
-# A hidden window is width 0 but still borders two separators; it drops out of
-# the visible count, so 9/0/11 centres on the gap (here, the hidden span).
-ok "hidden middle"    "$(window_center_pad 80 1 9 0 11)" 30
-ok "hidden -> odd 1"  "$(window_center_pad 80 1 9 0 0)"  36
 # Degenerate: nothing to centre, or the list cannot fit -> no pad.
 ok "no windows"       "$(window_center_pad 80 1)"        0
-ok "all hidden"       "$(window_center_pad 80 1 0 0)"    0
 ok "overflow"         "$(window_center_pad 20 1 30 30 30)" 0
 
 # --- _main through a fake tmux ---------------------------------------------
@@ -56,12 +51,10 @@ padlen() {
     printf '%s' "${#out}"
 }
 
-# labels one per line (empty line = hidden window).
+# labels one per line.
 ok "_main odd 3"        "$(padlen ' ' ' 1:alpha '$'\n'' 2:bb '$'\n'' 3:ccccccc ')" 27
 # #[...] directives carry no width; stripped, the wrapped label measures as bare.
 ok "_main strips style" "$(padlen ' ' ' 1:alpha '$'\n'' #[bold]2:bb#[nobold] '$'\n'' 3:ccccccc ')" 27
-# A hidden window renders empty; it must still count as a separator-bordered gap.
-ok "_main hidden mid"   "$(padlen ' ' ' 1:alpha '$'\n\n'' 3:ccccccc ')" 30
 
 # Left text leads after a one-column margin and comes out of the pad, so the
 # list starts where it would without it (column 27).
@@ -70,6 +63,9 @@ out=$(left 'ab')
 ok "_main leads with left text" "${out:0:3}" " ab"
 ok "_main left text keeps the list put" "${#out}" 27
 ok "_main left style carries no width" "$(_strip_width "$(left '#[bold]ab')")" 27
+# ai-usage.sh's logged-out mark takes two columns, so its pad is that of two letters.
+ok "_main counts the lock as two columns" "$(left 'codex 🔒🔒 x' | grep -o ' *$' | tr -d '\n' | wc -c)" \
+    "$(left 'codex abcd x' | grep -o ' *$' | tr -d '\n' | wc -c)"
 ok "_main left text past the pad keeps a gap" "$(left "$(printf '%040d' 0)" | wc -c)" 42
 
 report

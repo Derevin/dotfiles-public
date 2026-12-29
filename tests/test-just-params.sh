@@ -3,7 +3,8 @@
 #
 # A param the recipe gives a default is filled without asking — from the
 # chooser's first line where there is one, else the default itself — and ctrl-o
-# on the recipe picker is what asks. A param with no default is asked either
+# on the recipe picker is what asks. Expression defaults differ; they are
+# test-just-defaults.sh's. A param with no default is asked either
 # way. The preview names the value that will be passed, so the choice is
 # visible before it is made.
 #
