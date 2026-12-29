@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Close current window, reaping the in-backend process tree of every lab pane.
+# Close current window and reap pane-owned backend processes.
 
 if [[ "${1:-}" == "--help" ]]; then
     echo "Close the current window, reaping lab backend processes first."
@@ -9,13 +9,16 @@ fi
 
 WINDOW_NAME=$(tmux display-message -p '#{window_name}')
 
-# Reap each lab pane's in-backend process tree before the window dies —
 # kill-window only SIGHUPs the local docker-exec/coder-ssh clients, orphaning
-# everything inside the container/workspace (see lab-cleanup.sh). Detached
-# so the window closes instantly.
-tmux list-panes -t ":${WINDOW_NAME}" -F '#{pane_id} #{@lab}' | while read -r pid lab; do
-    [[ -n "$lab" ]] || continue
-    setsid lab-cleanup.sh "$lab" "$pid" </dev/null >/dev/null 2>&1 &
-done
+# what they started in the container/workspace. Cleanup runs detached, so its
+# SIGTERM grace period doesn't delay the close.
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if source "$SCRIPT_DIR/lab-view-lib.sh"; then
+    tmux list-panes -t ":${WINDOW_NAME}" -F '#{pane_id} #{@lab} #{@lab_checkout}' |
+        while read -r pid lab checkout; do
+            [[ -n "$lab" ]] || continue
+            lab_cleanup_pane "$lab" "$pid" "$checkout" </dev/null
+        done
+fi
 
 tmux kill-window -t ":${WINDOW_NAME}"

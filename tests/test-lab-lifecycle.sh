@@ -1034,7 +1034,8 @@ ok "attach tags the checkout alongside the lab name" "$(pane_tags "$pane")" "$WT
 tmux set-environment -g PATH "$PATH"
 cat > "$TMP/bin/lab-cleanup.sh" <<'STUB'
 #!/usr/bin/env bash
-printf '%s|%s|%s|%s\n' "$PWD" "$LAB_PROJECT_OVERRIDE" "$1" "$2" > "$HOME/cleanup"
+cat >/dev/null
+printf '%s|%s|%s|%s\n' "$PWD" "$LAB_PROJECT_OVERRIDE" "$1" "$2" >> "$HOME/cleanup"
 STUB
 chmod +x "$TMP/bin/lab-cleanup.sh"
 LAB_PROJECT_OVERRIDE=gadget lab-release.sh --pane "$pane" >/dev/null
@@ -1045,7 +1046,7 @@ ok "release from another project returns the pane to its own checkout" \
 
 open_cleanup_view() {
     local view
-    view=$(tmux -S "$SOCKET" split-window -P -F '#{pane_id}' -t "$pane" 'bash --noprofile --norc -i') || return 1
+    view=$(tmux -S "$SOCKET" split-window -P -F '#{pane_id}' -t "${3:-$pane}" 'bash --noprofile --norc -i') || return 1
     tmux set-option -pt "$view" @lab "$1"
     [ -z "$2" ] || tmux set-option -pt "$view" @lab_checkout "$2"
     printf '%s\n' "$view"
@@ -1109,6 +1110,35 @@ rm -f "$HOME/cleanup"
 finish_cleanup "$TMP/broken-view/close-pane.sh"; rc=$?
 ok "closing still works when the view library fails to load" \
     "$rc|$(tmux list-panes -t "$pane" -F '#{pane_id}')|$(yn test -e "$HOME/cleanup")" "0|$pane|n"
+
+# The detached cleanup has its own stdin redirect. Exercise stdin in the
+# synchronous project lookup too.
+real_find_project=$(command -v find-project.sh)
+cat > "$TMP/bin/find-project.sh" <<'STUB'
+#!/usr/bin/env bash
+cat >/dev/null
+exec "$REAL_FIND_PROJECT" "$@"
+STUB
+chmod +x "$TMP/bin/find-project.sh"
+window=$(tmux new-window -P -F '#{window_id}' -n cleanup 'bash --noprofile --norc -i')
+widget_view=$(open_cleanup_view dlab-tmp1 "$TMP/Widget" "$window")
+open_cleanup_view dlab-tmp1 "$TMP" "$window" >/dev/null
+gadget_view=$(open_cleanup_view dlab-tmp1 "$TMP/Gadget" "$window")
+rm -f "$HOME/cleanup"
+REAL_FIND_PROJECT="$real_find_project" LAB_PROJECT_OVERRIDE=widget finish_cleanup close-window.sh; rc=$?
+rm "$TMP/bin/find-project.sh"
+ok "closing a window reaps each resolvable lab pane in its own project" \
+    "$rc|$(yn tmux list-panes -t "$window")|$(sort "$HOME/cleanup" 2>/dev/null)" \
+    "0|n|$TMP/Gadget|gadget|dlab-tmp1|$gadget_view
+$TMP/Widget|widget|dlab-tmp1|$widget_view"
+
+cp "$SCRIPT_DIR/../tmux/close-window.sh" "$TMP/broken-view/"
+window=$(tmux new-window -P -F '#{window_id}' -n cleanup 'bash --noprofile --norc -i')
+open_cleanup_view dlab-tmp1 "$TMP/Widget" "$window" >/dev/null
+rm -f "$HOME/cleanup"
+finish_cleanup "$TMP/broken-view/close-window.sh"; rc=$?
+ok "closing a window skips cleanup when the view library fails to load" \
+    "$rc|$(yn tmux list-panes -t "$window")|$(yn test -e "$HOME/cleanup")" "0|n|n"
 
 show_widget
 before=$(tmux display-message -pt "$pane" '#{pane_pid}')
