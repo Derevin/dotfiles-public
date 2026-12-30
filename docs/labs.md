@@ -152,7 +152,10 @@ with a question first, marked `ASKS`, then those with unlanded work.
 A row is the lab's number, its task's slug, and only what the heading leaves
 open: the task status when it isn't the usual one, why a lab is
 broken, and outside Working `*` for uncommitted changes and `+N` for commits
-ahead. A lab whose task is stale is hidden, whatever its lane, and heading
+ahead. The first column shows where tmux has the lab: `W` in a window
+named after it, `P` attached in a pane of another window, `?` when tmux can't
+say. A host lab's pane counts for `P` only while Claude runs in it.
+A lab whose task is stale is hidden, whatever its lane, and heading
 counts leave it out. `+N hidden` on a column's last line counts that project's
 hidden labs. Press `a` to show all in both columns: each stale lab in its lane
 marked `STALE`, and before an `hlab`, `dlab` or `clab` row its backend letter,
