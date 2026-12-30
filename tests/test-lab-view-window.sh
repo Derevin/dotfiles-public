@@ -46,6 +46,7 @@ esac
 exec "$CLAUDE_STUB" "$@"
 STUB
 chmod +x "$TMP/bin/claude"
+stub_chrt "$TMP/bin"
 export PATH="$TMP/bin:$SCRIPT_DIR/../scripts:$SCRIPT_DIR/../tmux:/usr/bin:/bin"
 
 wait_for() {
