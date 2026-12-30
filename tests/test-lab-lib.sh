@@ -289,6 +289,19 @@ ok "task found in an explicit dir" "$(lab_task_find proj 039 planned)" \
     "$TMP/tasks/proj/planned/N039-settle-agent-environment-flow.md"
 fails lab_task_find proj 039 todo
 
+# --- view window names -------------------------------------------------------
+touch "$TMP/tasks/proj/planned/N276-redesign-the-nexus.md"
+ok "window name takes whole words from the task" \
+    "$(lab_window_name proj hlab-276-redesign-th)" 276-redesign-the
+mkdir -p "$TMP/tasks/proj/done"
+mv "$TMP/tasks/proj/planned/N276-redesign-the-nexus.md" "$TMP/tasks/proj/done/"
+ok "window name of a finished task" "$(lab_window_name proj dlab-276-redesign-th)" 276-redesign-the
+rm "$TMP/tasks/proj/done/N276-redesign-the-nexus.md"
+ok "window name without a task file" "$(lab_window_name proj hlab-276-redesign-th)" 276-redesign-th
+ok "window name of a one-word slug" "$(lab_window_name proj hlab-276-nexus)" 276-nexus
+ok "window name of an anonymous lab" "$(lab_window_name proj hlab-tmp1)" hlab-tmp1
+ok "window name of a fixture" "$(lab_window_name proj dwt1)" dwt1
+
 # --- the lab of a task ------------------------------------------------------
 # The id identifies a lab and the slug is decoration, so this lookup takes no
 # slug at all. A task renamed between grooming and implementation derives a

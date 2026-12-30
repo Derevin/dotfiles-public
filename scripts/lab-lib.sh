@@ -1418,3 +1418,18 @@ lab_task_find() {
   fi
   printf '%s' "${hits[0]}"
 }
+
+# lab_window_name <project> <lab> — a view window's title: the task id and the
+# first two words of its slug, or the whole name for a lab without a task. The
+# slug is the task file's, because the lab name may cut it mid-word.
+lab_window_name() {
+  local project=$1 lab=$2 id slug path first rest
+  id=$(lab_task_id "$lab") || { printf '%s' "$lab"; return 0; }
+  slug=${lab#*lab-"$id"-}
+  if path=$(lab_task_find "$project" "$id" todo planning planned active stale done canceled 2>/dev/null); then
+    slug=${path##*/?"$id"-}
+    slug=${slug%.md}
+  fi
+  IFS=- read -r first rest <<<"$slug"
+  printf '%s' "$id-$first${rest:+-${rest%%-*}}"
+}

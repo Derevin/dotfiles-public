@@ -21,9 +21,11 @@ trap 'tmux kill-server >/dev/null 2>&1; rm -rf "$TMP"' EXIT
 export HOME="$TMP/home" XDG_RUNTIME_DIR="$TMP/run" FIXTURE="$TMP"
 export LAB_CONF="$TMP/lab.conf" LAB_TASKS_ROOT="$TMP/tasks" LAB_SESSION_WAIT=1
 export CLAUDE_STUB="$SCRIPT_DIR/claude-stub.sh" CLAUDE_STUB_DIR="$TMP/claude"
-LAB=hlab-210-some-slug
+LAB=hlab-210-redesign-th
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$TMUX_TMPDIR" "$CLAUDE_STUB_DIR" \
-    "$TMP/bin"
+    "$TMP/bin" "$LAB_TASKS_ROOT/alpha/active" "$LAB_TASKS_ROOT/beta/active"
+touch "$LAB_TASKS_ROOT/alpha/active/N210-other-project.md" \
+    "$LAB_TASKS_ROOT/beta/active/N210-redesign-the-nexus.md"
 # Real worktrees: the pane's lab-shell finds the project from its own directory.
 for project in Alpha Beta; do
     git init -q "$TMP/$project"
@@ -93,11 +95,11 @@ ok "a failed attach leaves the windows as they were and ends on its reason" \
 
 # Alpha owns a namesake, and the caller stands in Alpha.
 LAB_PROJECT_OVERRIDE=beta view "$LAB"
-ok "the window becomes current in the caller's session, named by the lab's head" \
+ok "the window becomes current in the caller's session, named by the task's number and first two words" \
     "$rc|$(windows main)|$(windows other)" \
-    "$(printf '0|labania|0|1\nhlab-210|1|1|elsewhere|1|1')"
+    "$(printf '0|labania|0|1\n210-redesign-the|1|1|elsewhere|1|1')"
 ok "the window keeps its name whatever runs in it" \
-    "$(tmux display-message -pt main: '#{window_name}|#{automatic-rename}')" "hlab-210|0"
+    "$(tmux display-message -pt main: '#{window_name}|#{automatic-rename}')" "210-redesign-the|0"
 ok "the caller's window stays current while the session starts" "$(cat "$TMP/during")" "labania|2"
 ok "the pane is tagged as a view of the lab and is no launchpad quadrant" \
     "$(option -pv @lab)|$(option -pv @lab_checkout)|$(option -pv @backend)|$(option -pv @unclosable)|$(option -pv @quadrant)" \

@@ -21,7 +21,8 @@ SESSION=$(tmux display-message -pt "${TMUX_PANE:?lab-view-window: no caller pane
 
 # Naming the window turns its automatic rename off. It stays in the background
 # until the attach is done, since reopening a stopped session takes a while.
-IDS=$(tmux new-window -d -t "$SESSION:" -n "$(lab_head "$LAB")" -P -F '#{window_id} #{pane_id}')
+NAME=$(lab_window_name "$LAB_PROJECT" "$LAB")
+IDS=$(tmux new-window -d -t "$SESSION:" -n "$NAME" -P -F '#{window_id} #{pane_id}')
 read -r WINDOW PANE <<<"$IDS"
 trap 'tmux kill-window -t "$WINDOW" 2>/dev/null || true' EXIT
 LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" "$SCRIPT_DIR/lab-attach.sh" --pane "$PANE" "$LAB" --continue
