@@ -160,7 +160,9 @@ counts leave it out. `+N hidden` on a column's last line counts that project's
 hidden labs. Press `a` to show all in both columns: each stale lab in its lane
 marked `STALE`, and before an `hlab`, `dlab` or `clab` row its backend letter,
 `h` for host, `d` for Docker or `c` for Coder. Press it again to hide both.
-Arrow keys move the cursor, Esc hides it, and `q` or Ctrl+C quits.
+Arrow keys move the cursor, Esc hides it, and `q` or Ctrl+C quits. With the cursor
+hidden, Down starts at the first lab and Up at the last, in the first column that
+shows any.
 Press `s` for the start menu: each project's todo and planned
 tasks in its own column, under a row that creates a tmp lab. Arrow keys move
 between them. The open menu lists the tasks again every 5 seconds, and the cursor
