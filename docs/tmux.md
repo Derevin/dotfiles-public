@@ -84,5 +84,8 @@ record from a different server on the same socket path into the current session.
 Focus stays on the invoking window; the recorded active window becomes tmux's
 last window, so it shows once `just go`'s sync window closes.
 Claude uses the effort recorded in its project directory. A pane with an
-`@restore` command runs it in its saved cwd. A missing cwd opens a shell in the
+`@restore` command runs it in its saved cwd. Up-arrow in a replayed host shell
+recalls that pane's own commands first, then the shared history; `.bashrc` logs
+them per pane under `tmux-state/history`. A Docker or Coder lab's shells have
+only the lab's shared history. A missing cwd opens a shell in the
 home directory.

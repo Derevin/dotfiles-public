@@ -46,6 +46,11 @@ cat > "$TMP/bin/taskania" <<'STUB'
 #!/usr/bin/env bash
 printf 'taskania|%s|%s\n' "$PWD" "$*" >> "$CALLS"
 STUB
+cat > "$TMP/bin/game" <<'STUB'
+#!/usr/bin/env bash
+printf 'game|%s|%s\n' "$PWD" "${JUST_CALLER_PANE:-}" >> "$CALLS.game"
+exec sleep 300
+STUB
 cat > "$TMP/bin/claude-fixture" <<'STUB'
 #!/usr/bin/env bash
 printf claude > "/proc/$$/comm"
@@ -85,6 +90,7 @@ server_stopped() { ! tmux display-message -p '#{pid}'; }
 stop_server() { tmux kill-server && wait_for server_stopped; }
 
 ln -s "$SCRIPT_DIR/../bash/.bashrc" "$HOME/.bashrc"
+ln -s "$SCRIPT_DIR/../bash/.bash_profile" "$HOME/.bash_profile"
 mkdir -p "$HOME/.local/bin"
 ln -s "$STATE" "$HOME/.local/bin/tmux-state.sh"
 sed -n '/^# Pass this server/,/^# === Direct/p' "$SCRIPT_DIR/../tmux/.tmux.conf" > "$TMP/hooks.conf"
@@ -165,7 +171,12 @@ in_pane "$p1" "$STATE" show >/dev/null 2>&1 && current_rc=0 || current_rc=$?
 ok "same-server record is ineligible" "$current_rc" 3
 original_record=("$record_dir/"*.json)
 
+# Still running when the server dies, as it is when WSL stops.
+tmux send-keys -t "$p1" "JUST_CALLER_PANE='$p2' game" Enter
+wait_for test -s "$CALLS.game" || exit 1
+
 stop_server || exit 1
+echo 'echo from another pane' >> "$HOME/.bash_history"
 tmux -f /dev/null new-session -ds new -x 120 -y 40 -n here
 here=$(tmux display-message -t new:here -p '#{pane_id}')
 plan=$(in_pane "$here" "$STATE" restore --dry-run)
@@ -201,6 +212,18 @@ ok "the pane reference points to the new Claude pane" \
 ok "the right-side shell keeps its changed cwd" \
     "$(tmux list-panes -t new:work -F '#{?@just_caller,#{pane_current_path},} ' | sed '/^ $/d')" "$TMP/a repo "
 ok "arbitrary tag survives" "$(tmux list-panes -a -F '#{@test}' | sed '/^$/d')" 'spaces "and";'
+
+# Another shell's command is the newest one in the shared history.
+recall() {
+    local pane
+    pane=$(tmux list-panes -s -t "$1" -F '#{?@just_caller,#{pane_id},}' | sed '/^$/d')
+    : > "$CALLS.game"
+    tmux send-keys -t "$pane" Up Enter
+    wait_for test -s "$CALLS.game"
+    cat "$CALLS.game"
+}
+ok "Up in a replayed pane recalls its own last command, without the old caller's pane id" \
+    "$(recall new)" "game|$TMP/a repo|"
 touch "$CALLS.sync-release"
 wait_for grep -q '^lab-attach|' "$CALLS" || exit 1
 ok "the stray lab reattaches from its recorded checkout and continues its conversation" \
@@ -219,6 +242,7 @@ ok "seed survives interruption and replays the exact session, cwd and effort" \
     "$(grep '^claude|' "$CALLS")" "claude|$TMP/a repo|my label|--effort medium --resume $id"
 ok "taskania relaunches in its own cwd" \
     "$(grep '^taskania|' "$CALLS")" "taskania|$TMP/b|--watch --with dotfiles"
+ok "a pane's history survives a second replay" "$(recall last)" "game|$TMP/a repo|"
 ok "only the gated replay called the update wait" \
     "$(grep '^gate|' "$CALLS" | sort)" \
     "$(printf 'gate|%s|--wait-host 12345\n' "$TMP/a repo" "$TMP/b" | sort)"

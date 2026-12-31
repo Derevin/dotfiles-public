@@ -206,6 +206,47 @@ if [[ -n ${TMUX:-} && -r /proc/$$/stat && -x ~/.local/bin/tmux-state.sh ]]; then
         fi
     }
     PROMPT_COMMAND+=(__tmux_state_on_cd)
+
+    # Up-arrow in a pane replayed by `just go` recalls that pane's own commands:
+    # each pane logs them to a file, which its next shell loads on top of the
+    # shared history. The replay names the old pane's file in TMUX_PANE_HISTORY.
+    __pane_history_init() {
+        local from=${TMUX_PANE_HISTORY:-} pid=${TMUX%,*} stat fields file
+        unset TMUX_PANE_HISTORY
+        [[ ${TMUX%%,*} != */popup && -n ${TMUX_PANE:-} ]] || return
+        pid=${pid##*,}
+        read -r stat 2>/dev/null < "/proc/$pid/stat" || return
+        read -ra fields <<< "${stat##*) }"
+        file=${XDG_STATE_HOME:-$HOME/.local/state}/tmux-state/history/$pid-${fields[19]}/$TMUX_PANE
+        ( umask 077; mkdir -p "${file%/*}" ) || return
+        [[ -f $file ]] || cp -- "${from:-/dev/null}" "$file" 2>/dev/null
+        if [[ -s $file ]]; then
+            # just.sh prefixes the caller's pane id, which another server reuses.
+            ( umask 077
+              sed "s/JUST_CALLER_PANE='%[0-9]*' //" "$file" | uniq | tail -n 200 > "$file.$$" &&
+                  mv -f -- "$file.$$" "$file" )
+            __pane_history_load=1
+        fi
+        __pane_history=$file
+    }
+    # Bash reads the shared history after this file, so wait for the first prompt.
+    __pane_history_on_prompt() {
+        [[ -n ${__pane_history_load:-} ]] || return
+        unset __pane_history_load
+        history -r "$__pane_history"
+    }
+    # Log before the command runs: one still running when WSL stops counts too.
+    __pane_history_log() {
+        local entry
+        umask 077
+        entry=$(history 1)
+        [[ ! $entry =~ ^\ *[0-9]+[*\ ]\ (.*)$ ]] || printf '%s\n' "${BASH_REMATCH[1]}" >> "$__pane_history"
+    }
+    __pane_history_init
+    if [[ -n ${__pane_history:-} ]]; then
+        PROMPT_COMMAND+=(__pane_history_on_prompt)
+        PS0='$(__pane_history_log 2>/dev/null)'
+    fi
 fi
 
 # Autogo: a terminal launch runs `just go` unless a key or Ctrl-C cancels within

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Keep a rolling record per tmux server in ${XDG_STATE_HOME:-$HOME/.local/state}/tmux-state.
 # It holds the socket path, window layouts and names, the active window, pane
-# tags and cwd, and Claude session IDs. Replay skips dispatch panes. It types
+# tags and cwd, and Claude session IDs. Each pane's shell logs its commands under
+# history/<server>/ there (see .bashrc). Replay skips dispatch panes. It types
 # Claude resumes, @restore commands and lab attaches into shells in their saved
 # dirs.
 set -euo pipefail
@@ -197,6 +198,8 @@ snapshot() {
 
     ls -t -- "$state_dir/"*.json | tail -n +31 | while IFS= read -r old; do
         rm -f -- "$old"
+        old=${old##*/}
+        rm -rf -- "$state_dir/history/${old%.json}"
     done
 }
 
@@ -227,7 +230,8 @@ restore() {
     local window pane path result w_id p_id old_id tag value cmd row lab gate current active=
     local args=() pending=() panes=() skipped=()
     local -A pane_map=() launches=()
-    local target script_dir d
+    local target script_dir d history
+    history="$state_dir/history/$(jq -r '.server' <<< "$plan")" || return 1
     target=$(tmux display-message -t "${TMUX_PANE:-}" -p '#{session_id}') || return 1
     [[ -n $target ]] || return 1
     script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -252,8 +256,9 @@ restore() {
                 path=$HOME
                 pane=$(jq -c 'del(.claude, .tags["@restore"])' <<< "$pane")
             fi
+            old_id=$(jq -r '.id' <<< "$pane")
             if [[ -z $p_id ]]; then
-                args=(new-window -d -t "$target:" -c "${path//#/##}" -P -F '#{window_id} #{pane_id}')
+                args=(new-window -d -t "$target:" -c "${path//#/##}" -e "TMUX_PANE_HISTORY=$history/$old_id" -P -F '#{window_id} #{pane_id}')
                 if value=$(jq -er 'select(.fixed) | .name' <<< "$window"); then
                     args+=(-n "${value/%;/\\;}")
                 fi
@@ -267,7 +272,7 @@ restore() {
                     tmux set-option -w -t "$w_id" automatic-rename on || return 1
                 fi
             else
-                args=(-d -t "$p_id" -c "${path//#/##}" -P -F '#{pane_id}')
+                args=(-d -t "$p_id" -c "${path//#/##}" -e "TMUX_PANE_HISTORY=$history/$old_id" -P -F '#{pane_id}')
                 if ! result=$(tmux split-window "${args[@]}" 2>/dev/null); then
                     tmux select-layout -t "$w_id" tiled || return 1
                     result=$(tmux split-window "${args[@]}" 2>/dev/null) ||
@@ -278,7 +283,6 @@ restore() {
             if [[ $(jq -r '.skip' <<< "$pane") == true ]]; then
                 skipped+=("$p_id")
             else
-                old_id=$(jq -r '.id' <<< "$pane")
                 pane_map[$old_id]=$p_id
                 pending+=("$(jq -c --arg new "$p_id" '. + {new: $new}' <<< "$pane")")
             fi
