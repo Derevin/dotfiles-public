@@ -45,10 +45,21 @@ merge_base=$(git merge-base HEAD "${base:-origin/main}")
 echo "=== COMMITS ==="
 git log --oneline "$merge_base"..HEAD
 
-diff_file=$(mktemp) || exit 1
-trap 'rm -f "$diff_file"' EXIT
+diff_file=$(mktemp) && attributes=$(mktemp) || exit 1
+trap 'rm -f "$diff_file" "$attributes"' EXIT
+
+# -W shows each changed function whole, so reviewers needn't open the file for it. It
+# needs git's per-language function patterns; without one it can run to the file's end.
+code=() plain=()
+for pair in rs:rust py:python c:cpp cc:cpp cpp:cpp h:cpp hpp:cpp; do
+    echo "*.${pair%:*} diff=${pair#*:}"
+    code+=(":(glob)**/*.${pair%:*}")
+    plain+=(":(exclude,glob)**/*.${pair%:*}")
+done > "$attributes"
+
 {
-    git diff -U7 -w "$merge_base" -- ':(exclude)**/generated/**'
+    git -c core.attributesFile="$attributes" diff -U7 -W -w "$merge_base" -- "${code[@]}" ':(exclude)**/generated/**'
+    git diff -U7 -w "$merge_base" -- . "${plain[@]}" ':(exclude)**/generated/**'
     git ls-files --others --exclude-standard -z | grep -zv '/generated/' |
         xargs -0 -r -I{} git diff -U7 -w --no-index -- /dev/null {} 2>/dev/null
 } > "$diff_file"

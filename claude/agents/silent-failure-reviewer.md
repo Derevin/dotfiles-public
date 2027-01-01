@@ -2,7 +2,7 @@
 name: silent-failure-reviewer
 description: Reviews a diff for errors that vanish — swallowed errors, broad catches, unjustified fallbacks. Use as one perspective in a multi-reviewer branch review.
 model: opus
-effort: medium
+effort: low  # as code-reviewer
 tools: Read, Grep, Glob, Write
 omitClaudeMd: true  # large, and this brief names the parts it needs
 ---

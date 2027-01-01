@@ -9,11 +9,11 @@ Review the current branch's diff against its merge base. Works offline — no PR
 
 ## Steps
 
-1. **Gather changes.** Run exactly `review-diff.sh` (no arguments, no fallbacks, no shell wrappers) to get the commit log and full diff. The script handles merge-base discovery internally.
+1. **Gather changes.** Run `review-diff.sh > <scratchpad>/diff.txt` (no arguments, no fallbacks) and Read that file whole: it holds the commit log and the full diff, with each changed Rust, C++ and Python function shown in full. The script handles merge-base discovery internally.
 
-1a. **Read project domain docs.** Resolve `<project>` via `find-project.sh`. If `~/repos/context/<project>/GLOSSARY.md` (or `GLOSSARY-MAP.md` + per-context files) exists, read it and note any terms the diff renames, repurposes, or contradicts. If `adr/` exists, skim for decisions the diff might violate. Hold these findings for step 3. Skip silently if the context store doesn't exist.
+1a. **Read project domain docs.** Once step 2 has dispatched, while the reviewers run: what you read before then, each fork carries. Resolve `<project>` via `find-project.sh`. If `~/repos/context/<project>/GLOSSARY.md` (or `GLOSSARY-MAP.md` + per-context files) exists, read it and note any terms the diff renames, repurposes, or contradicts. If `adr/` exists, skim for decisions the diff might violate. Hold these findings for step 3. Skip silently if the context store doesn't exist.
 
-2. **Dispatch subagent reviewers.** Launch every always-run reviewer and each optional one you pick, in parallel, passing each the full `review-diff.sh` output — except **codex-reviewer**, which fetches the diff itself and takes only its report path:
+2. **Dispatch subagent reviewers.** Launch every always-run reviewer and each optional one you pick, in parallel, as **How to dispatch** below says:
 
    Always run:
 
@@ -36,13 +36,22 @@ Review the current branch's diff against its merge base. Works offline — no PR
    - Trace before claiming. A dangerous-looking pattern is not a finding until followed from where the value enters to where it is used. Similar code being wrong elsewhere proves nothing here. Don't grade severity up to make a finding land.
    - Label each finding's evidence: `SOURCE` with the `file:line` that shows it, or `REASONED` with what you could not confirm.
 
-   With a task file argument, add **conformance-reviewer** to the same batch. Give it the full `review-diff.sh` output, the task file path, and `reports/conformance.md` as its report path. Skip the reviewer rules for it: it reports every acceptance criterion.
+   With a task file argument, add **conformance-reviewer** to the same batch. Give it the task file path and `reports/conformance.md` as its report path. Skip the reviewer rules for it: it reports every acceptance criterion.
 
    Give the **code-reviewer** `~/.claude/prompts/smell-baseline.md` with the diff.
 
+   **How to dispatch.** Reviewers that share a model share one reading of the diff where they can, since each separate one pays for it in full:
+
+   - **test-, comment- and conformance-reviewer**, when you run on Sonnet: as forks of yourself, all in one message, right after you have read the diff and before you read anything else. `subagent_type: "fork"`, `description` the reviewer's name, and the prompt: *You are now the `<name>`, not the orchestrator. Read `~/.claude/agents/<name>.md` and follow it on the diff you already hold; don't open the diff again. `<the reviewer rules apply | the task file's path>`. Edit nothing but your report, `<report path>`, dispatch nobody, and return that path alone.* If a fork is refused, or you run on another model, dispatch the named agent with the path of `diff.txt`.
+   - **code-reviewer**: the named agent, with the path of `diff.txt`. Unless silent-failure is skipped, also give it `reports/silent-failure.md` as the silent-failure report path: it forks that reviewer itself. Collect both files under its id. If `silent-failure.md` is missing or opens with `NOT RUN:`, dispatch the named **silent-failure-reviewer** and collect it before step 2a.
+   - **codex-reviewer**: only its report path; it fetches the diff itself.
+   - Every other reviewer: the named agent, with the path of `diff.txt`.
+
+   Tell each: the changed functions are in the diff whole, so open a file only for what lies outside them, such as callers, callees and types.
+
    Dispatch the whole batch before collecting any, so they run concurrently. Hand each a report path — `reports/<perspective>.md` under your scratchpad — and require its final output be that path alone. A child's return lands in the top-level session, never in a dispatching fork: a returned body is both lost to the fork and dumped into the context it was forked to keep clean. A dispatching fork is not reliably notified when a child finishes and has no `TaskOutput`, so collect with `fork-collect.sh <reports-dir> <agentId>:code.md <agentId>:test.md ...`, pairing each id the Agent tool returned with the file you gave that reviewer. It waits for every entry to close, prints each report, and names any reviewer it gave up on or that closed without writing one. Sleeping or polling instead hangs until the user kills you.
 
-2a. **Verify.** With `--core`, be the verifier yourself: once the reports are in, follow `~/.claude/agents/finding-verifier.md` on every finding outside `conformance.md` and write `reports/verified.md` as it describes. Otherwise dispatch one **finding-verifier** to try to refute every finding. Hand it the full `review-diff.sh` output, the path of every collected report except `conformance.md`, and `reports/verified.md` as its report path, then collect it the same way: `fork-collect.sh <reports-dir> <agentId>:verified.md`. Skip this step when no report but `conformance.md` holds a finding. It runs once: dispatch no second verifier and no reviewer again.
+2a. **Verify.** With `--core`, be the verifier yourself: once the reports are in, follow `~/.claude/agents/finding-verifier.md` on every finding outside `conformance.md` and write `reports/verified.md` as it describes. Otherwise dispatch one **finding-verifier** to try to refute every finding. Hand it the path of `diff.txt`, the path of every collected report except `conformance.md`, and `reports/verified.md` as its report path, then collect it the same way: `fork-collect.sh <reports-dir> <agentId>:verified.md`. Skip this step when no report but `conformance.md` holds a finding. It runs once: dispatch no second verifier and no reviewer again.
 
 3. **Synthesize.** With a task file, place the whole conformance report under its own heading ahead of the findings. Keep the verdict and every criterion line. If collection gave up on that reviewer or it left no report, use `VERDICT: indeterminate` and `Reviewer returned no report.` under that heading and continue without a retry.
 

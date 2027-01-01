@@ -152,7 +152,15 @@ silent-failure reviewer is skipped: every changed file is source or prose, and n
 changed line looks like an error path. Shell, prompts, config and unknown file types
 always count as `yes`.
 
-The silent-failure, test and conformance reviewers start without `CLAUDE.md`
+Reviewers on one model share one reading of the diff. The Sonnet orchestrator reads it,
+then forks the test, comment and conformance reviewers; the Opus code reviewer forks
+the silent-failure one. A fork's first request reads its parent's cache instead of
+paying for the diff again. It also runs on the parent's model, effort and tools, so a
+forked reviewer is read-only by its prompt alone. Where a fork can't run, the named
+agent does. The diff shows each changed Rust, C++ and Python function whole, so
+reviewers open fewer files.
+
+Dispatched by name, the silent-failure, test and conformance reviewers start without `CLAUDE.md`
 (`omitClaudeMd`), so a rule one of them needs goes in its brief or is grepped for. The
 code and comment reviewers judge against `CLAUDE.md` and load it.
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for scripts/review-diff.sh's error-handling screen, in a throwaway repo.
+# Tests for scripts/review-diff.sh's error-handling screen and whole-function diffs, in
+# a throwaway repo.
 # Usage: test-review-diff.sh
 set -uo pipefail
 
@@ -56,5 +57,20 @@ ok "a file of unknown type counts" "$(verdict .testsweep 'x')" yes
 ok "the file that decided it is named" "$(screen .testsweep x)" "yes (.testsweep)"
 ok "an empty diff is clear" "$("$RD" | sed -n 's/^Error handling touched: //p')" no
 ok "the diff follows its marker" "$("$RD" | tail -n 1)" "=== DIFF ==="
+
+# body <file> <indent> — 40 numbered lines, so the first lies outside -U7 of a late edit.
+body() { for i in $(seq 40); do printf '%slet v%d = %d;\n' "$1" "$i" "$i"; done; }
+{ echo 'fn other() {'; echo '    let far = 1;'; echo '}'; echo; echo 'impl T {'; echo '    fn big(&self) {'; body '        '; echo '    }'; echo '}'; } > src/big.rs
+{ echo '# Head'; echo; seq -f 'word %g' 40; } > notes.md
+git add -A && git commit -qm big && git branch -qf main
+sed -i 's/let v38 = 38/let v38 = 0/' src/big.rs
+sed -i 's/^word 38$/word x/' notes.md
+out=$("$RD")
+has() { grep -cF -- "$1" <<< "$out"; }
+ok "a changed Rust method is shown from its first line" "$(has '    fn big(&self) {')" 1
+ok "the function beside it is not" "$(has 'let far = 1')" 0
+ok "prose keeps plain context" "$(grep -cx ' word 1' <<< "$out")" 0
+ok "each changed file appears once" "$(grep -c '^diff --git' <<< "$out")" 2
+git checkout -q -- .
 
 report
