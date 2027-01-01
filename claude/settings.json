@@ -55,6 +55,7 @@
       "Read(**/.env.*)",
       "Edit(**/.env)",
       "Edit(**/.env.*)",
+      "Edit(//**/.claude/settings.local.json)",
       "Read(**/credentials*)",
       "Edit(**/credentials*)",
       "Read(**/*.pem)",

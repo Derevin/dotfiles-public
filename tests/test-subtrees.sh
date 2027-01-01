@@ -4,7 +4,7 @@
 # mirror, so a pull must take nothing it already holds, merge a commit made in
 # the mirror against the last state both sides share, and leave nothing half
 # merged on a real conflict; a publish after such a pull must not replay what
-# the mirror already has.
+# the mirror already has. It must also refuse what a private keyword marks.
 #
 # Self-contained: each case builds a throwaway superproject with a squash-added
 # `lib/` from its own bare mirror, so nothing reaches a real remote. sync.sh runs
@@ -414,6 +414,241 @@ edit b.txt one
 refs=$(git for-each-ref --format='%(refname) %(objectname)')
 publish
 ok "refs: publish leaves every local ref as it was" "$?:$(git for-each-ref --format='%(refname) %(objectname)')" "0:$refs"
+
+# --- The publish guard: nothing holding a private keyword or a held-back path
+#     reaches a mirror. ----------------------------------------------------------
+TEMPLATE="$SCRIPT_DIR/../repos.conf"
+
+# guarded <case> — setup with both lists: `zebrafarm` is an extra sibling repo,
+# `quokka` a keyword that is no repo, `held-skill/` a held-back path.
+guarded() {
+    setup "$1"
+    { cat "$TEMPLATE"; printf 'zebrafarm  extra  git@example.com:me/zebrafarm.git  links=x\n'; } > repos.conf
+    printf '# private names\n\nkeyword quokka\nhold held-skill/\n' > publish-guard.conf
+    git add -A && git commit -qm "Top: Add lists"
+}
+
+# refused <name> <line> — the last publish printed <line>, pointed at the doc,
+# failed, and left the mirror at $before.
+refused() {
+    ok "$1" "exit $rc
+$(grep -cxF -- "$2" <<< "$out") $(grep -c 'docs/publishing.md' <<< "$out")
+tip $(mirror_tip)" "exit 1
+1 1
+tip $before"
+}
+
+guarded guard-clean
+printf 'zebrafarm quokka\n' > top.txt
+git add -A && git commit -qm "Top: Names zebrafarm outside the prefix"
+edit a.txt one
+printf 'quokka\n' >> lib/a.txt
+capture_publish
+ok "guard: a keyword outside the prefix or uncommitted is no hit" "$(publish_result)
+tree $(mirror_tree)" "exit 0
+  pushed
+tree $(git rev-parse HEAD:lib)"
+
+guarded guard-repo
+edit a.txt one
+edit a.txt 'see ZebraFarm: 12'
+git commit -q --amend -m "Lib: Clean message"
+before=$(mirror_tip)
+calls=$TMP/calls-guard-repo
+capture_publish env BASH_ENV="$TMP/publish-faults" fault=none calls="$calls"
+refused "guard: an extra repo's name in a file, any case" '  lib/a.txt:2'
+ok "guard: a tree hit stops before any work on a mirror" "$(cat "$calls" 2>/dev/null)" ""
+
+guarded guard-keyword
+mkdir "lib/a b"
+printf 'x\na quokka\n' > "lib/a b/c.txt"
+git add -A && git commit -qm "Lib: Clean message"
+before=$(mirror_tip)
+capture_publish
+refused "guard: a keyword from publish-guard.conf" '  lib/a b/c.txt:2'
+
+guarded guard-name
+edit quokka.txt one
+git commit -q --amend -m "Lib: Clean message"
+before=$(mirror_tip)
+capture_publish
+refused "guard: a keyword in a file's name" '  lib/quokka.txt'
+
+guarded guard-hold
+mkdir -p lib/skills/held-skill
+printf 'x\n' > lib/skills/held-skill/SKILL.md
+git add -A && git commit -qm "Lib: Clean message"
+before=$(mirror_tip)
+capture_publish
+refused "guard: a held-back path" '  lib/skills/held-skill/SKILL.md'
+
+# A tree hit under one prefix holds back every prefix, listed before it or after.
+guarded guard-all
+other=$TMP/guard-all/other.git
+git init -q --bare "$other"
+printf 'other %s main\nlib %s main\n' "$other" "$MIRROR" > .subtrees
+mkdir other && printf 'clean\n' > other/x
+edit a.txt quokka
+git commit -q --amend -m "Lib: Clean message"
+before=$(mirror_tip)
+capture_publish
+refused "guard: a hit in a later prefix stops an earlier one" '  lib/a.txt:1'
+ok "guard: the earlier prefix's mirror stays empty" "$(GIT_DIR=$other git for-each-ref)" ""
+
+# Messages and identities of the commits a publish would copy. The mirror of
+# `other` is a second one, listed after lib: it still publishes.
+for where in title body author-name author-email committer-name committer-email; do
+    for path in copy split fast-forward new-branch; do
+        guarded "guard-$where-$path"
+        git init -q --bare other.git
+        mkdir other && printf 'clean\n' > other/x
+        printf 'lib %s main\nother %s main\n' "$MIRROR" "$PWD/other.git" > .subtrees
+        printf 'other.git\n' > .gitignore
+        git add -A && git commit -qm "Other: Add"
+        case "$path" in
+            split) restart ;;
+            fast-forward)
+                edit a.txt one
+                publish
+                contrib README.md contributed
+                edit a.txt two
+                pull >/dev/null
+                ;;
+            new-branch) GIT_DIR="$MIRROR" git update-ref -d refs/heads/main ;;
+        esac
+        [[ "$path" != split ]] || git checkout -qb side
+        message="Lib: Clean message" name=T email=t@example.com cname=T cemail=t@example.com
+        case "$where" in
+            title) message="Lib: Name the Quokka" ;;
+            body) message=$'Lib: Clean message\n\nFor zebrafarm.' ;;
+            author-name) name="Quokka Smith" ;;
+            author-email) email=me@quokka.example ;;
+            committer-name) cname="Quokka Smith" ;;
+            committer-email) cemail=me@quokka.example ;;
+        esac
+        printf 'two\n' >> lib/b.txt
+        git add -A
+        GIT_AUTHOR_NAME=$name GIT_AUTHOR_EMAIL=$email GIT_COMMITTER_NAME=$cname GIT_COMMITTER_EMAIL=$cemail \
+            git commit -qm "$message"
+        edit b.txt three
+        if [[ "$path" == split ]]; then
+            git checkout -q - && git merge -q --no-ff -m "Merge side" side
+        fi
+        before=$(mirror_tip)
+        capture_publish
+        hit=$(grep -E "^  [0-9a-f]{7,} ${message%%$'\n'*}( \(|$)" <<< "$out" | wc -l)
+        ok "guard: keyword in a commit's $where, $path" "exit $rc
+splits $(sed -n '/^=== subtree: other/q; /splitting/p' <<< "$out" | wc -l)
+hits $hit $(grep -c 'docs/publishing.md' <<< "$out")
+tip $(mirror_tip)
+other $(GIT_DIR=other.git git rev-parse 'main^{tree}')" "exit 1
+splits $([[ "$path" == copy ]] && echo 0 || echo 1)
+hits 1 1
+tip $before
+other $(git rev-parse HEAD:other)"
+    done
+done
+
+guarded guard-identity
+GIT_COMMITTER_EMAIL=me@quokka.example edit a.txt one
+capture_publish
+ok "guard: an identity hit shows the identity" "$(grep -c 'me@quokka.example' <<< "$out")" 1
+
+# What the mirror already holds is not in range.
+for path in copy fast-forward; do
+    guarded "guard-published-$path"
+    mv publish-guard.conf "$TMP/held.conf"
+    edit a.txt one
+    git commit -q --amend -m "Lib: Name the quokka"
+    publish
+    mv "$TMP/held.conf" publish-guard.conf
+    edit a.txt two
+    if [[ "$path" == fast-forward ]]; then
+        contrib README.md contributed
+        pull >/dev/null
+    fi
+    capture_publish
+    ok "guard: a keyword only in a commit the mirror holds is no hit, $path" "$(publish_result)
+splits $(grep -c splitting <<< "$out")
+tree $(mirror_tree)" "exit 0
+  pushed
+splits $([[ "$path" == copy ]] && echo 0 || echo 1)
+tree $(git rev-parse HEAD:lib)"
+done
+
+# A scan that fails is no all-clear. The stand-in returns git's fatal status, 128.
+cat > "$TMP/guard-faults" <<'BASH_ENV'
+git() {
+    case "$fault:$1:${2:-}" in
+        grep:grep:*|ls-tree:ls-tree:*|log:log:--no-walk*) return 128 ;;
+        new-branch:rev-list:[0-9a-f]*|fast-forward:rev-list:*..*) return 128 ;;
+    esac
+    command git "$@"
+}
+BASH_ENV
+for fault in grep ls-tree log; do
+    guarded "guard-fault-$fault"
+    edit a.txt one
+    before=$(mirror_tip)
+    capture_publish env BASH_ENV="$TMP/guard-faults" fault="$fault"
+    ok "guard: a failing $fault refuses" "$rc:$(mirror_tip)" "1:$before"
+done
+for fault in new-branch fast-forward; do
+    guarded "guard-fault-$fault"
+    edit a.txt one
+    if [[ "$fault" == new-branch ]]; then
+        GIT_DIR="$MIRROR" git update-ref -d refs/heads/main
+    else
+        publish
+        contrib README.md contributed
+        edit a.txt two
+        pull >/dev/null
+        edit a.txt three
+    fi
+    before=$(mirror_tip)
+    capture_publish env BASH_ENV="$TMP/guard-faults" fault="$fault"
+    ok "guard: a failing commit list refuses, $fault" \
+        "$rc:$(grep -cxF '  commit scan failed' <<< "$out"):$(mirror_tip)" "1:1:$before"
+done
+for list in repos.conf publish-guard.conf; do
+    guarded "guard-unreadable-$list"
+    edit a.txt one
+    before=$(mirror_tip)
+    rm "$list" && mkdir "$list"
+    capture_publish
+    ok "guard: an unreadable $list refuses" "$rc:$(mirror_tip)" "1:$before"
+done
+for line in 'keyword' 'hold' 'keywrod quokka' 'keyword two words'; do
+    guarded "guard-malformed-${line// /-}"
+    edit a.txt one
+    before=$(mirror_tip)
+    printf '%s\n' "$line" >> publish-guard.conf
+    capture_publish
+    ok "guard: a malformed line refuses: $line" "$rc:$(mirror_tip)" "1:$before"
+done
+
+guarded guard-bad-tier
+edit a.txt one
+before=$(mirror_tip)
+printf 'wombat  extar  git@example.com:me/wombat.git\n' >> repos.conf
+capture_publish
+ok "guard: a repos.conf row with an unknown tier refuses" "$rc:$(mirror_tip)" "1:$before"
+
+guarded guard-crlf
+edit a.txt quokka
+git commit -q --amend -m "Lib: Clean message"
+before=$(mirror_tip)
+printf 'keyword quokka\r\n' > publish-guard.conf
+capture_publish
+refused "guard: a list with CRLF line ends" '  lib/a.txt:1'
+
+setup guard-absent
+edit a.txt one
+capture_publish
+ok "guard: without the lists a clean publish goes through, naming them" "$(publish_result)
+$(grep -c 'repos\.conf' <<< "$out") $(grep -c 'publish-guard\.conf' <<< "$out")" "exit 0
+  pushed
+1 1"
 
 out=$("$PUSH" --help 2>&1)
 ok "help: exits zero and documents push failure status" "$?:$(grep -o 'Exits non-zero if a push fails' <<< "$out")" "0:Exits non-zero if a push fails"

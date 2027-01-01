@@ -40,6 +40,10 @@ A case that proves something doesn't happen asserts the effect (a stand-in's log
 call), not that the output lacks the code's current mechanism (`execute-silent`). Once
 the code does it another way, that text never appears and the case can't fail.
 
+A case that proves one bad item stops the whole run puts it after a good one and asserts
+the good one is untouched. With the bad item first or alone, a script that checks each
+item just before acting on it still passes.
+
 A case that proves which of two things a script picks (its own pane or the caller's)
 uses a different one for each and asserts the other is untouched. With one pane in both
 roles, picking the wrong one still passes.

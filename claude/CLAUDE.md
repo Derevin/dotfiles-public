@@ -8,7 +8,7 @@ Comments: sparse — only the surprising, the non-obvious, or the *why*; never n
 
 ## Git
 
-Commits: title-only when possible, max 50 chars. Capitalize first word. If a body is needed, keep it brief. No caveat bodies about deferred/related/out-of-scope work.
+Commits: title-only when possible. If a body is needed, keep it brief. No caveat bodies about deferred/related/out-of-scope work.
 
 Optional `Tag: Message` format only when a tag adds clarity. Single tag prefix only — `Recovery: X`, not `GUI: Recovery: X`. Tag = one word naming what changed, not which file (`Tasks:`, not `Global CLAUDE:`). Use "Fix" only for genuine bugs; refactors take neutral verbs (Load, Reorder, Move, Use).
 
@@ -45,7 +45,7 @@ When fixing bugs or implementing new features in a project that has tests: write
 
 Task data lives in `~/repos/tasks/` — personal, not shared with collaborators. Don't reference task IDs or contents in PRs, commits, or any external comms. See its CLAUDE.md for conventions (naming, priorities, format, claiming). Don't auto-complete on PR merge — user's call.
 
-Listing tasks and every state change (claim/complete/cancel/move) go through `taskania <verb>`. **Never `git mv` or `mv` task files by hand** — the verbs commit and push; a manual move leaves the repo out of sync with origin.
+Listing tasks and every state change (claim/complete/cancel/move) go through `taskania <verb>`; the verbs commit and push.
 
 ## Context store
 

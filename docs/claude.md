@@ -287,7 +287,8 @@ its `Filed:` line.
 ## Gate guard
 
 Green Local CI should mean the gate ran unweakened. Two scripts, neither a
-security boundary:
+security boundary; the first also holds Bash rules that have nothing to do with the
+gate, since they need its tokeniser:
 
 - `scripts/gate-guard.sh`, a `PreToolUse` hook on `Bash` and `Edit|Write`.
   Bash: **denies** a command that skips git or prek hooks — `--no-verify` on any
@@ -299,6 +300,15 @@ security boundary:
   It also **denies** a recursive `rm` of an absolute, `~` or `$HOME` path unless
   the path names something inside `/tmp`: `/tmp/*` and `/tmp/$X` are denied, since
   either can be all of `/tmp`. `rm -rf "$D"` passes, unresolved.
+  Two more Bash **denials** apply in every project:
+  - a `git commit -m` whose title is over 50 characters or starts with a lowercase
+    letter, the message given inline or as `"$(cat <<'EOF' …)"`. A title holding a
+    variable, a `fixup!`/`squash!`/`amend!` one, and a message from `-F` or an
+    editor pass.
+  - an `mv` or `git mv` with either side in `<project>/<status>/` of the tasks repo
+    (`$TASKS_ROOT`, else `~/repos/tasks`): `taskania` verbs commit and push. A path
+    that starts with a variable other than `$HOME`, or is relative after a `cd` in
+    the same command, passes.
 - `scripts/gate-scan.sh` scans the branch diff for gate weakening (silenced
   lints, ignored or deleted tests, `todo!`, gate-file and `[lints]` edits).
   It reads the diff, not tool calls, so it covers what the hook can't see:
