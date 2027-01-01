@@ -6,6 +6,10 @@ Every prose draft gets a trim pass: could this say the same in half the words? C
 
 Comments: sparse — only the surprising, the non-obvious, or the *why*; never narrate the code below. No history-relative phrasing ("previously", "originally", "used to", "now instead of") — describe the present, standalone. No ADR/GLOSSARY.md citations — the store is outside the repo, so state the fact instead. A universal claim ("every", "only", "always", "never", "the one"): grep for a counterexample first, or state the narrower scope that holds. A change that alters a behaviour: reread the file's comments, grep the repo's comments and docs for the behaviour's name, fix any it made false; read a doc you edit whole. Call a number measured only if it was, and only for the case measured; label a derived one.
 
+## Code
+
+Make the smallest change that does the whole job. First find every place it has to reach, then prefer in order: a helper the repo already has, the standard library or platform, an installed dependency, new code. Add no option, abstraction or feature nobody asked for. Never save lines on error handling, input validation, security or tests.
+
 ## Git
 
 Commits: title-only when possible. If a body is needed, keep it brief. No caveat bodies about deferred/related/out-of-scope work.

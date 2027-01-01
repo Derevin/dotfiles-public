@@ -19,7 +19,7 @@ Review the current branch's diff against its merge base. Works offline — no PR
 
    - **code-reviewer** — readability, naming, dead code, code smells
    - **test-reviewer** — changed behaviour that could regress with no test failing: missing, weak, and stale tests, flaky patterns; plus added tests that only echo the source
-   - **silent-failure-reviewer** — swallowed errors, broad catches, unjustified fallbacks; its report is `reports/silent-failure.md`
+   - **silent-failure-reviewer** — swallowed errors, broad catches, unjustified fallbacks. Skip it when `review-diff.sh` prints `Error handling touched: no`, and name it with the optional ones you left out; its report is `reports/silent-failure.md`
    - **comment-reviewer** — added comments and prose: private-ADR references, narration, bloat, history-relative phrasing, claims the code contradicts; plus existing comments and docs the change made false
 
    Optional (with `--core`, only **security-reviewer** and **codex-reviewer**), each skipped unless you can name the hunk that meets its trigger. Judge from the diff you just read, without exploring further; in doubt, skip:

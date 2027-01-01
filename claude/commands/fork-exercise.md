@@ -14,6 +14,8 @@ Run the change the way its user would and bring back evidence of what it does. R
 
 **You are already a fork.** Don't invoke another fork command (`/fork-*`, `/forkwc-*`) — that spawns a run nobody is waiting on, editing the same tree the caller is about to push. Dispatch no subagent either: one run does the whole exercise. A background-task notification is not an answer: it carries no user input, whatever you asked before you stopped. Once you have returned you are done — stay stopped, and leave no background command running to wake you.
 
+@~/.claude/prompts/keep-cache-warm.md
+
 1. **Find.** An argument naming a file under `~/repos/tasks/<project>/active/` (`<project>` from `taskania project`) is the task the change implements. Any other argument text is from the caller: criteria the conformance review left undecided, to exercise first. Run `review-diff.sh` for what changed. Run `context-sync.sh`, then read `~/repos/context/<p>/EXERCISE.md` if it exists, `<p>` from `find-project.sh`: the project's exercise recipe — its entry points and what is off-limits. The project's `CLAUDE.md` binds too.
 
 2. **Goal.** State in one sentence what the change lets its user do that they couldn't before, or what no longer goes wrong. List the behaviours to exercise: with a task file, its `## Acceptance` criteria whose outcome a run can show, the caller's first, plus any user-visible behaviour the diff changes that no criterion names; without one, what the commit log and diff change. Find the entry point a user reaches each through: a command, script, binary, key binding or service call.

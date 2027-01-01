@@ -16,11 +16,14 @@ Run the deep review in isolation. You start cold, which is what makes this a bac
 
 **You are already a fork.** Don't invoke another fork command (`/fork-*`, `/forkwc-*`) — that spawns a run nobody is waiting on, editing the same tree the caller is about to push. And a background-task notification is not an answer: it carries no user input, whatever you asked before you stopped. Once you have returned you are done — stay stopped, and leave no background command running to wake you.
 
+@~/.claude/prompts/keep-cache-warm.md
+Collecting reports with `fork-collect.sh` is exempt: it returns as soon as the last one is in.
+
 1. **Find.** `--light` or `--full` in the arguments is a flag; what remains is the filename of the task the diff is meant to satisfy. The task file is under `~/repos/tasks/<project>/active/`, `<project>` from `taskania project`; the context store is at `~/repos/context/<p>/`, `<p>` from `find-project.sh`. No filename: there is no task file, review the diff on its own.
 
-2. **Review.** With a task filename, invoke `/review-branch <task file path>` using the `active/` path from step 1. Otherwise invoke `/review-branch` without a path. Add `--core` unless you carry `--full`. Run every always-run perspective, and without `--core` judge the optional ones afresh, even if an earlier review called the diff clean.
+2. **Review.** With a task filename, invoke `/review-branch <task file path>` using the `active/` path from step 1. Otherwise invoke `/review-branch` without a path. Add `--core` unless you carry `--full`. Run every always-run perspective its screen line doesn't rule out, and without `--core` judge the optional ones afresh, even if an earlier review called the diff clean.
 
-   **With `--light`**, run `review-diff.sh` and read the diff first. Over 300 changed lines, or a hunk that meets an optional reviewer's trigger in step 2 of `~/.claude/commands/review-branch.md`: the task isn't light, so ignore the flag from here on and invoke `/review-branch --core` as above. Otherwise you are the one reviewer. Dispatch nobody, the verifier included. Go through the diff once for each of `code-reviewer.md`, `test-reviewer.md`, `silent-failure-reviewer.md` and `comment-reviewer.md` in `~/.claude/agents/`, under the reviewer rules in that same step 2 and the project's `CLAUDE.md`. Try to refute each finding against the code before you keep it; one that stands is `confirmed`.
+   **With `--light`**, run `review-diff.sh` and read the diff first. Over 300 changed lines, or a hunk that meets an optional reviewer's trigger in step 2 of `~/.claude/commands/review-branch.md`: the task isn't light, so ignore the flag from here on and invoke `/review-branch --core` as above. Otherwise you are the one reviewer. Dispatch nobody, the verifier included. Go through the diff once for each of `code-reviewer.md`, `test-reviewer.md`, `silent-failure-reviewer.md` and `comment-reviewer.md` in `~/.claude/agents/`, leaving out the silent-failure one when `review-diff.sh` prints `Error handling touched: no`, under the reviewer rules in that same step 2 and the project's `CLAUDE.md`. Try to refute each finding against the code before you keep it; one that stands is `confirmed`.
 
 3. **Gate.** Each finding arrives with the verifier's verdict. Settle it by that first:
 

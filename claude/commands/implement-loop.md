@@ -11,6 +11,6 @@ Only a fork that `/forkwc-implement` or `/fork-implement` spawns runs this. Reac
 
 **You are already a fork.** Don't invoke another fork command (`/fork-*`, `/forkwc-*`) — that spawns a run nobody is waiting on, editing the same tree the caller is about to push. And a background-task notification is not an answer: it carries no user input, whatever you asked before you stopped. Once you have returned you are done — stay stopped, and leave no background command running to wake you.
 
-**Keep your cache warm.** Your prompt cache expires after 5 minutes without a request, and the turn after re-sends your whole context. When something runs longer — a build, a full test suite — don't block on it in one call or stop until its notification wakes you: run it in the background and wait in chunks under 4 minutes (`timeout 230 tail --pid=<pid> -f /dev/null`), checking on it between chunks. A check costs a cached read; a lapsed cache costs a re-send.
+@~/.claude/prompts/keep-cache-warm.md
 
 @~/.claude/prompts/implement-steps.md

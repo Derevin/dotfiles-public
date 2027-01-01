@@ -19,7 +19,7 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     echo "  -C DIR           working root (default: current directory)"
     echo "  -o FILE          final message (default: the entry's scratch/final.md)"
     echo "  --schema FILE    require a JSON final message under this schema"
-    echo "  --max-5h N       5-hour usage % that stops the run (default 93)"
+    echo "  --max-5h N       5-hour usage % from which no run starts (default 93)"
     echo "  --max-week N     weekly usage % that stops the run (default 98)"
     echo "  --resume ID      continue Codex session ID with the prompt as the next turn"
     echo "  --resume-latest  continue the newest closed run with this label and DIR;"

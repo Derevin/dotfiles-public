@@ -147,6 +147,20 @@ still runs the security or Codex reviewer when the diff meets its trigger, and i
 orchestrator checks the findings itself. `/review-branch` run by hand is the full
 line-up unless given `--core`.
 
+`review-diff.sh` prints `Error handling touched: yes|no` above the diff. On `no` the
+silent-failure reviewer is skipped: every changed file is source or prose, and no
+changed line looks like an error path. Shell, prompts, config and unknown file types
+always count as `yes`.
+
+The silent-failure, test and conformance reviewers start without `CLAUDE.md`
+(`omitClaudeMd`), so a rule one of them needs goes in its brief or is grepped for. The
+code and comment reviewers judge against `CLAUDE.md` and load it.
+
+The planner finishes the plan on its own recommendations before it returns questions.
+Taking them all parks the plan without waking it: a planner resumed more than five
+minutes later pays for its whole context again. `claude/prompts/keep-cache-warm.md` has
+the same limit for waits inside a fork.
+
 The review is the backstop for a task misjudged as light: a diff over its limit, or one
 that meets an optional reviewer's trigger, gets the medium review and is exercised like a medium task.
 The handoff's `Light task:` line gives the reason, so a bad call is visible.
