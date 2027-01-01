@@ -79,6 +79,30 @@ The unprivileged way out is `systemd-run --user` without `--scope`: the user
 manager starts the service at `SCHED_OTHER`. Running Claude sessions pick up the
 prefix when restarted.
 
+## Landing with `/to-main`
+
+`/implement-task` commits the task at handoff. Revise commits its fixes. When
+work named by the task remains unlanded, the task file carries a `## What's left`
+section.
+
+An executable `./merge-to-main.sh` at the repo root opts in. A typed `/to-main`
+without arguments lands a clean branch with one matching active lab task and
+no `## What's left`. The `UserPromptExpansion` hook records the landing in the
+task, completes it, and reports the result without a model call.
+
+The repo's `./merge-to-main.sh` exits 0 after its landing steps succeed,
+leaves HEAD on the landed commit, and prefixes warning lines with `warning:`.
+A later step can fail after the branch lands. The hook passes that output to
+Claude and leaves the task active. The hook skips `/complete-task` step 6
+(project rules on a status change), so a project with such rules must not ship
+the script.
+
+Arguments, repos without the script, and landings that need attention reach
+Claude. The hook passes on errors and says how far it got. If the task gains a
+`## What's left` during the merge wait, it stays active. The hook waits for
+the merge, including its lock, for up to an hour. Esc or the timeout can kill
+the hook mid-merge.
+
 ## Fork recovery
 
 `context: fork` commands run as subagents, so a fork that dies leaves its edits in

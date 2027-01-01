@@ -61,8 +61,16 @@ A stand-in exits with the status the real command gives, checked by running it. 
 `tmux new-session` client exits 0 whatever its command returned; a stand-in that passes
 the command's status on keeps the test green while the script loses the failure.
 
+A stand-in whose output the script parses prints it as the real command does,
+indentation included, copied from its source or a run. A guessed format keeps the test
+green while the script misses the real line.
+
 A case for code that parses a file this repo ships feeds it the shipped file, linked or
 copied: a hand-written one stays green when the shipped format or value stops matching.
 
 A case that needs a command to be missing pins `PATH` for that run. The inherited one
 holds `~/.local/bin`, so once the installer links the command the case can't fail.
+
+A test uses the repo files it covers unconditionally, with no branch for one that is
+missing. A guarded `cp` or call hides a deleted or renamed file, and the case fails later
+for an unrelated-looking reason or not at all.

@@ -197,6 +197,19 @@
         ]
       }
     ],
+    "UserPromptExpansion": [
+      {
+        "matcher": "to-main",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "IDLE_RUN=0 ~/.local/bin/to-main-land.sh",
+            "timeout": 3600,
+            "statusMessage": "Landing on main"
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash",

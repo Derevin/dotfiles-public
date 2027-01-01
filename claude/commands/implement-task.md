@@ -1,5 +1,5 @@
 ---
-allowed-tools: Bash(taskania *),Bash(grep *),Read(~/repos/tasks/**)
+allowed-tools: Bash(taskania *),Bash(grep *),Bash(git *),Read(~/repos/tasks/**),Edit(~/repos/tasks/**)
 description: Pick the next groomed task from planned/ and implement it
 ---
 
@@ -56,6 +56,8 @@ The flags set the tier:
 
    - Filter the review's judgment calls. It came in cold, so drop what this conversation already settled — you hold the steers it never saw — and drop what you can now answer yourself. Often nothing survives; that's a clean handoff, not a thin one.
    - Run `gate-scan.sh` now, on the final tree, rather than take the review's `Gate:` block: the fix rounds of steps 6–9 come after the review, and a round chasing green is where a gate gets weakened. Drop only the lines the task's plan or a user steer explicitly asked for.
+   - Commit the task's work per project conventions. If HEAD is detached and the repo root has an executable `./merge-to-main.sh`, first run `git switch -c <slug>` with the task's slug. Else commit where HEAD stands.
+   - Add or update `## What's left` in the task file when the branch leaves work the task names unlanded. Remove that section when no such work remains. Publish either edit with `taskania commit "Update: <slug>"`.
    - Add the recipe gaps. Append the text of each `Recipe gap:` line of the final exercise as one bullet to `~/repos/context/<p>/EXERCISE.md`, `<p>` from `find-project.sh`, skipping one the file already says. Publish with `context-commit.sh "<p>: exercise — recipe gaps"`.
      - The directory has no `EXERCISE.md`: create it with the heading `# Exercise recipe — <p>` above the bullets.
      - The store has no `<p>` directory: add nothing. The gaps become one **Needs you** item.
@@ -80,6 +82,7 @@ The flags set the tier:
    3. **Trouble**, only when there is any:
       - A final verdict that is rejected or indeterminate: the `Conformance:` line and the criterion items kept in step 6, rejected first, then indeterminate. Drop an indeterminate item a `V` line shows, matched by criterion number, and leave the rest for the user to check by hand. Drop an indeterminate verdict's `Conformance:` line when no item remains, except `Conformance: indeterminate — not reported`, `Conformance: indeterminate — reviewer returned no report`, and `Conformance: indeterminate — no acceptance criteria`, which stay whatever the exercise showed. A rejected item stays whatever the exercise showed.
       - Local CI still red: one line naming the red hook. Green adds nothing — no pass lines, test counts or snapshot output.
+      - Commit failed: one line naming the red commit hook or other Git error. Leave the work uncommitted.
       - Each `Not written:` line step 7 returned, verbatim: one can carry a failed publish or an unreadable triage file. Likewise a `C` line cut off before its target, which `Lessons saved:` can't name.
       - Each gap and claims-check line kept since step 5, one line each.
       - Each mark kept or recorded since step 5: `Deep review: no report`, `Exercise: no report`, `Lessons learned: no report`, `Rulings: not reported`, `Filed: not reported`. When only the second exercise has no report, append `(second run)`: the first run's result stands.
@@ -98,10 +101,10 @@ The flags set the tier:
 
    Rules for the whole message:
 
-   - Nothing follows **Needs you**: no closing question, no offer to commit.
+   - Nothing follows **Needs you**, including a closing question.
    - The message as a whole has no word limit: never cut Trouble or **Needs you** to save space.
    - Say nothing about the handoff's age or whether `main` has moved.
    - When the user asks for something you kept back — the `V` lines, the other rulings, the full `C` or `Filed:` lines, the recipe gaps, what a doc says — show the kept lines verbatim. That isn't feedback: no fix round.
-   - Do NOT run `/complete-task` or suggest it, and do NOT announce that you're leaving the task in `active/` or that you're not completing it — leaving it there is the silent default; narrating the non-action is noise. What follows is the user's feedback, handled by step 11, then possibly PR creation, review cycles, and merge. Task stays in `active/` until the user explicitly says it's done (typically after the branch is merged into main/master) and runs `/complete-task` themselves.
+   - Leave the task in `active/` without announcing it. The user can give feedback in step 11, land with `/to-main`, or complete the task after a PR merge. Keep `/complete-task` out of the handoff.
 
 11. **Revise.** Follow @~/.claude/prompts/revise-step.md
