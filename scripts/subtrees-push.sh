@@ -29,10 +29,10 @@ The guard refuses private content, by two lists in the current directory:
   publish-guard.conf  `keyword <word>` adds one, `hold <path-fragment>` holds back
                       every path containing it
 Keywords match in any case. One in a text file or any file's name, or a held-back
-path, under any prefix at HEAD stops the whole run. One in the message or the author
-or committer of a commit about to be copied stops that prefix. A scan that fails
-refuses too. A missing list is reported and skipped. No flag skips the guard: see
-docs/publishing.md for fixes.
+path, under any prefix at HEAD stops the whole run. The same hits in a commit's
+tree about to be copied stop that prefix, as does a keyword in its message,
+author or committer. A scan that fails refuses too. A missing list is reported
+and skipped. No flag skips the guard: see docs/publishing.md for fixes.
 USAGE
     exit 0
 fi
@@ -93,28 +93,45 @@ has_keyword() {
   return 1
 }
 
-# scan_tree <prefix> — print each `<file>:<line>` holding a keyword and each path
-# whose name holds one or is held back. Returns 1 on a hit, 2 when a scan failed.
+# scan_tree <tree-ish> <pathspec> [path-prefix] — print hits as paths from the
+# superproject root, with line numbers for content. Returns 1 on a hit, 2 on failure.
 scan_tree() {
-  local prefix=$1 word paths path hold found=0 rc=0 hits
+  local tree=$1 pathspec=$2 path_prefix=${3:-} word path line found=0 rc=0
   local -a patterns=()
   for word in "${KEYWORDS[@]}"; do patterns+=(-e "$word"); done
   if ((${#patterns[@]})); then
-    # NUL after the file name, so a colon in it can't be read as the separator.
-    hits=$(git grep -z -n -I -i -F --no-color --no-column "${patterns[@]}" HEAD -- "$prefix" | tr '\0' '\t') || rc=$?
+    # git grep separates <tree>:<path> and the line number with NULs.
+    git grep -z -n -I -i -F --no-color --no-column "${patterns[@]}" "$tree" -- ${pathspec:+"$pathspec"} |
+      while IFS= read -r -d '' path && IFS= read -r -d '' line && IFS= read -r _; do
+        printf '%s%s:%s\n' "$path_prefix" "${path#*:}" "$line"
+      done || rc=$?
     case "$rc" in
-      0) found=1; sed -E $'s/^HEAD:([^\t]*)\t([0-9]+)\t.*/  \\1:\\2/' <<< "$hits" ;;
+      0) found=1 ;;
       1) ;;
       *) return 2 ;;
     esac
   fi
-  paths=$(git ls-tree -r --name-only -z HEAD -- "${prefix%/}/" | tr '\0' '\n') || return 2
-  while IFS= read -r path; do
-    if has_keyword "$path"; then found=1; echo "  $path"; continue; fi
+  rc=0
+  git ls-tree -r --name-only -z "$tree" -- ${pathspec:+"${pathspec%/}/"} | scan_paths "$path_prefix" || rc=$?
+  case "$rc" in
+    0) ;;
+    1) found=1 ;;
+    *) return 2 ;;
+  esac
+  return "$found"
+}
+
+# scan_paths <path-prefix> — print the NUL-terminated paths on stdin that hold a
+# keyword or are held back. Returns 1 on a hit.
+scan_paths() {
+  local path hold found=0
+  while IFS= read -r -d '' path; do
+    path="$1$path"
+    if has_keyword "$path"; then found=1; printf '%s\n' "$path"; continue; fi
     for hold in "${HOLDS[@]}"; do
-      if [[ "$path" == *"$hold"* ]]; then found=1; echo "  $path"; break; fi
+      if [[ "$path" == *"$hold"* ]]; then found=1; printf '%s\n' "$path"; break; fi
     done
-  done <<< "$paths"
+  done
   return "$found"
 }
 
@@ -123,13 +140,13 @@ guard_trees() {
   local prefix hits refused=0 rc
   for prefix in "$@"; do
     rc=0
-    hits=$(scan_tree "$prefix") || rc=$?
+    hits=$(scan_tree HEAD "$prefix") || rc=$?
     case "$rc" in
       0) ;;
       1)
         ((refused)) || echo "private content at HEAD, nothing pushed:"
         refused=1
-        printf '%s\n' "$hits"
+        sed 's/^/  /' <<< "$hits"
         ;;
       *) echo "$prefix: scan failed, nothing pushed"; return 1 ;;
     esac
@@ -139,30 +156,49 @@ guard_trees() {
   return 1
 }
 
-# guard_commits <list> — refuse when the message or an identity of a listed commit
-# (first word of each line) holds a keyword: a copy carries both into the mirror.
+# guard_commits <prefix> <list> — scan the metadata and the tree that would
+# reach the mirror. A <commit> <tree> line supplies the tree for a copy.
 guard_commits() {
-  local list log record sha title author committer message who refused=0
+  local prefix=$1 list commit tree rc=0
+  local -A copy_trees=()
   # With nothing on stdin git log would read HEAD.
-  [[ -n "$1" ]] || return 0
-  list=$(sed 's/ .*//' <<< "$1") || { echo "  commit scan failed"; return 1; }
-  log=$(git log --no-walk=unsorted --no-show-signature --stdin \
-    --format='%x01%h%x02%s%x02%an <%ae>%x02%cn <%ce>%x02%B' <<< "$list") || { echo "  commit scan failed"; return 1; }
-  while IFS= read -r -d $'\x01' record; do
-    [[ -n "$record" ]] || continue
-    IFS=$'\x02' read -r -d '' sha title author committer message <<< "$record" || true
+  [[ -n "$2" ]] || return 0
+  while read -r commit tree; do
+    [[ -z "$tree" ]] || copy_trees[$commit]=$tree
+  done <<< "$2"
+  list=$(sed 's/ .*//' <<< "$2") || { echo "  commit scan failed"; return 1; }
+  # NUL-separated: a commit message can hold any other byte.
+  git log --no-walk=unsorted --no-show-signature --stdin -z \
+    --format='%H%x00%T%x00%h%x00%s%x00%an <%ae>%x00%cn <%ce>%x00%B' <<< "$list" | check_commits "$prefix" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    1) echo "  rewrite them in the private history, see docs/publishing.md" ;;
+    *) echo "  commit scan failed" ;;
+  esac
+  return 1
+}
+
+# check_commits <prefix> — guard_commits' records on stdin, its copy_trees in
+# scope. Prints each refused commit. Returns 1 on a refusal, 2 on a failed scan.
+check_commits() {
+  local prefix=$1 commit tree sha title author committer message who hits rc refused=0
+  while IFS= read -r -d '' commit && IFS= read -r -d '' tree && IFS= read -r -d '' sha &&
+    IFS= read -r -d '' title && IFS= read -r -d '' author && IFS= read -r -d '' committer &&
+    IFS= read -r -d '' message; do
+    rc=0
+    hits=$(scan_tree "${copy_trees[$commit]:-$tree}" '' "${prefix%/}/") || rc=$?
+    ((rc <= 1)) || return 2
     who=''
     if has_keyword "$author"; then who=$author
     elif has_keyword "$committer"; then who=$committer
-    elif ! has_keyword "$message"; then continue
+    elif ((rc == 0)) && ! has_keyword "$message"; then continue
     fi
-    ((refused)) || echo "  private keyword in commits to copy, not pushed:"
+    ((refused)) || echo "  private content in commits to copy, not pushed:"
     refused=1
     echo "  $sha $title${who:+ ($who)}"
-  done <<< "$log"$'\x01'
-  ((refused)) || return 0
-  echo "  rewrite them in the private history, see docs/publishing.md"
-  return 1
+    if [[ -n "$hits" ]]; then sed 's/^/    /' <<< "$hits"; fi
+  done
+  return "$refused"
 }
 
 push_tip() {
@@ -255,7 +291,7 @@ push_one() {
     fi
     if [[ -z "$remote_tip" ]]; then
       list=$(git rev-list "$split") || { echo "  commit scan failed"; return 1; }
-      guard_commits "$list" || return 1
+      guard_commits "$prefix" "$list" || return 1
       echo "  remote branch missing; pushing as new branch"
       push_tip "$remote" "$branch" "" "$split"
       return $?
@@ -264,7 +300,7 @@ push_one() {
     # fast-forward as it stands.
     if git merge-base --is-ancestor "$remote_tip" "$split"; then
       list=$(git rev-list "$remote_tip..$split") || { echo "  commit scan failed"; return 1; }
-      guard_commits "$list" || return 1
+      guard_commits "$prefix" "$list" || return 1
       push_tip "$remote" "$branch" "$remote_tip" "$split" --quiet
       return $?
     elif [[ $? -ne 1 ]]; then
@@ -283,7 +319,7 @@ push_one() {
     echo "  up to date"
     return 0
   fi
-  guard_commits "$new" || return 1
+  guard_commits "$prefix" "$new" || return 1
   tip=$(copy_onto "$remote_tip" <<< "$new") || { echo "  commit copy failed"; return 1; }
   push_tip "$remote" "$branch" "$remote_tip" "$tip" --quiet
 }

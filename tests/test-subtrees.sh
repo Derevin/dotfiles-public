@@ -495,28 +495,32 @@ capture_publish
 refused "guard: a hit in a later prefix stops an earlier one" '  lib/a.txt:1'
 ok "guard: the earlier prefix's mirror stays empty" "$(GIT_DIR=$other git for-each-ref)" ""
 
-# Messages and identities of the commits a publish would copy. The mirror of
-# `other` is a second one, listed after lib: it still publishes.
+# guarded_route <case> <path> — the four publish paths, with a second mirror
+# listed after lib. For split, the caller merges the side branch after editing.
+guarded_route() {
+    guarded "$1"
+    git init -q --bare other.git
+    mkdir other && printf 'clean\n' > other/x
+    printf 'lib %s main\nother %s main\n' "$MIRROR" "$PWD/other.git" > .subtrees
+    printf 'other.git\n' > .gitignore
+    git add -A && git commit -qm "Other: Add"
+    case "$2" in
+        split) restart; git checkout -qb side ;;
+        fast-forward)
+            edit a.txt one
+            publish
+            contrib README.md contributed
+            edit a.txt two
+            pull >/dev/null
+            ;;
+        new-branch) GIT_DIR="$MIRROR" git update-ref -d refs/heads/main ;;
+    esac
+}
+
+# Messages and identities of the commits a publish would copy.
 for where in title body author-name author-email committer-name committer-email; do
     for path in copy split fast-forward new-branch; do
-        guarded "guard-$where-$path"
-        git init -q --bare other.git
-        mkdir other && printf 'clean\n' > other/x
-        printf 'lib %s main\nother %s main\n' "$MIRROR" "$PWD/other.git" > .subtrees
-        printf 'other.git\n' > .gitignore
-        git add -A && git commit -qm "Other: Add"
-        case "$path" in
-            split) restart ;;
-            fast-forward)
-                edit a.txt one
-                publish
-                contrib README.md contributed
-                edit a.txt two
-                pull >/dev/null
-                ;;
-            new-branch) GIT_DIR="$MIRROR" git update-ref -d refs/heads/main ;;
-        esac
-        [[ "$path" != split ]] || git checkout -qb side
+        guarded_route "guard-$where-$path" "$path"
         message="Lib: Clean message" name=T email=t@example.com cname=T cemail=t@example.com
         case "$where" in
             title) message="Lib: Name the Quokka" ;;
@@ -576,11 +580,142 @@ splits $([[ "$path" == copy ]] && echo 0 || echo 1)
 tree $(git rev-parse HEAD:lib)"
 done
 
+commit_hits() {
+    sed -n '/^  private content in commits to copy, not pushed:$/,/^  rewrite them in the private history, see docs\/publishing.md$/p' <<< "$out"
+}
+
+for path in copy split fast-forward new-branch; do
+    guarded_route "guard-tree-$path" "$path"
+    mkdir 'lib/a b'
+    file='lib/a b/c:d.txt'
+    printf 'kept\nQuokka\n' > "$file"
+    git add -A && git commit -qm "Lib: Add file"
+    hit_commit=$(git rev-parse HEAD)
+    printf 'kept\n' > "$file"
+    git commit -qam "Lib: Tidy"
+    if [[ "$path" == split ]]; then
+        git checkout -q - && git merge -q --no-ff -m "Merge side" side
+    fi
+    if [[ "$path" != copy ]]; then
+        hit_commit=$(git subtree split --prefix=lib "$hit_commit" 2>/dev/null)
+    fi
+    hit_sha=$(git rev-parse --short "$hit_commit")
+    before=$(mirror_tip)
+    capture_publish
+    ok "guard: a scrubbed file refuses its prefix and the later prefix publishes, $path" "exit $rc
+splits $(sed -n '/^=== subtree: other/q; /splitting/p' <<< "$out" | wc -l)
+$(commit_hits)
+tip $(mirror_tip)
+other $(GIT_DIR=other.git git rev-parse 'main^{tree}')" "exit 1
+splits $([[ "$path" == copy ]] && echo 0 || echo 1)
+  private content in commits to copy, not pushed:
+  $hit_sha Lib: Add file
+    $file:2
+  rewrite them in the private history, see docs/publishing.md
+tip $before
+other $(git rev-parse HEAD:other)"
+done
+
+for kind in name hold; do
+    guarded "guard-tree-$kind"
+    case "$kind" in
+        name) file=lib/ZebraFarm.txt ;;
+        hold)
+            printf 'keyword quokka\nhold lib/held-skill/\n' > publish-guard.conf
+            mkdir lib/held-skill
+            file=lib/held-skill/SKILL.md
+            ;;
+    esac
+    printf 'kept\n' > "$file"
+    git add -A && git commit -qm "Lib: Add file"
+    hit_sha=$(git rev-parse --short HEAD)
+    git mv "$file" lib/kept.txt
+    git commit -qm "Lib: Move file"
+    before=$(mirror_tip)
+    capture_publish
+    ok "guard: a scrubbed $kind in a commit tree refuses" "exit $rc
+$(commit_hits)
+tip $(mirror_tip)" "exit 1
+  private content in commits to copy, not pushed:
+  $hit_sha Lib: Add file
+    $file
+  rewrite them in the private history, see docs/publishing.md
+tip $before"
+done
+
+guarded guard-tree-range
+mv publish-guard.conf "$TMP/held.conf"
+printf 'quokka\n' > lib/published.txt
+git add -A && git commit -qm "Lib: Add published file"
+publish
+mv "$TMP/held.conf" publish-guard.conf
+git rm -q lib/published.txt && git commit -qm "Lib: Scrub published file"
+capture_publish
+published_scrub="$(publish_result)
+tree $(mirror_tree)"
+scrubbed_tree=$(git rev-parse HEAD:lib)
+
+printf 'kept\nquokka\n' > lib/a.txt
+git add -A && git commit -qm "Lib: Add file"
+first_sha=$(git rev-parse --short HEAD)
+printf 'kept too\n' >> lib/a.txt
+git commit -qam "Lib: Extend file"
+second_sha=$(git rev-parse --short HEAD)
+printf 'kept\nkept too\n' > lib/a.txt
+git commit -qam "Lib: Tidy"
+before=$(mirror_tip)
+capture_publish
+unpublished_scrub="exit $rc
+$(commit_hits)
+tip $(mirror_tip)"
+git rm -q lib/a.txt && git commit -qm "Lib: Restore mirror tree"
+capture_publish
+ok "guard: list both hit trees between the mirror boundary and the scrub" "$published_scrub
+$unpublished_scrub
+$(publish_result)
+tip $(mirror_tip)" "exit 0
+  pushed
+tree $scrubbed_tree
+exit 1
+  private content in commits to copy, not pushed:
+  $first_sha Lib: Add file
+    lib/a.txt:2
+  $second_sha Lib: Extend file
+    lib/a.txt:2
+  rewrite them in the private history, see docs/publishing.md
+tip $before
+exit 0
+  up to date
+tip $before"
+
+# Bytes that look like the scan's own framing are content, not records or paths.
+guarded guard-soh-message
+edit a.txt one
+git commit -q --amend -m $'Lib: Clean message\n\nbefore\001after'
+capture_publish
+ok "guard: an SOH byte in a clean message publishes" "$(publish_result)" "exit 0
+  pushed"
+
+guarded guard-newline-name
+printf 'keyword quokka\nhold lib/held-skill/\n' > publish-guard.conf
+mkdir -p $'lib/notes\nheld-skill'
+printf 'kept\n' > $'lib/notes\nheld-skill/SKILL.md'
+git add -A && git commit -qm "Lib: Add file"
+capture_publish
+ok "guard: a newline in a file name makes no held path" "$(publish_result)" "exit 0
+  pushed"
+
 # A scan that fails is no all-clear. The stand-in returns git's fatal status, 128.
 cat > "$TMP/guard-faults" <<'BASH_ENV'
 git() {
     case "$fault:$1:${2:-}" in
         grep:grep:*|ls-tree:ls-tree:*|log:log:--no-walk*) return 128 ;;
+        commit-grep:grep:*|commit-ls-tree:ls-tree:*)
+            local arg
+            for arg; do
+                [[ "$arg" != "$commit_tree" ]] || return 128
+            done
+            ;;
         new-branch:rev-list:[0-9a-f]*|fast-forward:rev-list:*..*) return 128 ;;
     esac
     command git "$@"
@@ -592,6 +727,14 @@ for fault in grep ls-tree log; do
     before=$(mirror_tip)
     capture_publish env BASH_ENV="$TMP/guard-faults" fault="$fault"
     ok "guard: a failing $fault refuses" "$rc:$(mirror_tip)" "1:$before"
+done
+for fault in commit-grep commit-ls-tree; do
+    guarded "guard-fault-$fault"
+    edit a.txt one
+    before=$(mirror_tip)
+    capture_publish env BASH_ENV="$TMP/guard-faults" fault="$fault" commit_tree="$(git rev-parse HEAD:lib)"
+    ok "guard: a failing $fault refuses" \
+        "$rc:$(grep -cxF '  commit scan failed' <<< "$out"):$(mirror_tip)" "1:1:$before"
 done
 for fault in new-branch fast-forward; do
     guarded "guard-fault-$fault"
