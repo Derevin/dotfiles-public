@@ -127,16 +127,35 @@ gives every line its callees' return formats allow, partial and failed returns
 included, a place or an explicit drop, and a cap over lines that must all appear
 says how to combine them.
 
-## Light tasks
+## Task tiers
 
 Most of a yolo run's cost is fixed: planner, cold read, reviewers and exercise cost
 about the same for a 20-line change as for a 500-line one. `/yolo-task` sizes the task
-at the claim, and a light one goes straight to `/implement-task --light`. That run has
-one reviewer in place of the fan-out and the verifier, and no conformance review,
-lessons learned step or change exercise. Local CI and red-green are unchanged. The
-review is the backstop for a misjudged size: a diff over its limit, or one that
-meets an optional reviewer's trigger, gets the full review and the steps after it.
+at the claim into a tier. Local CI and red-green are the same in all three.
+
+| | Light | Medium | Full |
+| --- | --- | --- | --- |
+| Flag | `--light` | none | `--full` |
+| Planner | none | Opus | Fable |
+| Cold read | no | no | yes |
+| Review | one Opus reviewer | the always-run reviewers and conformance | those, the triggered optional ones and a verifier |
+| Lessons learned | no | no | yes |
+| Change exercise | no | yes | yes |
+
+Medium is the default, in `/implement-task` and `/fork-review` too. A medium review
+still runs the security or Codex reviewer when the diff meets its trigger, and its
+orchestrator checks the findings itself. `/review-branch` run by hand is the full
+line-up unless given `--core`.
+
+The review is the backstop for a task misjudged as light: a diff over its limit, or one
+that meets an optional reviewer's trigger, gets the medium review and the exercise.
 The handoff's `Light task:` line gives the reason, so a bad call is visible.
+
+`/yolo-task` and `/implement-task` labs run their session on Sonnet, and so does the
+review orchestrator. The Claude implementer stays on Opus: below Opus,
+`/forkwc-implement` always dispatches `/fork-implement`, which sets its own model,
+since an inheriting fork runs on the session's. The light review has its own command,
+`/fork-review-light`, for the same reason: its one reviewer runs on Opus.
 
 ## Rulings
 

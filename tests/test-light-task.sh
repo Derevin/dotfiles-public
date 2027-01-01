@@ -2,7 +2,7 @@
 set -uo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-    echo "Check that the --light flag, the acceptance section and the conformance line pass between the prompts of a light run."
+    echo "Check that the tier flags, the acceptance section and the conformance line pass between the prompts of a yolo run."
     echo "Usage: test-light-task.sh"
     exit 0
 fi
@@ -18,7 +18,13 @@ ok "a light task gets the section its readers look for" "$(has "$(step yolo-task
 ok "the flag is passed on" "$(has "$(step yolo-task.md 6)" '`--light`')" yes
 
 deep=$(step implement-task.md 6)
-ok "the review gets the flag" "$(has "$deep" 'and `--light` if you carry it')" yes
+first=$(head -n 1 <<< "$deep")
+ok "a full task's review gets the flag" "$(has "$first" '`--full` if you carry it')" yes
+ok "a light task goes to the Opus reviewer's command" "$(has "$first" '`/fork-review-light`')" yes
+ok "that command passes the flag on" "$(has "$(<"$CMD/fork-review-light.md")" '$ARGUMENTS --light')" yes
+ok "the planner is told of a full task" "$(has "$(step yolo-task.md 5 | head -n 1)" '`--full` for a full task')" yes
+ok "the implementer is told of a full task" "$(has "$(step yolo-task.md 6)" '`--full` for a full one')" yes
+ok "a review below full asks for the core line-up" "$(has "$(step fork-review.md 2 | head -n 1)" '`--core` unless you carry `--full`')" yes
 ok "the handoff knows the review's conformance line" "$(has "$deep" '`Conformance: not run — light task`')" yes
 ok "the return says conformance didn't run" "$(has "$(step fork-review.md 6)" '`Conformance: not run — light task`')" yes
 

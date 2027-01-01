@@ -109,15 +109,16 @@ _plan-task-effort:
 _plan-task-agent:
     @printf '%s\n' codex claude
 
-# Effort configures the Claude session. Agent codex hands Codex the
-# implementation, Claude taking it back near Codex's usage limit; Claude still
-# reviews and hands off.
+# The session runs on Sonnet because it only orchestrates: the Claude implementer
+# and the reviewers set their own models. Effort configures the Claude session.
+# Agent codex hands Codex the implementation, Claude taking it back near Codex's
+# usage limit; Claude still reviews and hands off.
 # Implement a groomed task in its own lab.
 [linux]
 implement-task id backend='' effort='medium' agent='codex':
     @# background
     @# host_only
-    lab-start.sh {{quote(id)}} {{quote('/implement-task ' + id + (if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) }))}} {{quote(backend)}} --effort {{quote(effort)}}
+    lab-start.sh {{quote(id)}} {{quote('/implement-task ' + id + (if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) }))}} {{quote(backend)}} --model sonnet --effort {{quote(effort)}}
 
 [private]
 [linux]
@@ -146,7 +147,7 @@ _implement-task-agent:
 yolo-task id backend='' effort='medium' agent='codex':
     @# background
     @# host_only
-    lab-start.sh {{quote(id)}} {{quote('/yolo-task ' + id + (if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) }))}} {{quote(backend)}} --effort {{quote(effort)}}
+    lab-start.sh {{quote(id)}} {{quote('/yolo-task ' + id + (if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) }))}} {{quote(backend)}} --model sonnet --effort {{quote(effort)}}
 
 [private]
 [linux]
@@ -214,7 +215,7 @@ _plan-task-bg-agent:
 implement-task-bg ids backend='' effort='medium' agent='codex':
     @# background
     @# host_only
-    {{to_main_checkout}}; rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/implement-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
+    {{to_main_checkout}}; rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/implement-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --model sonnet --effort {{quote(effort)}} || rc=1; done; exit $rc
 
 [private]
 [linux]
@@ -242,7 +243,7 @@ _implement-task-bg-agent:
 yolo-task-bg ids backend='' effort='medium' agent='codex':
     @# background
     @# host_only
-    {{to_main_checkout}}; rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/yolo-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --effort {{quote(effort)}} || rc=1; done; exit $rc
+    {{to_main_checkout}}; rc=0; for id in {{ids}}; do lab-start.sh --detach "$id" "/yolo-task $id"{{quote(if agent == 'codex' { '' } else if agent == 'claude' { ' --claude' } else { error('agent: codex or claude, not ' + agent) })}} {{quote(backend)}} --model sonnet --effort {{quote(effort)}} || rc=1; done; exit $rc
 
 [private]
 [linux]

@@ -12,21 +12,29 @@ Take a task from `todo/` to an `/implement-task` handoff. The planner uses the s
 
 3. **Frame.** The body is the spec: go straight to step 4, no recap. A **reminder-only task** (just `# Title`, no real body) is the one stop: ask the user what it's about and wait. Their answer is the framing.
 
-4. **Size.** Decide from the task's text and at most a few greps whether this is a **light task**, one that skips the planner and most of the checks after implementation. It meets every line below; in doubt, it isn't one.
+4. **Size.** Decide from the task's text and at most a few greps which tier the task runs in. `--full` in this command's arguments settles it as full.
+
+   **Full** gets every step. It meets any line below:
+
+   - A mistake is hard to undo: data migration, publishing, permissions or secrets.
+   - Correctness hangs on concurrency or a state machine.
+
+   **Light** skips the planner and most of the checks after implementation. It is not full and meets every line below:
 
    - About 150 changed lines or fewer, tests included, in one area.
    - The body says what should change. For a bug, its cause is known.
    - No open choice that `~/.claude/prompts/grill-round.md` would tier always ask.
-   - A mistake is easy to undo: no data migration, publishing, permissions or secrets.
+
+   **Medium** is everything else, and the answer when in doubt between light and medium. It skips the cold read, the optional reviewers, the verifier and the lessons learned step.
 
    For a bug, grep for the same fault elsewhere before you decide. Each place that has it joins the change and counts toward the size, unless an open task (`taskania list`) already covers it.
 
    For a light task, write into the task file a short `## Plan` (the files, the change, the test that proves it) and one to three criteria under `## Acceptance`, per the rules in `~/.claude/commands/update-task.md`. Run `taskania planned <filename>`, skip step 5 and pass `--light` in step 6.
 
-5. **Plan.** Spawn one `general-purpose` subagent with `model: "fable"` and `effort: "medium"`, `/plan-task`'s lab settings — `model: "opus"` instead when `fable-usage.sh` prints more than 95. Prompt it: *Invoke `/yolo-plan` and follow it.*, then the task filename, `--claude` if this command's arguments carry it, and the user's step-3 framing if there was one. Keep its agent ID.
+5. **Plan.** Spawn one `general-purpose` subagent with `effort: "medium"` and `model: "opus"`, or for a full task `model: "fable"` unless `fable-usage.sh` prints more than 95. Prompt it: *Invoke `/yolo-plan` and follow it.*, then the task filename, `--full` for a full task, `--claude` if this command's arguments carry it, and the user's step-3 framing if there was one. Keep its agent ID.
 
    - On `Ask:`, use the question text after `Ask:` verbatim as your whole reply, keeping the headlines, bodies, and formatting. Wait for the user. Apply the tier reply rule in `~/.claude/prompts/grill-round.md` here, including writing and publishing any overrides. Reask any Q still open. Once every Q has an answer or agreement to take its recommendation, send those answers by Q number to the same agent via `SendMessage` to its ID. Wait for its completion notification, then handle its next return the same way.
    - On `Bail:`, show the reason and stop. The task stays in `planning/`.
    - On `Parked:`, carry the S headlines and docs into the handoff.
 
-6. **Implement.** Invoke `/implement-task <filename>`, with `--light` for a light task, passing on `--claude` if this command's arguments carry it, and follow it through. At its **Hand off**, when a planner ran, put its S headlines with their `S<n>` labels first under **Decided for you**. Put the docs on the `Docs written:` pointer line by name only — the glossary term or the ADR file — for the user to veto. In **Revise**, revert a vetoed doc via `context-commit.sh`.
+6. **Implement.** Invoke `/implement-task <filename>`, with `--light` for a light task or `--full` for a full one, passing on `--claude` if this command's arguments carry it, and follow it through. At its **Hand off**, when a planner ran, put its S headlines with their `S<n>` labels first under **Decided for you**. Put the docs on the `Docs written:` pointer line by name only — the glossary term or the ADR file — for the user to veto. In **Revise**, revert a vetoed doc via `context-commit.sh`.

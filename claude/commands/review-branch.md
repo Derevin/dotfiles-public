@@ -2,10 +2,10 @@
 allowed-tools: Bash(review-diff.sh*),Bash(fork-collect.sh*),Read
 description: Review current branch changes
 effort: medium
-argument-hint: [task-file]
+argument-hint: [task-file] [--core]
 ---
 
-Review the current branch's diff against its merge base. Works offline — no PR needed. The optional argument is the path of the task file the diff is meant to satisfy.
+Review the current branch's diff against its merge base. Works offline — no PR needed. The optional path argument is the task file the diff is meant to satisfy. `--core` is the cheaper line-up: no verifier subagent, and of the optional reviewers only security and codex, when triggered.
 
 ## Steps
 
@@ -22,7 +22,7 @@ Review the current branch's diff against its merge base. Works offline — no PR
    - **silent-failure-reviewer** — swallowed errors, broad catches, unjustified fallbacks; its report is `reports/silent-failure.md`
    - **comment-reviewer** — added comments and prose: private-ADR references, narration, bloat, history-relative phrasing, claims the code contradicts; plus existing comments and docs the change made false
 
-   Optional, each skipped unless you can name the hunk that meets its trigger. Judge from the diff you just read, without exploring further; in doubt, skip:
+   Optional (with `--core`, only **security-reviewer** and **codex-reviewer**), each skipped unless you can name the hunk that meets its trigger. Judge from the diff you just read, without exploring further; in doubt, skip:
 
    - **security-reviewer** — injection, secrets, validation at entry, unsafe file and process handling. Run it when input someone else controls (network, downloaded files, another user) reaches changed code, or the diff touches secrets, permissions or privilege
    - **architecture-reviewer** — where responsibility sits, mixed layers, module coupling, seam contracts. Run it when the diff adds a module or public interface, moves responsibility between modules, or reworks several modules at once
@@ -42,7 +42,7 @@ Review the current branch's diff against its merge base. Works offline — no PR
 
    Dispatch the whole batch before collecting any, so they run concurrently. Hand each a report path — `reports/<perspective>.md` under your scratchpad — and require its final output be that path alone. A child's return lands in the top-level session, never in a dispatching fork: a returned body is both lost to the fork and dumped into the context it was forked to keep clean. A dispatching fork is not reliably notified when a child finishes and has no `TaskOutput`, so collect with `fork-collect.sh <reports-dir> <agentId>:code.md <agentId>:test.md ...`, pairing each id the Agent tool returned with the file you gave that reviewer. It waits for every entry to close, prints each report, and names any reviewer it gave up on or that closed without writing one. Sleeping or polling instead hangs until the user kills you.
 
-2a. **Verify.** Dispatch one **finding-verifier** to try to refute every finding. Hand it the full `review-diff.sh` output, the path of every collected report except `conformance.md`, and `reports/verified.md` as its report path, then collect it the same way: `fork-collect.sh <reports-dir> <agentId>:verified.md`. Skip this step when no report but `conformance.md` holds a finding. It runs once: dispatch no second verifier and no reviewer again.
+2a. **Verify.** With `--core`, be the verifier yourself: once the reports are in, follow `~/.claude/agents/finding-verifier.md` on every finding outside `conformance.md` and write `reports/verified.md` as it describes. Otherwise dispatch one **finding-verifier** to try to refute every finding. Hand it the full `review-diff.sh` output, the path of every collected report except `conformance.md`, and `reports/verified.md` as its report path, then collect it the same way: `fork-collect.sh <reports-dir> <agentId>:verified.md`. Skip this step when no report but `conformance.md` holds a finding. It runs once: dispatch no second verifier and no reviewer again.
 
 3. **Synthesize.** With a task file, place the whole conformance report under its own heading ahead of the findings. Keep the verdict and every criterion line. If collection gave up on that reviewer or it left no report, use `VERDICT: indeterminate` and `Reviewer returned no report.` under that heading and continue without a retry.
 

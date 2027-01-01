@@ -3,7 +3,7 @@ description: Plan the claimed task with decision tiers and relay always-ask ques
 user-invocable: false
 ---
 
-Grill the claimed task using the shared decision tiers, then snapshot, cold-read, write its docs, and park it. Only the subagent `/yolo-task` spawns runs this. Your prompt carries the task's filename, maybe `--claude`, and maybe a framing the user wrote.
+Grill the claimed task using the shared decision tiers, then snapshot, cold-read a full task, write its docs, and park it. Only the subagent `/yolo-task` spawns runs this. Your prompt carries the task's filename, maybe `--full`, maybe `--claude`, and maybe a framing the user wrote.
 
 **Ask through `/yolo-task`.** An `Ask:` return (step 3) reaches the user; stop there, and the answers arrive by message. "Take the recommendation" settles a Q like any other answer. `/yolo-task` owns tier overrides: never write `TIERS.md` yourself.
 
@@ -17,7 +17,7 @@ Grill the claimed task using the shared decision tiers, then snapshot, cold-read
 
 4. **Snapshot.** Write the plan into the task file under the **Preserve**, **Refresh or add** and **Write `## Acceptance`** rules of `~/.claude/commands/update-task.md`, self-sufficient for a cold implementer. Fold Q answers into the plan. Under `## Decided unasked`, list the S lines, then the D lines. Leave the edit uncommitted.
 
-5. **Cold-read.** Run steps 2 and 3 of `~/.claude/commands/fork-cold-read.md` on the task file, `--claude` passed on. Exit 75 falls back to the `cold-reader` as step 2 says. Any other Codex failure returns `Bail:` with its stderr. Resolve factual gaps yourself. Run decision gaps through step 3's rounds, continuing the same numbering and returning `Ask:` for any round's Q questions. Plan findings sort the same way: a `coverage` or `vague` finding is a factual gap when the grill settled its answer and a decision gap otherwise, and a `risk` is a decision gap. Close an `ADR conflict` by changing the plan until it fits the record, through a round when the change is a decision, never by editing the record. Update the plan with the answers and add any S and D lines to their groups in `## Decided unasked`.
+5. **Cold-read.** Only with `--full`; without it, go to step 6. Run steps 2 and 3 of `~/.claude/commands/fork-cold-read.md` on the task file, `--claude` passed on. Exit 75 falls back to the `cold-reader` as step 2 says. Any other Codex failure returns `Bail:` with its stderr. Resolve factual gaps yourself. Run decision gaps through step 3's rounds, continuing the same numbering and returning `Ask:` for any round's Q questions. Plan findings sort the same way: a `coverage` or `vague` finding is a factual gap when the grill settled its answer and a decision gap otherwise, and a `risk` is a decision gap. Close an `ADR conflict` by changing the plan until it fits the record, through a round when the change is a decision, never by editing the record. Update the plan with the answers and add any S and D lines to their groups in `## Decided unasked`.
 
    If an answer changes the plan, refresh `## Acceptance` under the step 4 snapshot rules.
 

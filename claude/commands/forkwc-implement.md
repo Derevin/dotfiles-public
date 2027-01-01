@@ -1,5 +1,5 @@
 ---
-description: Implement the agreed plan in a fork — inheriting the conversation while it's small, cold from the task file and a handoff once it's big; the reading, build output, and edit churn die there, only its rulings and what else the diff can't show come back
+description: Implement the agreed plan in a fork — inheriting the conversation while it's small, cold from the task file and a handoff once it's big or the session runs below Opus; the reading, build output, and edit churn die there, only its rulings and what else the diff can't show come back
 ---
 
 A `--claude` anywhere in the arguments is a flag; what remains is what this command takes without it (nothing, or a fix round's input). Without it, Codex implements (**Codex** below). With it, or when Codex is at or near its usage limit — before its run or partway through — a Claude fork does (**Claude** below).
@@ -29,7 +29,7 @@ A fix round, or a dispatch after the user answered a question the run returned, 
 
 Whatever the status, relay each `rulings` entry as a `Ruling: <decision> — <why> — <cost_if_wrong>` line, or `Rulings: none` when there are none. Relay its `filed` lines, or `Filed: none` when the array is empty. Relay every claims-check line that isn't `confirmed`; if `codex-claims.sh` exits non-zero, relay `claims check failed: <its stderr>` instead. Neither changes the status.
 
-**Claude.** Run `session-tokens.sh`: it prints this conversation's size in tokens.
+**Claude.** An inheriting fork runs on this session's model. On Sonnet or Haiku, invoke `/fork-implement`, as in the second case below. Otherwise run `session-tokens.sh`: it prints this conversation's size in tokens.
 
 - **Under 120000, or the script fails:** spawn one fork with the Agent tool (`subagent_type: "fork"`) and prompt it: *Invoke `/implement-loop` and follow it.* Nothing more — it inherits this conversation, so the plan, the steers, and everything tried and rejected are already in its hands.
 - **120000 or more:** an inheriting fork would re-read all of it on every turn. Invoke `/fork-implement` instead. Its argument is the claimed task's filename on the first line, then the handoff.
