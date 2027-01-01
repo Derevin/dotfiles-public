@@ -5,6 +5,15 @@ registry those hooks feed. No command, agent, skill or prompt loads this file:
 a rule a run must follow goes in a file the run loads or is told to read.
 Copies here only explain.
 
+## File permission rules
+
+`**/x` matches only under the session's working directory. `//**/x`
+matches anywhere on disk. Use `//**/` for secret-file patterns that apply
+regardless of directory.
+
+File denies also block Bash commands Claude Code recognises as touching
+matching paths. Scripts and interpreters can still access those paths.
+
 ## Bash permission rules
 
 Trailing `*` matches the argless command too (`git push *` matches bare
