@@ -40,7 +40,7 @@ config leans on for diagnostics in place of the built-in linter — that needs
 
 ## Task queue & context store
 
-Some shipped scripts and commands (`context-*.sh`, `/list-tasks`, `/plan-task`)
+Some shipped scripts and commands (`context-*.sh`, `/plan-task`)
 drive two personal, file-based systems kept in **separate** repos (not included
 here):
 

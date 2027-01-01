@@ -2,7 +2,7 @@
 # Single-claude workspace: claude on left, two terminals on right.
 # Usage: workspace-solo.sh <repo-path> [claude-arg]
 #   <repo-path>  repo to open; the window is named after its basename.
-#   [claude-arg] optional arg forwarded to claude in the left pane (e.g. /list-tasks).
+#   [claude-arg] optional arg forwarded to claude in the left pane (e.g. /plan-task).
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" || -z "${1:-}" ]]; then
     echo "Single-claude tmux workspace: claude left, two terminals right."
     echo "Usage: workspace-solo.sh <repo-path> [claude-arg]"
