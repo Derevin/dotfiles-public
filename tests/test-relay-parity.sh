@@ -64,6 +64,11 @@ contains "Codex failed gaps" "$(codex_bullet failed)" '`gaps`'
 contains "Codex rulings" "$codex_relay" 'Ruling:'
 contains "Codex rulings" "$codex_relay" 'Rulings: none'
 
+# A fix outside the plan has to reach the handoff, or the user merges it unseen.
+contains "Claude fixed too" "$claude_relay" '`Fixed too:`'
+contains "Codex prompt" "$(grep '^- `filed`' "$PUBLIC_DIR/claude/prompts/codex-implement.md")" '`Fixed too:`'
+contains "handoff" "$(grep '^      - `Fixed too:' "$PUBLIC_DIR/claude/commands/implement-task.md")" '`Fixed too:'
+
 while IFS= read -r field; do
     ok "schema property $field is classified" \
         "$(printf '%s\n' "${classified[@]}" | grep -Fxc -- "$field")" 1

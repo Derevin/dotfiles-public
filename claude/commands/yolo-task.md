@@ -21,7 +21,7 @@ Take a task from `todo/` to an `/implement-task` handoff. The planner uses the s
 
    **Light** skips the planner and most of the checks after implementation. It is not full and meets every line below:
 
-   - About 150 changed lines or fewer, tests included, in one area.
+   - About 300 changed lines or fewer, tests included, in one area.
    - The body says what should change. For a bug, its cause is known.
    - No open choice that `~/.claude/prompts/grill-round.md` would tier always ask.
 

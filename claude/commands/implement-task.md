@@ -21,7 +21,7 @@ The flags set the tier:
 
 4. **Orient.** Read the task file — the recorded plan and status sections are your brief. Read the referenced GLOSSARY.md / ADRs. If the brief has a genuine gap that blocks implementation, surface it to the user before writing code rather than guessing — a well-groomed task shouldn't have one, so a gap is a signal worth raising.
 
-5. **Implement.** Invoke `/forkwc-implement`. The fork it dispatches takes the plan, the orientation above, and any steer the user has given from this conversation, implements the plan, proves the tests red-green, and returns its rulings and what else the diff can't show. The reading and build output stay behind in the fork, so the review and handoff below run on a context that carries no implementation baggage. If it returns a question instead of an implementation (Codex: `blocked`), the plan had a gap — take it to the user, then dispatch again. If it returns local CI red (Codex: `failed`, its gaps saying why), take that to the user too instead of starting review. Keep every `Ruling:`, `Rulings: not reported`, `Filed:`, `Not filed:` and `Filed: not reported` line a fork returns, from here through the fix rounds below, for the handoff, the rulings as one set: drop a ruling a later round overturned. Keep each gap and each claims-check line it relays too, until a later round, review or exercise closes it.
+5. **Implement.** Invoke `/forkwc-implement`. The fork it dispatches takes the plan, the orientation above, and any steer the user has given from this conversation, implements the plan, proves the tests red-green, and returns its rulings and what else the diff can't show. The reading and build output stay behind in the fork, so the review and handoff below run on a context that carries no implementation baggage. If it returns a question instead of an implementation (Codex: `blocked`), the plan had a gap — take it to the user, then dispatch again. If it returns local CI red (Codex: `failed`, its gaps saying why), take that to the user too instead of starting review. Keep every `Ruling:`, `Rulings: not reported`, `Fixed too:`, `Filed:`, `Not filed:` and `Filed: not reported` line a fork returns, from here through the fix rounds below, for the handoff, the rulings as one set: drop a ruling a later round overturned. Keep each gap and each claims-check line it relays too, until a later round, review or exercise closes it.
 
 6. **Deep review.** Invoke `/fork-review` with just the task filename, and `--full` if you carry it. With `--light`, invoke `/fork-review-light` with the filename instead. Either way, reviewing the diff on its own terms is what makes it an independent check. It reviews the diff cold and returns conformance gaps and the judgment calls that survived Apply/Drop/Ask.
 
@@ -29,7 +29,7 @@ The flags set the tier:
 
    If the return opens with `Conformance: rejected`, invoke `/forkwc-implement` once with the rejected criteria as the fix round's input. Handle a question or local CI red in its return as in step 5. Then recheck those criteria alone; no other reviewer runs again. Write the diff to a file in your scratchpad (`review-diff.sh > <scratchpad>/recheck.diff`), spawn one `conformance-reviewer` with that path, the task file path, the rejected criteria's numbers as the ones to recheck, and `<scratchpad>/recheck.md` as its report path, then read that report. Its verdicts replace the first review's for those criteria: drop an accepted one, carry a rejected or indeterminate one to the handoff, not a second lap. If it leaves no report, carry the rejected items marked unverified. The final `Conformance:` verdict is `rejected` if any item is still rejected or unverified, otherwise `indeterminate` if any item is indeterminate, otherwise `accepted`. The review's Ask list, `Triage:` line and fixed count stand. An indeterminate verdict goes straight to the remaining steps.
 
-   `Conformance: not run — light task` is no verdict: it starts no fix round and stays out of the handoff. When a light review's return carries a verdict instead, the review found the task too big for a light run: drop `--light` from here on, so step 9 runs.
+   `Conformance: not run — light task` is no verdict: it starts no fix round and stays out of the handoff. When a light review's return carries a verdict instead, the review found the task too big for a light run: drop `--light` from here on, so step 9 judges it as a medium task.
 
    The verdict is for the tree the reviewers read. Edits by that review fork or by steps 7 and 8 change no plan item, so they don't reopen it.
 
@@ -37,7 +37,14 @@ The flags set the tier:
 
 8. **Local CI.** After review, run `LOCAL_CI_CALLER=post-review local-ci` with Bash's `run_in_background: true` and wait for its completion notification. Slow local CI can exceed the foreground timeout. Exit 3 means the project has no local CI, so skip this step. Green prints one line. On red, invoke `/forkwc-implement` with the failed hooks' excerpts and log path from `local-ci` as the plan (a fix that changes no behaviour owes no new test), then rerun in the background. Never fix inline. If still red after two rounds, hand off anyway.
 
-9. **Exercise.** Invoke `/fork-exercise` with the task filename, then the criterion lines still indeterminate after step 6, if any. Run it whatever local CI and conformance ended as. It returns `V` (shown), `B` (broken) and `U` (unverified) lines, any `Recipe gap:` lines and a `Transcript:` line, or the single line `Exercise: nothing to exercise — …`. Any other return — the fork died, came back empty, or gave no `Transcript:` line — is `Exercise: no report`; don't rerun it.
+9. **Exercise.** A medium task is exercised only when tests can't show its result. Judge from the task file, the implementer's return and `git diff --stat`; in doubt, exercise it. Either line is enough:
+
+   - The change affects what is drawn on screen, or how keys or the mouse behave.
+   - It depends on how a real outside program behaves, such as tmux, ssh or Claude Code.
+
+   Otherwise record `Exercise: skipped — <why>` and go to step 10. A full task is always exercised.
+
+   Invoke `/fork-exercise` with the task filename, then the criterion lines still indeterminate after step 6, if any. Run it whatever local CI and conformance ended as. It returns `V` (shown), `B` (broken) and `U` (unverified) lines, any `Recipe gap:` lines and a `Transcript:` line, or the single line `Exercise: nothing to exercise — …`. Any other return — the fork died, came back empty, or gave no `Transcript:` line — is `Exercise: no report`; don't rerun it.
 
    On a `B` line not marked `pre-existing`, invoke `/forkwc-implement` once with the `B` lines and the transcript path as the fix round's input, each bug to get a permanent test proved red-green. Handle a question or local CI red in its return as in step 5. Then invoke `/fork-exercise` again in full, same arguments. `B` lines in its return go to handoff, not a second lap. If that second exercise is `Exercise: no report`, the first exercise stands as the final one: count no bug fixed and carry its `B` lines marked unverified. The fix round's own local CI is its only check: no `/fork-review`, no post-review local CI.
 
@@ -60,13 +67,14 @@ The flags set the tier:
       - `Light task: <why>` — only while you still carry `--light`: what made `/yolo-task` judge it light.
       - `Docs written: <name>; …` — only under `/yolo-task`, which says what goes on it.
       - `Recipe gaps added: <n>` — the bullets published above.
+      - `Fixed too: <file:line> — <fault>; …` — each `Fixed too:` line kept since step 5: small faults outside the plan, fixed in this diff.
       - `Filed: <project>/<filename>; …` — each `Filed:` line kept since step 5 and each task filed in step 9, once per filename, without its fault.
       - `Lessons saved: <where>; …` — the target of each `C` line step 7 returned: its `file:line`, or its doc's term or ADR file.
 
    2. **Count lines**:
       - `Deep review: <n> items fixed. Skipped: <names>.` — the optional reviewers the review left out, without the `Skipped:` part when it returned `Skipped: none`, and with `Skipped: not reported` when it returned neither. The line is omitted when no review return carried a count.
       - `Exercise: <n> bug fixed.` — only when the exercise's fix round ran and the second exercise reported: the `B` lines of the first exercise absent from the second.
-      - `Exercise: <v> shown, <b> broken, <u> unverified — <path>` — the final exercise's `V`, `B` and `U` lines counted, zeros included so a missing kind isn't read as none, with the path from its `Transcript:` line. The `V` lines themselves stay out. A return of `Exercise: nothing to exercise — …` shows verbatim instead. With no exercise that reported, omit the line.
+      - `Exercise: <v> shown, <b> broken, <u> unverified — <path>` — the final exercise's `V`, `B` and `U` lines counted, zeros included so a missing kind isn't read as none, with the path from its `Transcript:` line. The `V` lines themselves stay out. A return of `Exercise: nothing to exercise — …` shows verbatim instead. So does a recorded `Exercise: skipped — …`. With no exercise that reported or was skipped, omit the line.
       - `Rulings: <n>, <m> shown` — only when a round returned a ruling: all kept rulings, then those shown under **Decided for you**.
 
    3. **Trouble**, only when there is any:

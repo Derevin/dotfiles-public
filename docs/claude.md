@@ -140,7 +140,7 @@ at the claim into a tier. Local CI and red-green are the same in all three.
 | Cold read | no | no | yes |
 | Review | one Opus reviewer | the always-run reviewers and conformance | those, the triggered optional ones and a verifier |
 | Lessons learned | no | no | yes |
-| Change exercise | no | yes | yes |
+| Change exercise | no | when tests can't show the result | yes |
 
 Medium is the default, in `/implement-task` and `/fork-review` too. A medium review
 still runs the security or Codex reviewer when the diff meets its trigger, and its
@@ -148,7 +148,7 @@ orchestrator checks the findings itself. `/review-branch` run by hand is the ful
 line-up unless given `--core`.
 
 The review is the backstop for a task misjudged as light: a diff over its limit, or one
-that meets an optional reviewer's trigger, gets the medium review and the exercise.
+that meets an optional reviewer's trigger, gets the medium review and is exercised like a medium task.
 The handoff's `Light task:` line gives the reason, so a bad call is visible.
 
 `/yolo-task` and `/implement-task` labs run their session on Sonnet, and so does the
@@ -272,10 +272,12 @@ default branch requirements still apply.
 
 ## Discovered tasks
 
-A fault met outside the plan while implementing, reviewing or exercising a task is
-not fixed. It is filed only if someone using the project as intended would hit it, or
-it loses data or leaks a secret; the rest is dropped, since every filed task costs a
-whole run. `taskania create --from <id>` writes a `Discovered-from:` line naming
+A fault met outside the plan while implementing, reviewing or exercising a task
+counts only if someone using the project as intended would hit it, or it loses data or
+leaks a secret; the rest is dropped. The implementer fixes a small one in the same
+diff, since every filed task costs a whole run, and the handoff names it on its
+`Fixed too:` line. Anything bigger is filed, and so is whatever the review or the
+exercise finds. `taskania create --from <id>` writes a `Discovered-from:` line naming
 the task whose work turned it up. The rule is **Discovered work** in
 `claude/prompts/implement-steps.md`. The implement, review and lessons learned forks
 file their own. `/implement-task` files the exercise's `pre-existing` bugs, since
