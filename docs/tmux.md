@@ -10,6 +10,9 @@ micro, plus `Ss`/`Se` cursor styling) and falls back via `if-shell` to
 `default-terminal` only applies to new panes — restart the server to pick it up.
 
 **Pane targeting.** Use fully qualified `session:window.pane` in scripts (`cc:1.1`).
+A script tmux starts through `run-shell` that waits before acting on its pane reads
+`#{pane_id}` first and passes `-t` to every later `tmux` call: a bare one hits
+whichever pane is active by then.
 
 **Popup close keys can't be rebound** (3.4+). Popups pass all input to the command
 and consult no key table. Use `-E` so the command's own quit key closes the popup.
