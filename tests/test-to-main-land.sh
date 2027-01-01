@@ -242,26 +242,26 @@ landed() {
     local sha reason done_file="${TASK_FILE%/active/*}/done/$TASK_NAME.md"
     sha=$(git_here rev-parse --short HEAD)
     reason="Landed task-branch on $BASE as $sha; completed $TASK_NAME.$1"
-    ok "$2" "$RC|$ERR|$(cat "$CALLS")|$(jq -rs 'select(length == 1 and (.[0] | keys == ["decision", "reason"])) | .[0] | .decision, .reason' <<< "$OUT")|$([[ ! -e "$TASK_FILE" ]] && echo done)|$(cat "$done_file" 2>/dev/null || true)" \
+    ok "$2" "$RC|$ERR|$(cat "$CALLS")|$(jq -rs 'select(length == 1 and (.[0] | keys == ["decision", "hookSpecificOutput", "reason"]) and .[0].hookSpecificOutput == {hookEventName:"UserPromptExpansion", suppressOriginalPrompt:true}) | .[0] | .decision, .reason' <<< "$OUT")|$([[ ! -e "$TASK_FILE" ]] && echo done)|$(cat "$done_file" 2>/dev/null || true)" \
         "0||"$'idle-run\nmerge\ndone '"$TASK_NAME|"$'block\n'"$reason|done|$BEFORE"$'\n\n## Resolution\n\n'"Landed on \`$BASE\` as $sha, from branch \`task-branch\`."$'\n\n- First "quoted" title\n- Second title with \\ slash'
 }
 
 fixture
 BEFORE="A reference to ## What's left in prose"
 printf '%s\n' "$BEFORE" > "$TASK_FILE"
-landed ' You can drop this lab.' 'clean landing and completion'
+landed $'\n\nYou can drop this lab.' 'clean landing and completion'
 fixture
-TASKS_ROOT='' landed ' You can drop this lab.' 'tasks root defaults to the home checkout'
+TASKS_ROOT='' landed $'\n\nYou can drop this lab.' 'tasks root defaults to the home checkout'
 fixture
 git_here switch -qc upstream "$BASE"
 git_here commit -qm 'Already on origin' --allow-empty
 git_here update-ref "refs/remotes/origin/$BASE" HEAD
 git_here switch -q task-branch
 git_here rebase -q upstream
-landed ' You can drop this lab.' 'commit titles exclude work already on origin when local main lags'
+landed $'\n\nYou can drop this lab.' 'commit titles exclude work already on origin when local main lags'
 fixture master
 git_here tag main
-MERGE_MODE=batch landed ' You can drop this lab.' 'batch landing on master records the detached batch tip'
+MERGE_MODE=batch landed $'\n\nYou can drop this lab.' 'batch landing on master records the detached batch tip'
 fixture
 MERGE_MODE=warn landed $'\n   warning: push rejected\nwarning: main landed locally' 'warning lines suppress the lab drop message'
 fixture

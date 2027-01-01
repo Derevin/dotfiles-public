@@ -110,6 +110,8 @@ if [[ -n "$warnings" ]]; then
 elif [[ -z "$remote" ]]; then
     reason+=' No remote ref reaches it yet.'
 else
-    reason+=' You can drop this lab.'
+    reason+=$'\n\nYou can drop this lab.'
 fi
-jq -nc --arg reason "$reason" '{decision:"block", reason:$reason}'
+# Without the flag Claude Code ends the message with "Original prompt: /to-main".
+jq -nc --arg reason "$reason" '{decision:"block", reason:$reason,
+    hookSpecificOutput:{hookEventName:"UserPromptExpansion", suppressOriginalPrompt:true}}'
