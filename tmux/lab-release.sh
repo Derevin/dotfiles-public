@@ -26,6 +26,11 @@ export TMUX=
 [ -n "$PANE" ] || PANE=$(lab_caller_pane "$SELF_SOCKET")
 [ -n "$PANE" ] || { echo "lab-release: no target pane" >&2; exit 1; }
 
+HIDDEN=$(tmux display-message -pt "$PANE" '#{?#{&&:#{@lab_hidden},#{@lab_claude}},#{session_id},}')
+if [[ -n "$HIDDEN" ]]; then
+    exec tmux detach-client -s "$HIDDEN"
+fi
+
 LAB=$(tmux show-options -pvt "$PANE" @lab 2>/dev/null || true)
 [ -n "$LAB" ] || { echo "lab-release: pane is already a launchpad"; exit 0; }
 
@@ -66,5 +71,6 @@ tmux set-option -pu -t "$PANE" @lab_checkout
 # A launchpad names no backend, so the released lab's goes with it. Leaving one
 # behind would have the quadrant answering for a lab it no longer shows.
 tmux set-option -pu -t "$PANE" @backend
+[ "$(tmux show-options -pqv -t "$PANE" @lab_claude)" != 1 ] || lab_untag_window "$PANE"
 
 echo "released $LAB"

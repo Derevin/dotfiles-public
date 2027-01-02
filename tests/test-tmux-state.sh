@@ -300,4 +300,105 @@ tmux kill-window -t "$here"
 ok "after an interrupted replay, closing the invoking window lands on the active one" \
     "$(tmux display-message -t last: -p '#{window_name}')" labs
 
+# A hidden lab round-trips independently of the invoking session.
+stop_server || exit 1
+export XDG_STATE_HOME="$TMP/hidden-state"
+record_dir="$XDG_STATE_HOME/tmux-state"
+tmux -f /dev/null new-session -ds ordinary -n normal -x 120 -y 40
+regular=$(tmux display-message -t ordinary: -p '#{pane_id}')
+tmux -C attach-session -t ordinary </dev/null >/dev/null
+sleep 1.1
+tmux new-session -ds kept -n kept-lab -x 81 -y 60
+tmux set-option -t kept @lab_hidden 1
+hidden_claude=$(tmux display-message -t kept: -p '#{pane_id}')
+hidden_shell=$(tmux split-window -hd -l 30 -t "$hidden_claude" -c "$TMP/a repo" -P -F '#{pane_id}')
+# More rows of panes than a default-sized session has room for.
+for _ in {1..7}; do
+    tmux split-window -d -t "$hidden_shell" || exit 1
+    tmux select-layout -t "$hidden_shell" even-vertical
+done
+kept_layout=$(tmux list-panes -t kept: -F '#{pane_left} #{pane_top} #{pane_width} #{pane_height}')
+# Opened from inside the popup, and still there when the server went.
+tmux new-window -dt kept: -n from-popup
+tmux new-session -ds singleton -n solo-lab
+tmux set-option -t singleton @lab_hidden 1
+solo=$(tmux display-message -t singleton: -p '#{pane_id}')
+tmux new-window -dt ordinary: -n lab-window
+lab_claude=$(tmux display-message -t ordinary:lab-window -p '#{pane_id}')
+lab_shell=$(tmux split-window -hd -t "$lab_claude" -c "$TMP/a repo" -P -F '#{pane_id}')
+for entry in "$hidden_claude" "$solo" "$lab_claude"; do
+    tmux set-option -wt "$entry" @lab_window hlab-tmp1
+    tmux set-option -wt "$entry" @lab_window_checkout "$TMP/a repo"
+    tmux set-option -pt "$entry" @lab_claude 1
+done
+docker_shell=$(tmux split-window -d -t "$lab_shell" -c "$TMP/a repo" -P -F '#{pane_id}')
+for entry in "$hidden_claude" "$solo" "$lab_claude" "$lab_shell" "$docker_shell"; do
+    tmux set-option -pt "$entry" @lab hlab-tmp1
+    tmux set-option -pt "$entry" @lab_checkout "$TMP/a repo"
+    tmux set-option -pt "$entry" @backend host
+done
+tmux set-option -pt "$docker_shell" @lab dlab-tmp1
+tmux set-option -pt "$docker_shell" @backend docker
+tmux -C attach-session -t kept </dev/null >/dev/null
+: > "$CALLS.game"
+tmux send-keys -t "$hidden_shell" game Enter
+wait_for test -s "$CALLS.game" || exit 1
+in_pane "$regular" "$STATE" snapshot || exit 1
+ok "hidden sessions don't win active-window ranking" "$(recorded_active)" normal
+saved_record=$(cat "$record_dir/"*.json)
+tmux kill-session -t ordinary
+in_pane "$hidden_shell" "$STATE" snapshot || exit 1
+ok "snapshot with only hidden sessions keeps the ordinary windows" "$(cat "$record_dir/"*.json)" "$saved_record"
+stop_server || exit 1
+cat > "$TMP/bin/lab-shell" <<'STUB'
+#!/usr/bin/env bash
+# The real one starts in the lab's root, then runs the command it is given.
+cd / && eval "${2%%&& exec*}"
+printf 'lab-shell|%s|%s|%s|%s\n' "$TMUX_PANE" "$1" "$LAB_PROJECT_OVERRIDE" "$PWD" >> "$CALLS"
+STUB
+chmod +x "$TMP/bin/lab-shell"
+: > "$CALLS"
+tmux -f /dev/null new-session -ds replay -n invoke -x 120 -y 40
+invoker=$(tmux display-message -t replay: -p '#{pane_id}')
+ok "the plan leaves out a Claude-only popup, as the replay does" \
+    "$(in_pane "$invoker" "$STATE" restore --dry-run | grep -cE '^(kept-lab|solo-lab)')" 1
+in_pane "$invoker" "$STATE" restore --after-update 42
+ok "kept windows restore out of the invoking session, and Claude-only popups are skipped" \
+    "$(tmux list-windows -at replay -F '#{window_name}|#{@lab_hidden}' | sort)" \
+    $'from-popup|\ninvoke|\nkept-lab|1\nlab-window|\nnormal|'
+ok "replayed lab windows keep the tags Enter and Shift+Enter find them by" \
+    "$(tmux list-windows -a -F '#{window_name}|#{@lab_window}|#{@lab_window_checkout}' | grep -v '||$' | sort)" \
+    "kept-lab|hlab-tmp1|$TMP/a repo"$'\n'"lab-window|hlab-tmp1|$TMP/a repo"
+kept=$(tmux list-windows -a -F '#{?@lab_hidden,#{session_id},}' | sed '/^$/d' | head -1)
+if [ -n "$kept" ]; then
+    ok "replay preserves popup layout and Claude's placeholder" \
+    "$(tmux list-panes -t "$kept:" -F '#{pane_left} #{pane_top} #{pane_width} #{pane_height}')|$(tmux list-panes -t "$kept:" -F '#{?@lab_claude,#{pane_current_command} #{@lab} #{@lab_checkout} #{@backend},}' | sed '/^$/d')" \
+    "$kept_layout|sleep hlab-tmp1 $TMP/a repo host"
+    shell=$(tmux list-panes -t "$kept:" -F '#{?@lab_claude,,#{pane_id}}' | sed '/^$/d' | head -1)
+    : > "$CALLS.game"
+    tmux send-keys -t "$shell" Up Enter
+    wait_for test -s "$CALLS.game"
+    ok "a hidden shell restores its cwd and per-pane history" "$(cat "$CALLS.game")" "game|$TMP/a repo|"
+else
+    ok "the retained popup comes back hidden" "" "hidden session"
+fi
+wait_for grep -q '^lab-shell|.*|dlab-tmp1|' "$CALLS"
+wait_for grep -q '^lab-shell|.*|hlab-tmp1|' "$CALLS"
+ok "a Docker split replays as a bare lab shell, with no host command" \
+    "$(grep '^lab-shell|.*|dlab-tmp1|' "$CALLS" | cut -d'|' -f3,4,5)" "dlab-tmp1|a repo|/"
+ok "an ordinary lab window replays one Claude and a lab shell from the recorded project, in its own directory" \
+    "$(grep '^lab-attach|' "$CALLS" | wc -l)|$(cut -d'|' -f1,3,4,5 < "$CALLS" | grep '^lab-shell|hlab')" \
+    "1|lab-shell|hlab-tmp1|a repo|$TMP/a repo"
+
+# lab-view-lib is found beside the script, so a broken tmux call fails the replay midway.
+before=$(tmux list-windows -a -F '#{session_id} #{window_id}')
+cat > "$TMP/bin/tmux" <<'STUB'
+#!/usr/bin/env bash
+if [[ $1 == set-option && $* == *lab-window* || $1 == select-window ]]; then exit 1; fi
+exec "$REAL_TMUX" "$@"
+STUB
+in_pane "$invoker" "$STATE" restore 2>/dev/null
+ok "a failed replay leaves no hidden session behind" \
+    "$?|$(tmux list-windows -a -F '#{session_id} #{window_id}')" "1|$before"
+
 report

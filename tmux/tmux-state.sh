@@ -146,14 +146,16 @@ pane_tags() {
 
 snapshot() {
     local table row w_id fixed focus layout name p_id remain cwd tags tmp panes_json
+    local hidden lab checkout
     local -A panes_by_window=() seen_panes=()
     local windows_json=()
 
     # The focus rank is the session's last use, then a digit: 2 for its active
     # window, 1 for the one before. The active window can be missing from the
     # record, as go's sync window is.
-    table=$(tmux list-windows -a -F 'w #{window_id} #{automatic-rename} #{session_activity}#{?window_active,2,#{window_last_flag}} #{window_layout} #{window_name}' \
+    table=$(tmux list-windows -a -F 'w #{?@lab_hidden,1,0} #{window_id} #{automatic-rename} #{session_activity}#{?window_active,2,#{window_last_flag}} #{window_layout} #{?@lab_window,#{@lab_window},-} #{window_name}' \
         \; list-panes -a -F 'p #{window_id} #{pane_id} #{remain-on-exit} #{pane_current_path}') || return 1
+    [[ $table == 'w 0 '* || $table == *$'\nw 0 '* ]] || return 0
     while IFS= read -r row; do
         [[ $row == p\ * ]] || continue
         read -r _ w_id p_id remain _ <<< "$row"
@@ -172,19 +174,26 @@ snapshot() {
 
     while IFS= read -r row; do
         [[ $row == w\ * ]] || continue
-        read -r _ w_id fixed focus layout _ <<< "$row"
-        name=${row#*" $layout "}
+        read -r _ hidden w_id fixed focus layout lab name <<< "$row"
+        name=${row#*" $layout $lab "}
         panes_json=${panes_by_window[$w_id]:-}
         [[ -n $panes_json ]] || continue
         unset 'panes_by_window[$w_id]'
+        checkout=
+        if [[ $lab != - ]]; then
+            checkout=$(tmux show-options -wqvt "$w_id" @lab_window_checkout) || return 1
+        fi
+        if [[ $hidden == 1 ]]; then focus=0; fi
         # select-layout assigns the new panes to the old layout's leaves in
         # traversal order. list-panes can differ after a split-before or swap.
-        windows_json+=("$(jq -sc --arg name "$name" --arg fixed "$fixed" --argjson focus "$focus" --arg layout "$layout" '
+        windows_json+=("$(jq -sc --arg name "$name" --arg fixed "$fixed" --argjson focus "$focus" --arg layout "$layout" \
+            --arg hidden "$hidden" --arg lab "$lab" --arg checkout "$checkout" '
             INDEX(.id) as $panes |
             [$layout | scan("[0-9]+x[0-9]+,[0-9]+,[0-9]+,([0-9]+)")[0] | $panes["%" + .]] as $ordered |
             select(($ordered | length) == length and all($ordered[]; . != null)) |
             select(any($ordered[]; .skip | not)) |
-            {name: $name, fixed: ($fixed == "0"), $focus, layout: $layout, panes: $ordered}
+            {name: $name, fixed: ($fixed == "0"), $focus, $layout, panes: $ordered, hidden: ($hidden == "1")} |
+            if $lab == "-" then . else . + {$lab, $checkout} end
         ' <<< "$panes_json")") || return 1
     done <<< "$table"
 
@@ -218,6 +227,8 @@ previous() {
 
 show_plan() {
     jq -r '.windows[] |
+        select((.hidden and .lab != null and
+            all(.panes[]; .skip or .tags["@lab_claude"] == "1")) | not) |
         (if .fixed then .name else "\(.name) (auto name)" end),
         (.panes[] | select(.skip | not) |
             if (.tags["@lab"] // "") != "" then "  \(.cwd)  lab \(.tags["@lab"])"
@@ -228,22 +239,27 @@ show_plan() {
 
 restore() {
     local window pane path result w_id p_id old_id tag value cmd row lab gate current active=
+    local hidden lab_window checkout layout name session claude
     local args=() pending=() panes=() skipped=()
     local -A pane_map=() launches=()
-    local target script_dir d history
+    local target script_dir history
     history="$state_dir/history/$(jq -r '.server' <<< "$plan")" || return 1
     target=$(tmux display-message -t "${TMUX_PANE:-}" -p '#{session_id}') || return 1
     [[ -n $target ]] || return 1
     script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-    for d in "$script_dir" "$script_dir/../scripts"; do
-        if [[ -f $d/lab-lib.sh ]]; then
-            source "$d/lab-lib.sh"
-            break
-        fi
-    done
-    declare -F lab_claude_cmd >/dev/null || return 1
+    source "$script_dir/lab-view-lib.sh" || return 1
 
     while IFS= read -r window; do
+        hidden=$(jq -r '.hidden // false' <<< "$window")
+        lab_window=$(jq -r '.lab // empty' <<< "$window")
+        checkout=$(jq -r '.checkout // empty' <<< "$window")
+        layout=$(jq -r '.layout' <<< "$window")
+        # An untagged one was opened from inside a popup, and closing the popup
+        # would have made it ordinary.
+        [[ -n $lab_window ]] || hidden=false
+        if [[ $hidden == true ]]; then
+            jq -e 'any(.panes[]; (.skip or (.tags["@lab_claude"] == "1")) | not)' <<< "$window" >/dev/null || continue
+        fi
         mapfile -t panes < <(jq -c '.panes[]' <<< "$window")
         skipped=()
         p_id=
@@ -258,14 +274,27 @@ restore() {
             fi
             old_id=$(jq -r '.id' <<< "$pane")
             if [[ -z $p_id ]]; then
-                args=(new-window -d -t "$target:" -c "${path//#/##}" -e "TMUX_PANE_HISTORY=$history/$old_id" -P -F '#{window_id} #{pane_id}')
-                if value=$(jq -er 'select(.fixed) | .name' <<< "$window"); then
-                    args+=(-n "${value/%;/\\;}")
+                name=$(jq -r '.name' <<< "$window")
+                if [[ $hidden == true ]]; then
+                    session=$(lab_hidden_session "$path" -n "${name/%;/\\;}" \
+                        -e "TMUX_PANE_HISTORY=$history/$old_id") || return 1
+                    hidden_created+=("$session")
+                    result=$(tmux display-message -pt "$session:" '#{window_id} #{pane_id}') || return 1
+                else
+                    args=(new-window -d -t "$target:" -c "${path//#/##}" -e "TMUX_PANE_HISTORY=$history/$old_id" -P -F '#{window_id} #{pane_id}')
+                    if [[ $(jq -r '.fixed' <<< "$window") == true ]]; then
+                        args+=(-n "${name/%;/\\;}")
+                    fi
+                    result=$(tmux "${args[@]}") || return 1
                 fi
-                result=$(tmux "${args[@]}") || return 1
                 read -r w_id p_id <<< "$result"
-                created+=("$w_id")
-                [[ $(jq -r '.active' <<< "$window") != true ]] || active=$w_id
+                if [[ $hidden != true ]]; then
+                    created+=("$w_id")
+                    [[ $(jq -r '.active' <<< "$window") != true ]] || active=$w_id
+                fi
+                if [[ -n $lab_window ]]; then
+                    lab_tag_window "$w_id" "$lab_window" "$checkout" || return 1
+                fi
                 if [[ $(jq -r '.fixed' <<< "$window") == true ]]; then
                     tmux set-option -w -t "$w_id" automatic-rename off || return 1
                 else
@@ -284,11 +313,12 @@ restore() {
                 skipped+=("$p_id")
             else
                 pane_map[$old_id]=$p_id
-                pending+=("$(jq -c --arg new "$p_id" '. + {new: $new}' <<< "$pane")")
+                pending+=("$(jq -c --arg new "$p_id" --arg lab_window "$lab_window" --argjson hidden "$hidden" \
+                    '. + {$new, $lab_window, $hidden}' <<< "$pane")")
             fi
         done
         if (( ${#panes[@]} > 1 )); then
-            tmux select-layout -t "$w_id" "$(jq -r '.layout' <<< "$window")" || return 1
+            tmux select-layout -t "$w_id" "$layout" || return 1
         fi
         # Let tmux redistribute the space left by the omitted layout slots.
         for p_id in "${skipped[@]}"; do
@@ -305,6 +335,15 @@ restore() {
 
     for pane in "${pending[@]}"; do
         p_id=$(jq -r '.new' <<< "$pane")
+        claude=$(jq -r '.tags["@lab_claude"] == "1"' <<< "$pane")
+        if [[ $claude == true && $(jq -r '.hidden' <<< "$pane") == true ]]; then
+            lab=$(jq -r '.tags["@lab"]' <<< "$pane")
+            checkout=$(jq -r '.tags["@lab_checkout"]' <<< "$pane")
+            value=$(jq -r '.tags["@backend"]' <<< "$pane")
+            lab_tag_claude_pane "$p_id" "$lab" "$checkout" "$value" || return 1
+            path=$(tmux display-message -pt "$p_id" '#{pane_start_path}') || return 1
+            tmux respawn-pane -k -t "$p_id" -c "${path//#/##}" 'exec sleep infinity' || return 1
+        fi
         while IFS= read -r row; do
             tag=$(jq -r '.key' <<< "$row")
             value=$(jq -r '.value' <<< "$row")
@@ -316,14 +355,29 @@ restore() {
             fi
             tmux set-option -pt "$p_id" "$tag" "${value/%;/\\;}" || return 1
         done < <(jq -c '.tags | to_entries[]' <<< "$pane")
+        if [[ $claude == true && $(jq -r '.hidden' <<< "$pane") == true ]]; then
+            continue
+        fi
         gate="claude-update.sh --wait-host $epoch &&"
         if lab=$(jq -er '.tags["@lab"] // empty' <<< "$pane"); then
             # Sync updates Claude inside the labs too, so wait for all of it,
             # whatever its outcome.
             gate="sync.sh --wait $epoch;"
-            cmd="lab-attach.sh --pane $p_id $(printf %q "$lab") --continue"
+            if [[ $claude == false && -n $(jq -r '.lab_window' <<< "$pane") ]]; then
+                cmd="lab-shell $(lab_sq "$lab")"
+                if [[ $(lab_backend "$lab") == host ]]; then
+                    path=$(tmux display-message -pt "$p_id" '#{pane_start_path}') || return 1
+                    cmd+=" $(lab_sq "cd -- $(lab_sq "$path") && exec bash -l")"
+                fi
+            else
+                cmd="lab-attach.sh --pane $p_id $(printf %q "$lab") --continue"
+            fi
             if value=$(jq -er '.tags["@lab_checkout"] // empty' <<< "$pane"); then
-                cmd="cd -- $(printf %q "$value") && project=\$(find-project.sh) && LAB_PROJECT_OVERRIDE=\$project $cmd"
+                if [[ $cmd == lab-shell\ * ]]; then
+                    cmd="project=\$(cd -- $(printf %q "$value") && find-project.sh) && LAB_PROJECT_OVERRIDE=\$project $cmd"
+                else
+                    cmd="cd -- $(printf %q "$value") && project=\$(find-project.sh) && LAB_PROJECT_OVERRIDE=\$project $cmd"
+                fi
             fi
         elif value=$(jq -ce '.claude | select(.) | del(.pid, .start)' <<< "$pane"); then
             sessions=$(jq -c --arg pane "$p_id" --argjson claude "$value" '.[$pane] = $claude' <<< "$sessions") || return 1
@@ -367,7 +421,11 @@ case $action in
     restore)
         previous || exit $?
         created=()
+        hidden_created=()
         if ! restore; then
+            for session_id in "${hidden_created[@]}"; do
+                tmux kill-session -t "$session_id" 2>/dev/null || true
+            done
             for window_id in "${created[@]}"; do
                 tmux kill-window -t "$window_id" 2>/dev/null || true
             done

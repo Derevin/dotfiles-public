@@ -154,8 +154,9 @@ A row is the lab's number, its task's slug, and only what the heading leaves
 open: the task status when it isn't the usual one, why a lab is
 broken, and outside Working `*` for uncommitted changes and `+N` for commits
 ahead. The first column shows where tmux has the lab: `W` in a window
-named after it, `P` attached in a pane of another window, `?` when tmux can't
-say. A host lab's pane counts for `P` only while Claude runs in it.
+named after it, `P` attached in a pane of another window, `S` with panes kept
+in its popup, and `?` when tmux can't say. `S` takes precedence over `W` and
+`P`. A host lab's pane counts for `P` only while Claude runs in it.
 A lab whose task is stale is hidden, whatever its lane, and heading
 counts leave it out. `+N hidden` on a column's last line counts that project's
 hidden labs. Press `a` to show all in both columns: each stale lab in its lane
@@ -178,20 +179,22 @@ after a start, until Esc, `q` or a minute without a key. Enter starts a task wit
 its project's default backend, or creates the tmp lab.
 A started task leaves the list at once and returns if its start fails.
 Press `p` on a todo task to plan it. Press Enter to view the selected lab's session
-in a tmux popup. The popup opens at once and shows `Opening <lab>…` while a
-stopped session reopens its conversation, or the error if that fails. Alt+w
-closes the view, or first the diffview or micro window opened over it (micro with
-unsaved changes takes a second press), and a session still starting carries on.
-Press Shift+Enter for the lab in a regular pane
-of its own instead: a new tmux window in Labania's session, named by the task's number
-and the first two words of its slug (`276-redesign-the`), or by the whole lab name when
-it has no task, which becomes current once the session is ready. If a pane already
-shows the lab, the key jumps to it as `g` does. The terminals send Shift+Enter as
+in a tmux popup. Alt+- and Alt+= split it, and Alt+j runs recipes in it.
+A stopped session shows `Opening <lab>…` while it reopens, or an error if it
+fails. Closing the popup keeps its extra panes and their running commands.
+Claude detaches on close and reattaches on Enter. Alt+w on Claude hides the
+popup. On another pane it closes that pane, subject to the editor save rules.
+A zoomed pane unzooms first. Alt+Shift+w hides the popup from any pane.
+Press Shift+Enter to bring a kept popup's panes into Labania's session as a
+regular tmux window. If no popup is kept, Shift+Enter jumps to an ordinary pane
+showing the lab or opens a new window. The window uses the task number and first
+two slug words (`276-redesign-the`), or the whole lab name for an anonymous lab.
+Enter on that lab moves the window back into the popup. The terminals send Shift+Enter as
 the byte of Ctrl+J, so Ctrl+J does the same. Press `d` on a lab to
 drop it. The lab leaves the list at once and returns if the drop fails or a guard
 refuses it. The cursor takes the next lab, or the previous one at the end of the
-list. Press `g` to jump to a pane showing the selected lab, or see an error if no
-pane shows it.
+list. Press `g` to jump to an ordinary pane showing the selected lab, or see
+an error if none does.
 
 Actions overlap: no key waits for a running one, except that Enter opens one popup
 at a time and Shift+Enter ignores a lab whose window is still opening. The bottom line shows

@@ -35,7 +35,7 @@ declare -F pane_split >/dev/null || { echo "pane-split.sh: cannot find pane-lib.
 
 # Name the pane the binding fired in once, rather than letting three separate
 # commands each resolve the default target.
-ANCHOR=$(tmux display-message -p '#{pane_id}')
+ANCHOR=${TMUX_PANE:-$(tmux display-message -p '#{pane_id}')}
 lab=$(tmux show-options -pvt "$ANCHOR" @lab 2>/dev/null || true)
 cwd=$(tmux display-message -t "$ANCHOR" -p '#{pane_current_path}')
 # pane_current_path can point at a stale host path (e.g. a renamed worktree

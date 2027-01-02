@@ -63,6 +63,72 @@ lab_checkout_matches() {
   [[ -z "$1" || -z "$2" || "$1" == "$2" || "$1" -ef "$2" ]]
 }
 
+# lab_window_find <lab> <checkout> — window id, session id, hidden flag.
+lab_window_find() {
+  local rows window session hidden lab checkout
+  rows=$(tmux list-windows -a -F '#{window_id} #{session_id} #{?@lab_hidden,1,0} #{@lab_window} #{@lab_window_checkout}') || return 1
+  while read -r window session hidden lab checkout; do
+    if [[ $lab == "$1" && -n $checkout ]] && lab_checkout_matches "$checkout" "$2"; then
+      printf '%s %s %s\n' "$window" "$session" "$hidden"
+      return
+    fi
+  done <<< "$rows"
+  return 0
+}
+
+# lab_hidden_session <cwd> [new-session options] — id of a detached session.
+lab_hidden_session() {
+  local cwd=$1 name="lab-view-$$-$RANDOM"
+  shift
+  tmux new-session -d -s "$name" -c "${cwd//#/##}" -P -F '#{session_id}' "$@" \; \
+    set-option -t "$name" @lab_hidden 1 \; set-option -t "$name" status off
+}
+
+lab_tag_window() {
+  tmux set-option -w -t "$1" @lab_window "$2" \; set-option -w -t "$1" @lab_window_checkout "${3/%;/\\;}"
+}
+
+# lab_untag_window <claude-pane> — its window stops being that lab's window.
+lab_untag_window() {
+  tmux set-option -pu -t "$1" @lab_claude \; set-option -wu -t "$1" @lab_window \; \
+    set-option -wu -t "$1" @lab_window_checkout
+}
+
+lab_tag_claude_pane() {
+  tmux set-option -pt "$1" @lab_claude 1 \; set-option -pt "$1" @lab "$2" \; \
+    set-option -pt "$1" @lab_checkout "${3/%;/\\;}" \; set-option -pt "$1" @backend "$4"
+}
+
+lab_view_cwd() {
+  local cwd=$LAB_WORKTREE
+  [ -d "$cwd" ] || cwd=$LAB_CHECKOUT
+  [ -d "$cwd" ] || cwd=$HOME
+  printf '%s\n' "$cwd"
+}
+
+# Keep the layout's processes when moving a window into a detached session.
+lab_hide_window() {
+  local window=$1 session=$2 hidden spare
+  hidden=$(lab_hidden_session "$3" 'exec sleep infinity') || return 1
+  spare=$(tmux display-message -pt "$hidden:" '#{window_id}') || return 1
+  if ! tmux move-window -d -s "$session:$window" -t "$hidden:"; then
+    tmux kill-session -t "$hidden"
+    return 1
+  fi
+  tmux kill-window -t "$spare" || return 1
+  printf '%s\n' "$hidden"
+}
+
+# lab_claude_pane <window> <cwd> — recover the slot if closed in an ordinary window.
+lab_claude_pane() {
+  local pane
+  pane=$(tmux list-panes -t "$1" -F '#{?@lab_claude,#{pane_id},}' | sed '/^$/d') || return 1
+  if [[ -z $pane ]]; then
+    pane=$(tmux split-window -hd -t "$1" -c "${2//#/##}" -P -F '#{pane_id}' 'exec sleep infinity') || return 1
+  fi
+  printf '%s\n' "$pane"
+}
+
 # lab_panes_showing <lab> <checkout> — main-server panes tagged with both.
 # A pane without a checkout tag matches by name.
 lab_panes_showing() {

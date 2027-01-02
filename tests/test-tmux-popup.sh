@@ -12,6 +12,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
+export REAL_TMUX=$(command -v tmux)
 export HOME="$TMP/home" TMUX_TMPDIR="$TMP/socket"
 unset TMUX TMUX_PANE
 mkdir -p "$HOME/.local/bin" "$TMUX_TMPDIR" "$TMP/first" "$TMP/second/lab's cwd" "$TMP/bin"
@@ -25,16 +26,6 @@ fi
 [ ! -f "$HOME/refuse-save" ]
 STUB
 chmod +x "$HOME/.local/bin/save-editor.sh"
-cat > "$TMP/bin/lab-popup" <<'STUB'
-#!/bin/sh
-printf '%s\n' "$PWD" "$@" > "$HOME/tool"
-if [ -f "$HOME/tool-exit" ]; then
-    echo "tool stopped"
-    exit "$(cat "$HOME/tool-exit")"
-fi
-exec sleep 15
-STUB
-chmod +x "$TMP/bin/lab-popup"
 export PATH="$TMP/bin:$PATH"
 
 python3 - "$TMP" "$SCRIPT_DIR/../tmux/.tmux-popup.conf" "$SCRIPT_DIR/../bash/.bashrc" <<'PY'
@@ -43,14 +34,15 @@ from pathlib import Path
 import platform
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import threading
 import time
 
 tmp = Path(sys.argv[1])
-command = ["tmux", "-L", "popup"]
+real_tmux = os.environ["REAL_TMUX"]
+command = [real_tmux, "-S", str(tmp / "popup")]
+main = [real_tmux, "-S", str(tmp / "main")]
 clients = []
 
 
@@ -119,19 +111,23 @@ def detach_during_cleanup(client):
     detach_popup(client)
 
 
-def close_tab():
+def close_tab(already_gone=False):
     # Model the outer attach returning after its main-server session closes.
     # Popup commands still reach the scratch popup server.
-    real_tmux = shutil.which("tmux")
     shim = Path.home() / ".local/bin/tmux"
     shim.write_text('#!/bin/sh\ncase "$1" in\n'
-                    '  -L) "$REAL_TMUX" "$@"; rc=$?\n'
-                    '      [ "$3" != display-message ] || touch "$HOME/cleanup-queried"\n'
+                    '  -L) shift 2; "$REAL_TMUX" -S "$POPUP_SOCKET" "$@"; rc=$?\n'
+                    '      [ "$1" != display-message ] || touch "$HOME/cleanup-queried"\n'
                     '      exit "$rc" ;;\n'
+                    '  attach-session)\n'
+                    '      [ "$TAB_ALREADY_GONE" = 0 ] || "$REAL_TMUX" -S "$MAIN_SOCKET" kill-session -t "$3"\n'
+                    '      exit 0 ;;\n'
                     '  has-session) exit 1 ;;\n'
+                    '  *) exec "$REAL_TMUX" -S "$MAIN_SOCKET" "$@" ;;\n'
                     'esac\n')
     shim.chmod(0o755)
-    env = dict(os.environ, TERM="xterm-256color", REAL_TMUX=real_tmux)
+    env = dict(os.environ, TERM="xterm-256color", POPUP_SOCKET=command[-1],
+               MAIN_SOCKET=main[-1], TAB_ALREADY_GONE=str(int(already_gone)))
     for key in ("IN_CONTAINER", "VSCODE_RESOLVING_ENVIRONMENT", "CODER_AGENT_TOKEN"):
         env.pop(key, None)
     subprocess.run(["bash", "--noprofile", "--rcfile", sys.argv[3], "-i"],
@@ -169,70 +165,19 @@ time.sleep(15)
     expected_env = "\n".join((env["PATH"], env["EDITOR"], env["XDG_CACHE_HOME"], "first"))
     wait_for(lambda: read("client-env") == expected_env, "warm popup used stale launch settings")
     wait_for((Path.home() / "ready").exists, "popup key reader did not start")
+    view = query("#{pane_id}")
+    view_target = ("-t", query("#{session_name}:"))
+    assert tmux("set-option", "-pt", view, "@lab", "hlab-tmp1").returncode == 0
     for key in ("M-b", "M-f", "M-g", "M-e"):
         send(second, f"send-keys -K {key}")
     wait_for(lambda: read("keys") == "\x1bb\x1bf\x1bg\x1be", "popup shortcuts did not reach the program")
-    assert query("#{session_windows}") == "1", "untagged pane opened another window"
-
-    view = query("#{pane_id}")
-    view_target = ("-t", query("#{session_name}:"))
-    spectator, _ = open_popup("first")
-    spectator_pane = query("#{pane_id}")
-    assert spectator_pane != view
-    # Model the shared server inheriting a pane id from its launcher.
-    assert tmux("set-environment", "-g", "TMUX_PANE", spectator_pane).returncode == 0
-    assert tmux("set-option", "-pt", view, "@lab", "hlab-tmp1").returncode == 0
-    for key, args in (
-        ("M-b", ["diffview", "m", "w", "x"]),
-        ("M-f", ["diffview", "w", "x"]),
-        ("M-g", ["diffview", "t", "w", "x"]),
-        ("M-e", ["micro-session.sh"]),
-    ):
-        (Path.home() / "tool").unlink(missing_ok=True)
-        send(second, f"send-keys -K {key}")
-        expected = [str(tmp / "second" / "lab's cwd"), "--same-server", view, "--", *args]
-        wait_for(lambda: read("tool").splitlines() == expected, f"{key} did not launch {expected}")
-        assert query("#{session_windows}", *view_target) == "2", f"{key} did not open a second window"
-        tool_pane = query("#{pane_id}", *view_target)
-        assert tool_pane != view and not query("#{@lab}", "-t", tool_pane), f"{key} did not select an untagged pane"
-        if key == "M-e":
-            socket = query("#{socket_path}")
-            view_window = tmux("display-message", "-pt", view, "#{window_id}").stdout.strip()
-            (Path.home() / "select-on-save").write_text(view_window)
-            send(second, "send-keys -K M-w")
-            wait_for(lambda: query("#{session_windows}", *view_target) == "1", "M-w did not close the tool window")
-            assert second.poll() is None, "M-w closed the View"
-            assert read("saved") == f"{socket}\n{tool_pane}", "M-w saved the wrong pane"
-            (Path.home() / "select-on-save").unlink()
-        else:
-            assert tmux("kill-pane", "-t", tool_pane).returncode == 0
-        assert query("#{pane_id}", *view_target) == view
-    # fzf exits 130 when the user quits it.
-    for status, held in (("127", True), ("130", False), ("0", False)):
-        (Path.home() / "tool").unlink(missing_ok=True)
-        (Path.home() / "tool-exit").write_text(status)
-        send(second, "send-keys -K M-b")
-        wait_for(lambda: read("tool"), f"M-b did not launch the tool exiting {status}")
-        if held:
-            wait_for(lambda: query("#{pane_dead}", *view_target) == "1", f"exit {status} was not held")
-            tool_pane = query("#{pane_id}", *view_target)
-            wait_for(lambda: "tool stopped" in tmux("capture-pane", "-pt", tool_pane).stdout,
-                     "the tool's error is gone")
-            send(second, "send-keys -K M-w")
-        wait_for(lambda: query("#{session_windows}", *view_target) == "1", f"exit {status} left the tool window")
-        assert query("#{pane_id}", *view_target) == view
-    (Path.home() / "tool-exit").unlink()
-    assert query("#{session_windows}", "-t", spectator_pane) == "1"
-    assert tmux("set-environment", "-gu", "TMUX_PANE").returncode == 0
-    detach_popup(spectator)
-    assert spectator.wait(timeout=3) == 0
-    assert tmux("set-option", "-put", view, "@lab").returncode == 0
+    assert query("#{session_windows}") == "1", "popup opened a tool window"
 
     send(second, "send-keys -K M-v")
     wait_for(lambda: query("#{pane_in_mode}") == "1", "M-v did not enter copy mode")
     assert tmux("send-keys", "-X", "cancel").returncode == 0
     socket = query("#{socket_path}")
-    (Path.home() / "saved").unlink()
+    (Path.home() / "saved").unlink(missing_ok=True)
     (Path.home() / "refuse-save").touch()
     send(second, "send-keys -K M-w")
     wait_for(lambda: read("saved"), "M-w did not try to save")
@@ -264,8 +209,22 @@ time.sleep(15)
         detach.join()
     assert third.wait(timeout=3) == 0
     assert not query("#{pid}"), "closing the last tab left its popup server running"
+    failed, _ = open_popup("first", "exit 127")
+    assert failed.wait(timeout=3) == 0, "a failed popup command held its session"
+    for already_gone in (False, True):
+        subprocess.run(main + ["-f", "/dev/null", "new-session", "-ds", "kept", "sleep 30"], check=True)
+        subprocess.run(main + ["set-option", "-t", "kept", "@lab_hidden", "1"], check=True)
+        subprocess.run(main + ["new-session", "-ds", "other", "sleep 30"], check=True)
+        close_tab(already_gone)
+        sessions = subprocess.check_output(main + ["list-sessions", "-F", "#{session_name}"], text=True)
+        assert sessions.splitlines() == ["kept", "other"], "closing a tab lost another session or kept its own"
+        subprocess.run(main + ["kill-session", "-t", "other"], check=True)
+        close_tab(already_gone)
+        assert subprocess.run(main + ["list-sessions"], capture_output=True).returncode != 0, \
+            "closing the last tab left its hidden sessions running"
     print("Popup server reuse, cwd, environment and bindings passed")
 finally:
+    subprocess.run(main + ["kill-server"], capture_output=True)
     tmux("kill-server")
     for client in clients:
         client.stdin.close()

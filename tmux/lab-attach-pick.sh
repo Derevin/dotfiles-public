@@ -6,8 +6,8 @@
 # A claimed lab's row carries its task's status, e.g. (active), and rows sort by
 # it, live work nearest the prompt and stale tasks farthest.
 #
-# Inflight panes count as attached. Outside a repo, or for a tag
-# without a checkout, the name alone matches.
+# Inflight panes count as attached, panes in hidden sessions don't. Outside a
+# repo, or for a tag without a checkout, the name alone matches.
 #
 # Prints the chosen lab name on stdout, nothing on abort. The internal
 # subcommands (init/render/header/toggle) are how fzf calls back in; they are
@@ -74,7 +74,7 @@ init)
     # main one's.
     checkout=""
     lab_here_checkout checkout || true
-    { TMUX= tmux list-panes -a -F '#{@lab} #{@lab_checkout}' 2>/dev/null || true; } |
+    { TMUX= tmux list-panes -a -F '#{?@lab_hidden,,#{@lab} #{@lab_checkout}}' 2>/dev/null || true; } |
         while read -r name pane_checkout; do
             if [ -n "$name" ] && lab_checkout_matches "$pane_checkout" "$checkout"; then
                 printf '%s\n' "$name"

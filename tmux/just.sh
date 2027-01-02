@@ -898,7 +898,8 @@ DIRENV_LOAD='command -v direnv >/dev/null && eval "$(direnv export bash)"; '
 
 host_pane_idle() {
     local cmd
-    cmd=$(tmux display-message -t "$1" -p '#{pane_current_command}')
+    # The popup's FIFO wrapper can report bash even while Claude is attached.
+    cmd=$(tmux display-message -t "$1" -p '#{?#{&&:#{@lab_hidden},#{@lab_claude}},,#{pane_current_command}}')
     [[ "$cmd" =~ ^(bash|zsh)$ ]] && ! pane_busy "$1"
 }
 

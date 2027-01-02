@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# lab-popup [--same-server] <caller-pane-id|@VAR> -- <cmd> [args...]
+# lab-popup <caller-pane-id|@VAR> -- <cmd> [args...]
 #
 # Host-side popup-launch wrapper for tools that should follow the caller pane's
-# lab. Reads @lab from the main tmux server, or from the current server with
-# --same-server, and routes by backend:
+# lab. Reads @lab from the main tmux server and routes by backend:
 #
 #   - No @lab (plain host pane), or an hlab: exec the command locally. The
 #     pane's cwd is the real one and the popup already opened there, so the
@@ -20,12 +19,11 @@
 #
 # Caller forms:
 #   lab-popup %42 -- cmd ...                pane id on the main server
-#   lab-popup --same-server %42 -- cmd ...  pane id on the current server
 #   lab-popup @DIFFVIEW_CALLER -- cmd ...   reads pane id from tmux global env var
 #                                           (needed under `display-popup -E`, which
 #                                           doesn't expand #{pane_id} formats)
 set -euo pipefail
-USAGE='lab-popup [--same-server] <caller-pane-id|@VAR> -- <cmd> [args...]'
+USAGE='lab-popup <caller-pane-id|@VAR> -- <cmd> [args...]'
 if [[ "${1:-}" == "--help" ]]; then
     echo "Popup-launch wrapper running a command in the caller pane's lab."
     echo "Usage: $USAGE"
@@ -42,20 +40,13 @@ done
 # degrades instead of stopping — a pane with no Claude, a recipe on the host.
 declare -F lab_resolve >/dev/null || { echo "lab-popup: cannot find lab-lib.sh" >&2; exit 1; }
 
-SAME_SERVER=false
-if [ "${1:-}" = --same-server ]; then
-    SAME_SERVER=true
-    shift
-fi
 PANE="${1:-}"
 shift || true
 if [ "${1:-}" = "--" ]; then shift; fi
 
 OWN_TMUX="${TMUX:-}"
-if ! $SAME_SERVER; then
-    export TMUX=
-    unset POPUP_CALLER_SOCKET POPUP_CALLER_SOCKET_PANE
-fi
+export TMUX=
+unset POPUP_CALLER_SOCKET POPUP_CALLER_SOCKET_PANE
 
 if [[ "$PANE" == @* ]]; then
     VAR="${PANE#@}"
@@ -67,16 +58,7 @@ if [ -z "$PANE" ] || [ $# -eq 0 ]; then
     exit 2
 fi
 
-if $SAME_SERVER; then
-    # An empty legacy pane keeps older diffview from sending to the main server.
-    export POPUP_CALLER_PANE=
-    export POPUP_CALLER_SOCKET="${TMUX%%,*}"
-    export POPUP_CALLER_SOCKET_PANE="$PANE"
-    CALLER_ENV=("POPUP_CALLER_PANE=" "POPUP_CALLER_SOCKET=$POPUP_CALLER_SOCKET" "POPUP_CALLER_SOCKET_PANE=$PANE")
-else
-    export POPUP_CALLER_PANE="$PANE"
-    CALLER_ENV=("POPUP_CALLER_PANE=$PANE")
-fi
+export POPUP_CALLER_PANE="$PANE"
 LAB=$(tmux show-options -pvt "$PANE" @lab 2>/dev/null || true)
 
 if [ -z "$LAB" ]; then
@@ -111,4 +93,4 @@ if $RESOLVED && [ "$LAB_BACKEND" = coder ] && [ -n "$OWN_TMUX" ] && [ -n "${TMUX
     esac
 fi
 
-exec lab-run "$LAB" -- env "${CALLER_ENV[@]}" "$@"
+exec lab-run "$LAB" -- env "POPUP_CALLER_PANE=$PANE" "$@"

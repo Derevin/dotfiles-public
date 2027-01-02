@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Release a lab's panes on the main server and destroy the lab after checking
-# for work it holds.
+# Release a lab's panes on the main server, killing a kept popup's, and destroy
+# the lab after checking for work it holds.
 #
 # --finished drops only a lab whose task is done or canceled.
 #
@@ -56,6 +56,10 @@ fi
 [ "$rc" -eq 0 ] || exit "$rc"
 trap 'rc=$?; [ "$rc" -ne 1 ] || exit 4' EXIT
 
+# Killing a popup's kept panes can close the one this runs in, and a pane that
+# closes as this exits hangs up a copy below before its setsid runs.
+trap '' HUP
+
 # Typed in the lab's own Claude, the drop would die with the session it stops.
 # A setsid copy is out of the stop's reach; the guards have run, so it forces.
 if [ "$LAB_BACKEND" = host ] && lab_session_inside "$LAB_WORKTREE"; then
@@ -76,8 +80,25 @@ while read -r pane; do
     fi
 done < <(lab_panes_showing "$NAME" "$LAB_CHECKOUT")
 
+FOUND=$(TMUX= lab_window_find "$NAME" "$LAB_CHECKOUT" 2>/dev/null) || [ "${#PANES[@]}" -eq 0 ] ||
+    { echo "lab-drop: cannot list tmux windows" >&2; exit 1; }
+read -r WINDOW SESSION HIDDEN <<< "$FOUND"
+if [ "$HIDDEN" = 1 ]; then
+    POPUP_PANES=$(TMUX= tmux list-panes -s -t "$SESSION" -F '#{pane_id} #{@lab} #{@lab_checkout}')
+    while read -r pane lab checkout; do
+        [ -n "$lab" ] || continue
+        lab_cleanup_pane "$lab" "$pane" "$checkout"
+    done <<< "$POPUP_PANES"
+    TMUX= tmux kill-session -t "$SESSION"
+elif [ -n "$WINDOW" ]; then
+    # Its Claude pane may be gone, leaving no release to untag it.
+    TMUX= tmux set-option -wu -t "$WINDOW" @lab_window \; set-option -wu -t "$WINDOW" @lab_window_checkout
+fi
 # Release resolves the lab, so the backend still has to exist.
 for pane in ${PANES+"${PANES[@]}"}; do
+    if [ "$HIDDEN" = 1 ] && ! TMUX= tmux show-options -p -t "$pane" >/dev/null 2>&1; then
+        continue
+    fi
     lab-release.sh --pane "$pane" >/dev/null
 done
 LAB_PROJECT_OVERRIDE="$LAB_PROJECT_KEY" lab-destroy.sh --force "$NAME"

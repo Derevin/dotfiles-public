@@ -104,6 +104,8 @@ ok "the caller's window stays current while the session starts" "$(cat "$TMP/dur
 ok "the pane is tagged as a view of the lab and is no launchpad quadrant" \
     "$(option -pv @lab)|$(option -pv @lab_checkout)|$(option -pv @backend)|$(option -pv @unclosable)|$(option -pv @quadrant)" \
     "$LAB|$TMP/Beta|host||"
+ok "the window and its Claude pane are tagged for the popup to find" \
+    "$(tmux display-message -pt main: '#{@lab_window}|#{@lab_window_checkout}|#{@lab_claude}')" "$LAB|$TMP/Beta|1"
 session=$(jq -r 'last.id' "$CLAUDE_STUB_DIR/roster.json")
 ok "the session starts in the overridden project" \
     "$(jq -r 'last.cwd' "$CLAUDE_STUB_DIR/roster.json")" "$TMP/Beta-$LAB"
@@ -112,6 +114,12 @@ ok "the pane attaches the lab's session" \
     "$(grep -c "^attach|$session$" "$CLAUDE_STUB_DIR/claude.log")" "1"
 
 pid=$(jq -r 'last.pid' "$CLAUDE_STUB_DIR/roster.json")
+tmux select-window -t main:labania
+LAB_PROJECT_OVERRIDE=beta view "$LAB"
+ok "a lab window that is already open is selected, not doubled" "$rc|$(windows main)" \
+    "$(printf '0|labania|0|1\n210-redesign-the|1|1')"
+# Untagged, it is no lab window, so the next view opens one.
+tmux set-option -wu -t main: @lab_window
 LAB_PROJECT_OVERRIDE=beta view "$LAB"
 ok "a running session is attached, not replaced" \
     "$rc|$(jq -r 'map("\(.id) \(.pid)") | join(",")' "$CLAUDE_STUB_DIR/roster.json")" "0|$session $pid"
@@ -119,5 +127,18 @@ ok "a running session is attached, not replaced" \
 tmux select-window -t main:labania
 view hlab-tmp1
 ok "an anonymous lab's window has its whole name" "$rc|$(windows main | tail -1)" "0|hlab-tmp1|1|1"
+
+# Panes kept by a popup survive a Claude that won't open.
+kept=$(tmux new-session -d -s kept -x 90 -y 30 -P -F '#{window_id}' 'sleep 300')
+split=$(tmux split-window -d -t "$kept" -P -F '#{pane_id} #{pane_pid}' 'sleep 300')
+tmux set-option -t kept @lab_hidden 1
+tmux set-option -pt "$(tmux display-message -pt "$kept" '#{pane_id}')" @lab_claude 1
+tmux set-option -wt "$kept" @lab_window hlab-tmp9
+tmux set-option -wt "$kept" @lab_window_checkout "$TMP/Beta"
+before=$(windows main)
+LAB_PROJECT_OVERRIDE=beta view hlab-tmp9
+ok "a failed attach puts a popup's kept panes back out of sight, still running" \
+    "$rc|$(windows main)|$(tmux display-message -pt "$kept" '#{@lab_hidden}|#{window_panes}|#{@lab}')|$(tmux display-message -pt "${split% *}" '#{pane_pid}')" \
+    "1|$before|1|2|hlab-tmp9|${split#* }"
 
 report

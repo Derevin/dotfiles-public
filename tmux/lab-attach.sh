@@ -60,6 +60,15 @@ PREV_CHECKOUT=$(tmux show-options -pvt "$PANE" @lab_checkout 2>/dev/null || true
 if [ -n "$PREV" ] && { [ "$PREV" != "$LAB" ] || ! lab_checkout_matches "$PREV_CHECKOUT" "$LAB_CHECKOUT"; }; then
     lab_cleanup_pane "$PREV" "$PANE" "$PREV_CHECKOUT"
 fi
+# Another lab in a lab window's Claude pane takes the window from the first.
+if [ "$(tmux show-options -pqv -t "$PANE" @lab_claude)" = 1 ]; then
+    OWNER=$(tmux show-options -wqv -t "$PANE" @lab_window)
+    OWNER_CHECKOUT=$(tmux show-options -wqv -t "$PANE" @lab_window_checkout)
+    if [ -n "$OWNER" ] &&
+        { [ "$OWNER" != "$LAB" ] || ! lab_checkout_matches "$OWNER_CHECKOUT" "$LAB_CHECKOUT"; }; then
+        lab_untag_window "$PANE"
+    fi
+fi
 
 # Host-side cwd of the pane process: popups (M-j, M-g) resolve the project
 # justfile from pane_current_path, and tmux -c needs the dir to exist. A coder

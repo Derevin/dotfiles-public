@@ -36,6 +36,10 @@ when the call loses its `</dev/null` and the real command eats the loop's list.
 When a script's call changes, its stand-in drops the arm for the replaced call and
 fails on it. A leftover arm keeps the test green when the script goes back to it.
 
+A stand-in for `ssh` or `docker exec` that runs its command does so on this host, and a
+red-green run feeds it the old script's calls. It refuses, and only logs, a command naming
+a path outside the test's temp dir (`/tmp/tmux-*`): an unmatched `rm` there deletes yours.
+
 A case that proves something doesn't happen asserts the effect (a stand-in's log has no
 call), not that the output lacks the code's current mechanism (`execute-silent`). Once
 the code does it another way, that text never appears and the case can't fail.

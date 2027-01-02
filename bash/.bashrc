@@ -75,7 +75,13 @@ command -v just >/dev/null 2>&1 && eval "$(just --completions bash)"
 if [[ $- == *i* ]] && [[ ${TERM:-dumb} != dumb ]] && command -v tmux &>/dev/null && [[ -z "$TMUX" ]] && [[ -z "$IN_CONTAINER" ]] && [[ -z "$VSCODE_RESOLVING_ENVIRONMENT" ]] && [[ -z "$CODER_AGENT_TOKEN" ]]; then
     _tmux_cleanup() {
         trap '' EXIT HUP TERM
-        tmux kill-session -t "$$" 2>/dev/null
+        local ordinary
+        if ordinary=$(tmux list-sessions -F '#{?@lab_hidden,,#{session_name}}' 2>/dev/null) &&
+            ! grep -Eqv '^($|'"$$"')$' <<< "$ordinary"; then
+            tmux kill-server 2>/dev/null
+        else
+            tmux kill-session -t "=$$" 2>/dev/null
+        fi
         # A popup's client may still be detaching after the main session closes.
         local attempt sessions
         for attempt in {1..10}; do

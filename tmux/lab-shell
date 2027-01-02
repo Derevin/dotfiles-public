@@ -96,8 +96,8 @@ if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ]; then
     tmux set-option -pt "$TMUX_PANE" @backend "$LAB_BACKEND" 2>/dev/null || true
 fi
 
-# Busy checks use the pane id. Popup cleanup needs a tag from outside the
-# popup server, whose pane ids can match the main server's.
+# Busy checks use the pane id. Popup cleanup uses a tag per attach so a delayed
+# cleanup cannot reap a later attach in the same pane.
 PANE_ID_FOR_CONTAINER="${LAB_POPUP_TAG:-${TMUX_PANE:-}}"
 
 case "$LAB_BACKEND" in

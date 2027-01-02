@@ -117,6 +117,14 @@ case "$1" in
         done
         [ -n "${CODER_LIST:-}" ]
         ;;
+    rename)
+        mv -- "$2" "$3" || exit 1
+        # The workspace's ssh clients end with its old name.
+        [ -z "${CODER_CLIENT:-}" ] || {
+            touch ../coder-renamed
+            until [ "$(tmux display-message -pt "$CODER_CLIENT" '#{pane_dead}')" != 0 ]; do sleep 0.02; done
+        } ;;
+    ssh) [ -f ../coder-renamed ] && exec sleep 300 ;;
     *) exit 1 ;;
 esac
 STUB
@@ -1255,14 +1263,6 @@ log="$(dirname "$0")/../ssh.log"
 printf '%s\n' "$*" >> "$log"
 case "$1 $2" in
     '-O check') [[ "${SSH_MASTER_MISSING:-}" != yes ]]; exit ;;
-    '-O forward')
-        attempts=$(grep -c '^-O forward ' "$log")
-        if [[ "${SSH_REQUIRE_LOCK:-}" == yes ]] && flock -n "${6#ControlPath=}.popup-lock" true; then
-            exit 255
-        fi
-        [[ "$attempts" -gt "${SSH_FORWARD_FAILURES:-0}" ]] || { echo "remote forward failed" >&2; exit 255; }
-        exit 0
-        ;;
     '-fN '*) exit 0 ;;
     '-O '*) exit 2 ;;
 esac
@@ -1270,7 +1270,8 @@ while [[ "$1" != -- ]]; do shift; done
 shift
 case "$1" in
     'mkdir -p /tmp/tmux-1000 && chmod 700 /tmp/tmux-1000') [[ "${SSH_MKDIR_FAIL:-}" != yes ]]; exit ;;
-    'rm -f /tmp/tmux-1000/popup') exit 0 ;;
+    # Commands below run on this host, where these are your live tmux sockets.
+    */tmp/tmux-*) exit 2 ;;
 esac
 command=${1/cd \/workspace/cd "$CODER_POPUP_CWD"}
 env -u POPUP_CALLER_PANE -u POPUP_CALLER_SOCKET -u POPUP_CALLER_SOCKET_PANE bash -c "$command"
@@ -1289,17 +1290,6 @@ ok "the main and popup servers share a pane id" "$popup_pane" "$pane"
 ok "legacy popup uses the main server even from a popup server" \
     "$(TMUX="$popup_tmux" POPUP_CALLER_SOCKET="$popup_socket" POPUP_CALLER_SOCKET_PANE="$popup_pane" \
         lab-popup @DIFFVIEW_CALLER -- bash -c "$probe")" "$other|unset|unset|$TMP/Widget"
-main_lab=$(tmux show-options -pvt "$pane" @lab 2>/dev/null)
-tmux set-option -pt "$pane" @lab clab-tmp2
-tmux -S "$popup_socket" set-option -pt "$popup_pane" @lab hlab-tmp1
-ok "same-server host tool gets the popup caller and keeps its cwd" \
-    "$(TMUX="$popup_tmux" lab-popup --same-server "$popup_pane" -- bash -c "$probe")" \
-    "|$popup_socket|$popup_pane|$TMP/Widget"
-tmux -S "$popup_socket" set-option -pt "$popup_pane" @lab clab-tmp1
-ok "same-server Coder tool gets the popup caller through the remote command" \
-    "$(TMUX="$popup_tmux" CODER_POPUP_CWD="$TMP/remote" lab-popup --same-server "$popup_pane" -- bash -c "$probe")" \
-    "|$popup_socket|$popup_pane|$TMP/remote"
-
 # The popup pane is tagged only when it runs micro in a Coder workspace.
 # Its id also names a pane on the main server, which must stay untagged.
 cat > "$TMP/bin/micro-session.sh" <<'STUB'
@@ -1309,94 +1299,55 @@ STUB
 cp "$TMP/bin/micro-session.sh" "$TMP/bin/micro"
 chmod +x "$TMP/bin/micro-session.sh" "$TMP/bin/micro"
 tag_after() {
-    local server=$1 lab=$2 out
-    shift 2
+    local lab=$1 out
+    shift
     tmux -S "$popup_socket" set-option -pqu -t "$popup_pane" @remote_micro
     tmux set-option -pqu -t "$popup_pane" @remote_micro
-    if [ "$server" = popup ]; then
-        tmux -S "$popup_socket" set-option -pt "$popup_pane" @lab "$lab"
-        set -- --same-server "$popup_pane" -- "$@"
-    else
-        tmux set-option -pt "$other" @lab "$lab"
-        set -- @DIFFVIEW_CALLER -- "$@"
-    fi
+    tmux set-option -pt "$other" @lab "$lab"
+    set -- @DIFFVIEW_CALLER -- "$@"
     out=$(TMUX="${OWN_SERVER-$popup_tmux}" TMUX_PANE="${OWN_PANE-$popup_pane}" CODER_POPUP_CWD="$TMP/remote" \
         lab-popup "$@" 2>&1)
     printf '%s|%s|%s' "$out" "$(tmux -S "$popup_socket" show-options -pqvt "$popup_pane" @remote_micro)" \
         "$(tmux show-options -pqvt "$popup_pane" @remote_micro)"
 }
 tag="widget-clab-tmp1.coder $HOME/.cache/lab-run-sshmux/widget-clab-tmp1.sock"
-ok "micro from a main-server Coder pane tags the popup pane" "$(tag_after main clab-tmp1 micro-session.sh)" "opened|$tag|"
-ok "micro from a Coder View tags the tool pane" "$(tag_after popup clab-tmp1 micro-session.sh)" "opened|$tag|"
+ok "micro from a main-server Coder pane tags the popup pane" "$(tag_after clab-tmp1 micro-session.sh)" "opened|$tag|"
 : > "$TMP/ssh.log"
 TMUX="$popup_tmux" save-editor.sh "$popup_pane"
 ok "save-editor.sh reaches the workspace through the tag" "$(cat "$TMP/ssh.log")" \
     "-o ControlPath=${tag#* } -o ControlMaster=no -o ProxyCommand=false -o BatchMode=yes ${tag%% *} -- true"
-tool_pane=$(tmux -S "$popup_socket" split-window -d -P -F '#{pane_id}' -t "$popup_pane")
-out=$(OWN_PANE=$tool_pane tag_after popup clab-tmp1 micro-session.sh)
-ok "micro from a Coder View tags its own pane, not the View's" \
-    "$out|$(tmux -S "$popup_socket" show-options -pqvt "$tool_pane" @remote_micro)" "opened|||$tag"
-tmux -S "$popup_socket" kill-pane -t "$tool_pane"
-ok "micro by path tags the pane" "$(tag_after main clab-tmp1 "$TMP/bin/micro")" "opened|$tag|"
-ok "another Coder tool leaves the pane untagged" "$(tag_after main clab-tmp1 echo micro)" "micro||"
-ok "micro in a host lab leaves the pane untagged" "$(tag_after main hlab-tmp1 micro-session.sh)" "opened||"
+ok "micro by path tags the pane" "$(tag_after clab-tmp1 "$TMP/bin/micro")" "opened|$tag|"
+ok "another Coder tool leaves the pane untagged" "$(tag_after clab-tmp1 echo micro)" "micro||"
+ok "micro in a host lab leaves the pane untagged" "$(tag_after hlab-tmp1 micro-session.sh)" "opened||"
 ok "micro in a Docker lab without a worktree fails as lab-run does, untagged" \
-    "$(tag_after main dlab-tmp77 micro-session.sh)" \
+    "$(tag_after dlab-tmp77 micro-session.sh)" \
     "$(lab-run dlab-tmp77 -- env "POPUP_CALLER_PANE=$other" micro-session.sh 2>&1)||"
 ok "micro in an unresolvable Coder lab fails as lab-run does, untagged" \
-    "$(LAB_PROJECT_OVERRIDE=nowhere tag_after main clab-tmp1 micro-session.sh)" \
+    "$(LAB_PROJECT_OVERRIDE=nowhere tag_after clab-tmp1 micro-session.sh)" \
     "$(LAB_PROJECT_OVERRIDE=nowhere lab-run clab-tmp1 -- micro-session.sh 2>&1)||"
-ok "micro outside a tmux pane opens without a tag" "$(OWN_PANE='' tag_after main clab-tmp1 micro-session.sh)" "opened||"
+ok "micro outside a tmux pane opens without a tag" "$(OWN_PANE='' tag_after clab-tmp1 micro-session.sh)" "opened||"
 ok "a leftover pane id without a tmux server tags nothing" \
-    "$(OWN_SERVER='' tag_after main clab-tmp1 micro-session.sh)" "opened||"
-ok "a tag that cannot be set does not stop micro" "$(OWN_PANE=%999 tag_after main clab-tmp1 micro-session.sh)" "opened||"
+    "$(OWN_SERVER='' tag_after clab-tmp1 micro-session.sh)" "opened||"
+ok "a tag that cannot be set does not stop micro" "$(OWN_PANE=%999 tag_after clab-tmp1 micro-session.sh)" "opened||"
 tmux set-option -pu -t "$other" @lab
 tmux -S "$popup_socket" set-option -pt "$popup_pane" @lab clab-tmp1
-ok "lab-popup help lists the same-server flag" "$(yn bash -c 'lab-popup --help | rg -q -- --same-server')" y
 
 control="ControlPath=$HOME/.cache/lab-run-sshmux/widget-clab-tmp1.sock"
 remote="$control widget-clab-tmp1.coder --"
 check="-O check -o $control widget-clab-tmp1.coder"
 master="-fN -o ControlMaster=yes -o $control -o ControlPersist=30m -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -R /tmp/tmux-1000/default:/tmp/tmux-1000/default widget-clab-tmp1.coder"
 mkdir_ssh="-o $remote mkdir -p /tmp/tmux-1000 && chmod 700 /tmp/tmux-1000"
-forward="-O forward -R /tmp/tmux-1000/popup:/tmp/tmux-1000/popup -o $control widget-clab-tmp1.coder"
-remove="-o $remote rm -f /tmp/tmux-1000/popup"
 run_remote="-o $remote cd /workspace && exec printf reached"
-warning="lab-run: could not forward /tmp/tmux-1000/popup to widget-clab-tmp1.coder"
-check_forward() {
-    local label=$1 expected=$2 expected_err=$3 out rc
-    shift 3
-    : > "$TMP/ssh.log"
-    out=$(CODER_POPUP_CWD="$TMP/remote" env "$@" lab-run clab-tmp1 -- printf reached </dev/null 2>"$TMP/ssh.err"); rc=$?
-    ok "$label" "$rc|$out|$(cat "$TMP/ssh.err")|$(cat "$TMP/ssh.log")" \
-        "0|reached|$expected_err|$check"$'\n'"$expected"$'\n'"$run_remote"
-}
-check_forward "ordinary Coder launch keeps the default forward alone" "$master"$'\n'"$mkdir_ssh" "" \
-    -u POPUP_CALLER_SOCKET SSH_MASTER_MISSING=yes
-check_forward "new master forwards the popup socket after making its directory" "$master"$'\n'"$mkdir_ssh"$'\n'"$forward" "" \
-    SSH_MASTER_MISSING=yes POPUP_CALLER_SOCKET=/tmp/tmux-1000/popup
-check_forward "running master forwards the popup socket under its lock" "$mkdir_ssh"$'\n'"$forward" "" \
-    SSH_REQUIRE_LOCK=yes POPUP_CALLER_SOCKET=/tmp/tmux-1000/popup
-check_forward "a rejected forward clears the stale path and retries" "$mkdir_ssh"$'\n'"$forward"$'\n'"$remove"$'\n'"$forward" "" \
-    SSH_FORWARD_FAILURES=1 POPUP_CALLER_SOCKET=/tmp/tmux-1000/popup
-check_forward "a second rejected forward warns and still runs the tool" "$mkdir_ssh"$'\n'"$forward"$'\n'"$remove"$'\n'"$forward" "$warning" \
-    SSH_FORWARD_FAILURES=2 POPUP_CALLER_SOCKET=/tmp/tmux-1000/popup
-check_forward "a failed directory setup warns and still runs the tool" "$mkdir_ssh" "$warning" \
-    SSH_MKDIR_FAIL=yes POPUP_CALLER_SOCKET=/tmp/tmux-1000/popup
+: > "$TMP/ssh.log"
+out=$(CODER_POPUP_CWD="$TMP/remote" SSH_MASTER_MISSING=yes POPUP_CALLER_SOCKET=/tmp/tmux-1000/popup \
+    lab-run clab-tmp1 -- printf reached </dev/null)
+ok "a Coder launch forwards only the main socket" \
+    "$?|$out|$(cat "$TMP/ssh.log")" "0|reached|$check"$'\n'"$master"$'\n'"$mkdir_ssh"$'\n'"$run_remote"
+tmux -S "$popup_socket" kill-server
 
 # Removing the Docker container also ends both live exec clients.
 task_file N263-keep-panes
 L=$(lab-new.sh docker 2>/dev/null)
-tmux -S "$popup_socket" set-option -pt "$popup_pane" @lab "$L"
-ok "same-server Docker tool gets the popup caller at the bind-mounted checkout" \
-    "$(TMUX="$popup_tmux" lab-popup --same-server "$popup_pane" -- bash -c "$probe")" \
-    "|$popup_socket|$popup_pane|$TMP/Widget-$L"
-tmux -S "$popup_socket" kill-server
-if [ -n "$main_lab" ]; then
-    tmux set-option -pt "$pane" @lab "$main_lab"
-else
-    tmux set-option -pu -t "$pane" @lab
-fi
 for view in "$pane" "$other"; do
     lab-attach.sh --pane "$view" "$L" >/dev/null
     client="$TMP/docker-clients/widget-$L.${view#%}"
@@ -1425,5 +1376,121 @@ PATH="$TMP/tag-only:$PATH" TMUX="$(tmux -S "$SOCKET" display-message -pt "$pane"
 ok "inflight tags each checkout as it opens the panes" \
     "$(tmux list-panes -t widget:inflight -F '#{@lab}|#{@lab_checkout}' | sort)" \
     "$(printf '%s|%s\n' "$out" "$TMP/Widget" "$host" "$TMP/Widget" | sort)"
+
+# In a lab window only the Claude pane becomes Claude again after a Docker rename.
+task_file N265-two-panes
+L=$(lab-new.sh docker 2>/dev/null)
+claude_view=$(tmux new-window -d -P -F '#{pane_id}')
+shell_view=$(tmux split-window -d -t "$claude_view" -P -F '#{pane_id}')
+lab-attach.sh --pane "$claude_view" "$L" >/dev/null
+lab-attach.sh --pane "$shell_view" "$L" >/dev/null
+tmux set-option -wt "$claude_view" @lab_window "$L"
+tmux set-option -wt "$claude_view" @lab_window_checkout "$TMP/Widget"
+tmux set-option -pt "$claude_view" @lab_claude 1
+out=$(lab-claim.sh "$L" 265 2>/dev/null)
+for view in "$claude_view" "$shell_view"; do wait_for test -s "$TMP/docker-clients/widget-$out.${view#%}"; done
+typed() { tmux capture-pane -pJt "$1" | grep -c claude; }
+ok "a docker claim reopens the split as a shell in the renamed lab, beside Claude" \
+    "$(live_pane "$claude_view")|$(live_pane "$shell_view")|$(typed "$shell_view")|$(tmux display-message -pt "$claude_view" '#{window_name}|#{@lab_window}')" \
+    "$out|0|off|$out|0|off|0|265-two-panes|$out"
+tmux kill-window -t "$claude_view"
+
+# A Coder rename ends the workspace's clients too.
+task_file N266-coder-panes
+L=$(lab-new.sh coder 2>/dev/null)
+client="until [ -f '$TMP/coder-renamed' ]; do sleep 0.02; done"
+claude_view=$(tmux new-window -d -P -F '#{pane_id}' "$client")
+shell_view=$(tmux split-window -d -t "$claude_view" -P -F '#{pane_id}' "$client")
+for view in "$claude_view" "$shell_view"; do
+    tmux set-option -pt "$view" @lab "$L"
+    tmux set-option -pt "$view" @lab_checkout "$TMP/Widget"
+    tmux set-option -pt "$view" @backend coder
+done
+tmux set-option -wt "$claude_view" @lab_window "$L"
+tmux set-option -wt "$claude_view" @lab_window_checkout "$TMP/Widget"
+tmux set-option -pt "$claude_view" @lab_claude 1
+out=$(CODER_LIST="[{\"name\":\"widget-$L\"},{\"name\":\"widget-clab-266-abandoned\"}]" lab-claim.sh "$L" 266 2>/dev/null); rc=$?
+ok "a rejected coder claim leaves both panes running, remain-on-exit as it was" \
+    "$rc|$out|$(live_pane "$claude_view")|$(live_pane "$shell_view")" "1||$L|0|off|$L|0|off"
+out=$(CODER_CLIENT=$claude_view CODER_POPUP_CWD="$TMP/remote" lab-claim.sh "$L" 266 2>"$TMP/err")
+ok "a coder claim brings back both panes its rename ended" \
+    "$out|$(live_pane "$claude_view")|$(live_pane "$shell_view")" \
+    "clab-266-coder-panes|clab-266-coder-panes|0|off|clab-266-coder-panes|0|off"
+tmux kill-window -t "$claude_view"
+
+# A Claude pane given up ends its window's claim to the lab.
+L=$(lab-new.sh host 2>/dev/null)
+other_lab=$(lab-new.sh host 2>/dev/null)
+claude_view=$(tmux new-window -d -P -F '#{pane_id}')
+claim_window() {
+    tmux set-option -wt "$claude_view" @lab_window "$L"
+    tmux set-option -wt "$claude_view" @lab_window_checkout "$TMP/Widget"
+    tmux set-option -pt "$claude_view" @lab_claude 1
+}
+window_tags() { tmux display-message -pt "$claude_view" '#{@lab_window}|#{@lab_window_checkout}|#{@lab_claude}'; }
+claim_window
+lab-attach.sh --pane "$claude_view" "$L" >/dev/null
+ok "reattaching the lab keeps its window" "$(window_tags)" "$L|$TMP/Widget|1"
+lab-attach.sh --pane "$claude_view" "$other_lab" >/dev/null
+ok "another lab in the Claude pane takes the window from the first" "$(window_tags)" "||"
+claim_window
+lab-release.sh --pane "$claude_view" >/dev/null
+ok "releasing the Claude pane gives the window up" "$(window_tags)" "||"
+claim_window
+tmux set-option -pu -t "$claude_view" @lab_claude
+# A failed window listing is not "no popup".
+mkdir -p "$TMP/no-windows"
+printf '#!/bin/sh\n[ "$1" != list-windows ] || exit 1\nexec %q "$@"\n' "$(command -v tmux)" > "$TMP/no-windows/tmux"
+chmod +x "$TMP/no-windows/tmux"
+lab-attach.sh --pane "$claude_view" "$L" >/dev/null
+err=$(PATH="$TMP/no-windows:$PATH" lab-drop.sh --force "$L" 2>&1 >/dev/null); rc=$?
+ok "a drop says when it cannot list windows, and destroys nothing" \
+    "$rc|$err|$(yn test -d "$TMP/Widget-$L")" "4|lab-drop: cannot list tmux windows|y"
+err=$(PATH="$TMP/no-windows:$PATH" lab-claim.sh "$L" 267 2>&1 >/dev/null); rc=$?
+ok "a claim says when it cannot list windows" "$rc|$err" "1|lab-claim: cannot list tmux windows"
+lab-drop.sh --force "$L" >/dev/null
+ok "a drop ends the window's claim even with its Claude pane gone" "$(window_tags)" "||"
+lab-drop.sh --force "$other_lab" >/dev/null
+tmux kill-window -t "$claude_view"
+
+# Claim a hidden lab while its split is running, then drop the claimed lab.
+task_file N264-keep-the-split
+kept_lab=$(lab-new.sh host 2>/dev/null)
+kept=$(tmux new-session -ds kept -n "$kept_lab" -P -F '#{window_id}' -c "$TMP/Widget-$kept_lab" 'sleep 300')
+tmux set-option -t kept @lab_hidden 1
+tmux set-option -wt "$kept" @lab_window "$kept_lab"
+tmux set-option -wt "$kept" @lab_window_checkout "$TMP/Widget"
+kept_claude=$(tmux display-message -pt "$kept" '#{pane_id}')
+tmux set-option -pt "$kept_claude" @lab_claude 1
+kept_split=$(tmux split-window -hd -t "$kept" -c "$TMP/Widget-$kept_lab" -P -F '#{pane_id}' 'sleep 300')
+for view in "$kept_claude" "$kept_split"; do
+    tmux set-option -pt "$view" @lab "$kept_lab"
+    tmux set-option -pt "$view" @lab_checkout "$TMP/Widget"
+    tmux set-option -pt "$view" @backend host
+done
+kept_pids=$(tmux list-panes -t "$kept" -F '#{pane_pid}')
+out=$(lab-claim.sh "$kept_lab" 264)
+ok "claim updates the hidden window and both pane tags without restarting either process" \
+    "$?|$out|$(tmux display-message -pt "$kept" '#{window_name}|#{@lab_window}|#{@lab_window_checkout}')|$(pane_tags "$kept_claude")|$(pane_tags "$kept_split")|$(tmux list-panes -t "$kept" -F '#{pane_pid}')" \
+    "0|hlab-264-keep-the-split|264-keep-the|hlab-264-keep-the-split|$TMP/Widget|hlab-264-keep-the-split|$TMP/Widget|hlab-264-keep-the-split|$TMP/Widget|$kept_pids"
+rm -f "$HOME/cleanup"
+lab-drop.sh --force "$out" >/dev/null
+drop_rc=$?
+kept_cleanup() { [[ $(wc -l < "$HOME/cleanup") == 2 ]]; }
+wait_for kept_cleanup
+ok "drop removes the hidden session and schedules cleanup for both lab panes" \
+    "$drop_rc|$(yn tmux has-session -t kept)|$(yn test -d "$TMP/Widget-$out")|$(cleanup_log | sort)" \
+    "$(printf '0|n|n|%s|widget|%s|%s\n%s|widget|%s|%s' "$TMP/Widget" "$out" "$kept_claude" "$TMP/Widget" "$out" "$kept_split")"
+
+# Typed in a recipe's pane there, which carries no lab tag, the drop outlives its pane.
+self_lab=$(lab-new.sh host 2>/dev/null)
+kept=$(tmux new-session -ds kept -P -F '#{window_id}' -c "$TMP/Widget-$self_lab" 'sleep 300')
+tmux set-option -t kept @lab_hidden 1
+tmux set-option -wt "$kept" @lab_window "$self_lab"
+tmux set-option -wt "$kept" @lab_window_checkout "$TMP/Widget"
+tmux split-window -d -t "$kept" -c "$TMP/Widget" -e "PATH=$PATH" "lab-drop.sh --force $self_lab"
+self_dropped() { [ ! -d "$TMP/Widget-$self_lab" ] && ! tmux has-session -t kept 2>/dev/null; }
+wait_for self_dropped
+ok "a drop from an untagged pane of the hidden window finishes" "$(yn self_dropped)" y
 
 report

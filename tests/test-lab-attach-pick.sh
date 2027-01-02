@@ -21,6 +21,8 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$TMP/bin"
+REAL_TMUX=$(command -v tmux || true)
+export REAL_TMUX
 cat > "$TMP/bin/lab-list.sh" <<'STUB'
 #!/usr/bin/env bash
 [ "$*" = --here ] || exit 2
@@ -32,8 +34,9 @@ cat > "$TMP/bin/tmux" <<'STUB'
 #!/usr/bin/env bash
 [ -z "${STUB_TMUX_FAIL:-}" ] || exit 1
 [ -z "${TMUX:-}" ] || exit 0
+[ -z "${STUB_SOCKET:-}" ] || exec "$REAL_TMUX" -S "$STUB_SOCKET" "$@"
 case "$*" in
-    'list-panes -a -F #{@lab} #{@lab_checkout}') cat "$STUB_PANES" ;;
+    'list-panes -a -F #{?@lab_hidden,,#{@lab} #{@lab_checkout}}') cat "$STUB_PANES" ;;
     *) exit 2 ;;
 esac
 STUB
@@ -139,5 +142,17 @@ ln -s "$TMP/proj" "$TMP/proj-link"
 printf 'hlab-tmp1 %s\n' "$TMP/proj-link" > "$STUB_PANES"
 (cd "$TMP/proj" && "$PICK" init "$O")
 ok "a checkout tagged through a symlink is this project's" "$(grep -c hlab-tmp1 <<< "$(names "$O")")" 0
+
+if [ -n "$REAL_TMUX" ]; then
+    export STUB_SOCKET="$TMP/tmux.sock"
+    trap '"$REAL_TMUX" -S "$STUB_SOCKET" kill-server 2>/dev/null; rm -rf "$TMP"' EXIT
+    "$REAL_TMUX" -S "$STUB_SOCKET" -f /dev/null new-session -ds kept 'sleep 60'
+    "$REAL_TMUX" -S "$STUB_SOCKET" set-option -pt kept: @lab hlab-tmp1
+    (cd "$TMP/proj" && "$PICK" init "$O")
+    ok "a pane showing the lab counts on a real server" "$(grep -c hlab-tmp1 <<< "$(names "$O")")" 0
+    "$REAL_TMUX" -S "$STUB_SOCKET" set-option -t kept @lab_hidden 1
+    (cd "$TMP/proj" && "$PICK" init "$O")
+    ok "a retained popup leaves its lab available to attach" "$(grep -c hlab-tmp1 <<< "$(names "$O")")" 1
+fi
 
 report
