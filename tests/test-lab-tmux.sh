@@ -554,20 +554,19 @@ ok "a dispatch without direnv runs the recipe" "$(yn wait_for pane_shows "$DH" '
 ok "a dispatch without direnv does not mention it" "$(yn pane_shows "$DH" 'direnv')" n
 tmux kill-pane -t "$DH" 2>/dev/null
 
-# --- interactive-after survives a recipe that kills its own process group -----
+# --- interactive-after keeps the running recipe on Up ------------------------
 # `just mock` ends in launch.bash, which traps SIGINT and `kill 0`s its group to
-# reap the backend. The --interactive-after wrapper runs the recipe in that same
-# group (one non-interactive `bash -lc`, job control off), so the kill lands on
-# the wrapper too, and a SIGTERM would take it down before `exec bash -l` —
-# closing the dispatch pane out from under the user. The wrapper must ride out
-# both signals. fake-mock stands in for launch.bash; the recipe reaching the
-# history file is proof the wrapper got past it to the interactive shell.
+# reap the backend. The wrapper shares that group and must reach the login
+# prompt after both signals. History alone can't prove it reached the prompt.
 printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/bin/direnv"
-cat > "$TMP/bin/fake-mock" <<EOF
+cat > "$TMP/bin/fake-mock" <<'EOF'
 #!/usr/bin/env bash
-touch "$TMP/mock-running"
 trap 'kill 0' INT
-sleep 30 & wait
+touch "$HISTFILE.running"
+read -r
+EOF
+cat > "$HOME/.bash_profile" <<'EOF'
+if [[ $- == *i* ]]; then PS1='lab login ready> '; fi
 EOF
 chmod +x "$TMP/bin/direnv" "$TMP/bin/fake-mock"
 
@@ -577,17 +576,35 @@ tag_only=$(pane_split -v -d --caller "$PB" --lab "$G" --checkout "$TMP/Widget" \
     --backend host "$PB" 'sleep 30')
 ok "pane_split tags the checkout before the shell starts" "$(pane_opt "$tag_only" @lab_checkout)" "$TMP/Widget"
 tmux kill-pane -t "$tag_only"
-pane_split -v -d --caller "$PB" \
-    "$PB" "lab-shell --interactive-after $G \"JUST_CALLER_PANE='$PB' fake-mock\"" >/dev/null
-SB=$(split_of "$PB")
-wait_for test -f "$TMP/mock-running"
-ok "lab-shell tags its resolved checkout" "$(pane_opt "$SB" @lab_checkout)" "$TMP/Widget"
-tmux send-keys -t "$SB" C-c
-ok "interactive-after reaches its shell after a recipe's kill 0" \
-    "$(yn wait_for grep -qx fake-mock "$HOME/.bash_history")" y
-ok "interactive-after keeps the dispatch pane alive after a recipe's kill 0" \
-    "$(yn alive "$SB")" y
-tmux kill-pane -t "$SB" 2>/dev/null
+for outcome in killed finished interleaved; do
+    history="$TMP/$outcome.history"
+    recipe="fake-mock '$outcome'"
+    SB=$(pane_split -v -d --caller "$PB" "$PB" \
+        "HISTFILE='$history' lab-shell --interactive-after $G \"JUST_CALLER_PANE='$PB' $recipe\"")
+    running=$(wait_for test -f "$history.running" && cat "$history" 2>/dev/null)
+    expected=$recipe
+    case "$outcome" in
+        killed)
+            ok "lab-shell tags its resolved checkout" "$(pane_opt "$SB" @lab_checkout)" "$TMP/Widget"
+            final=$(tmux kill-pane -t "$SB" && cat "$history" 2>/dev/null)
+            ;;
+        finished)
+            tmux send-keys -t "$SB" Enter
+            ;;
+        interleaved)
+            printf '%s\n' 'echo from another shell' >> "$history"
+            expected+=$'\necho from another shell\n'"$recipe"
+            tmux send-keys -t "$SB" C-c
+            ;;
+    esac
+    if [ "$outcome" != killed ]; then
+        final=$(wait_for pane_shows "$SB" 'lab login ready>' && cat "$history" 2>/dev/null)
+        tmux kill-pane -t "$SB" 2>/dev/null
+    fi
+    ok "interactive-after history while running and after $outcome" \
+        "$running"$'\n---\n'"$final" "$recipe"$'\n---\n'"$expected"
+done
+rm "$HOME/.bash_profile"
 
 # --- a split pane whose lab cannot be entered degrades -----------------------
 # Quadrants are @unclosable, so a dead one cannot be cleared with M-w and the
