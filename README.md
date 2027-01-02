@@ -35,6 +35,7 @@ config leans on for diagnostics in place of the built-in linter — that needs
 - `micro/` — the micro editor
 - `claude/` — global Claude Code config: `CLAUDE.md`, skills, commands
 - `scripts/` — workflow tooling (sync, project resolution, a context store)
+- `labania/` — terminal dashboard for labs, built with Cargo
 - `just/justfile` — global `just` recipes
 - `docs/` — gotchas worth reading first
 

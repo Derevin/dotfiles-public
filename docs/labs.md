@@ -129,6 +129,18 @@ outliving any pane that shows it.
 
 ## Labania
 
+Labania's source is in `labania/`. Run `./dotfiles_install.py` from the
+checkout first to put `find-project.sh` and `lab-lanes.sh` on `PATH`.
+Labania needs both to start. The installer's Cargo config wraps the compiler in
+`sccache`, so that must be on `PATH` too. Build from the checkout with Cargo:
+
+```sh
+cargo build --release --manifest-path labania/Cargo.toml
+```
+
+Copy `labania/target/release/labania` to a directory on `PATH`, such as
+`~/.local/bin`.
+
 `lab-lanes.sh` gives each of the current project's labs a lane: what needs
 doing. Its ten tab-separated fields are lane, lab name, backend, task status,
 session state, dirty flag, commits ahead of `origin/<base>`, lab status, reason
@@ -213,3 +225,5 @@ Labania opens in the bottom-right of the dotfiles workspace when installed.
 The lifecycle test builds throwaway repos and puts the working tree ahead of
 `~/.local/bin` on `PATH`, so it exercises what you just edited rather than what
 was last installed.
+
+Run Labania's tests with `cargo test --manifest-path labania/Cargo.toml`.

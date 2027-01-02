@@ -1,0 +1,14 @@
+[package]
+name = "labania"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Terminal dashboard for viewing and managing labs"
+
+[dependencies]
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
