@@ -54,9 +54,10 @@ The flags set the tier:
 
    **Gather:**
 
-   - Run `handoff-gather.sh <task file path>` first. Use its branch, merge-script status, commits and task and exercise pointers below. Keep its `Gate:` section from the final tree, dropping lines the plan or user explicitly requested. Keep any gather errors for **Trouble**.
    - Filter the review's judgment calls. It came in cold, so drop what this conversation already settled — you hold the steers it never saw — and drop what you can now answer yourself. Often nothing survives; that's a clean handoff, not a thin one.
    - Commit the task's work per project conventions. If HEAD is detached and the repo root has an executable `./merge-to-main.sh`, first run `git switch -c <slug>` with the task's slug. Else commit where HEAD stands.
+   - In a repo whose root has an executable `./merge-to-main.sh`, rebase the committed branch, so that `/to-main` is less likely to hit a conflict. Run `git fetch origin`, then rebase onto local `main` or `origin/main`, whichever is ahead (`master` where that is the default). If the fetch fails, use local `main` and add a **Trouble** line. Resolve conflicts here, rebuilding a conflicted tracked binary from the merged source. If one needs the user's decision, `git rebase --abort` and carry it to **Needs you**. After resolving conflicts that weren't purely mechanical, run `LOCAL_CI_CALLER=agent local-ci` in the background as in step 8, or on exit 3 the tests covering the conflicted files. On red, don't start a fix round: it goes to **Trouble**. A clean rebase needs no run.
+   - Run `handoff-gather.sh <task file path>` once the work is committed and rebased. Use its branch, merge-script status, commits and task and exercise pointers below. Keep its `Gate:` section from the final tree, dropping lines the plan or user explicitly requested. Keep any gather errors for **Trouble**.
    - Add or update `## What's left` in the task file when the branch leaves work the task names unlanded. Remove that section when no such work remains. Publish either edit with `taskania commit "Update: <slug>"`.
    - Pipe the final exercise's `Recipe gap:` text, one per line without the prefix, to `recipe-gaps.sh`. With no gaps, skip the call. Keep its count on success and turn any failure into the recipe **Needs you** item.
 
@@ -78,7 +79,7 @@ The flags set the tier:
 
    3. **Trouble**, only when there is any:
       - A final verdict that is rejected or indeterminate: the `Conformance:` line and the criterion items kept in step 6, rejected first, then indeterminate. Drop an indeterminate item a `V` line shows, matched by criterion number, and leave the rest for the user to check by hand. Drop an indeterminate verdict's `Conformance:` line when no item remains, except `Conformance: indeterminate — not reported`, `Conformance: indeterminate — reviewer returned no report`, and `Conformance: indeterminate — no acceptance criteria`, which stay whatever the exercise showed. A rejected item stays whatever the exercise showed.
-      - Local CI still red: one line naming the red hook. Green adds nothing — no pass lines, test counts or snapshot output.
+      - Local CI or the post-rebase tests still red: one line naming the red hook or test. Green adds nothing — no pass lines, test counts or snapshot output.
       - Commit failed: one line naming the red commit hook or other Git error. Leave the work uncommitted.
       - Each `Not written:` line step 7 returned, verbatim: one can carry a failed publish or an unreadable triage file. Likewise a `C` line cut off before its target, which `Lessons saved:` can't name.
       - Gather errors, with the section that failed.
@@ -93,6 +94,7 @@ The flags set the tier:
       - What survived the filter: `<file:line> — <one-line description> — <proposed fix> — <strongest case against>`.
       - Every `U` line, every `B` line not marked `pre-existing` left after the fix round, every `pre-existing` one whose filing failed, with the error, and every `Not filed:` line kept since step 5: `<entry point or file:line> — <what's unverified or broken> — <what the user would run, or the fix> — <strongest case against>`.
       - Every `gate-scan.sh` line kept above: `<file:line> — <kind>: <text> — revert it and fix the code — <strongest case against>`.
+      - A rebase aborted for a decision: `<file:line> — <how main and the branch disagree> — <proposed resolution> — <strongest case against>`.
       - Recipe gaps that weren't added: `<the gap lines> — add a recipe for this project — <strongest case against>`, or after a failed publish `<the gap lines> — <error> — <the fix> — <strongest case against>`.
 
       With no item, the single line `Needs you: nothing` replaces the heading and the list.

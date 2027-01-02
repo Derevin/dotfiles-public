@@ -81,7 +81,9 @@ prefix when restarted.
 
 ## Landing with `/to-main`
 
-`/implement-task` commits the task at handoff. Revise commits its fixes. When
+`/implement-task` commits the task at handoff. Revise commits its fixes. In a
+repo with `./merge-to-main.sh`, both then rebase onto the newest `main`, so a
+conflict surfaces there instead of stopping the landing hook. When
 work named by the task remains unlanded, the task file carries a `## What's left`
 section.
 
