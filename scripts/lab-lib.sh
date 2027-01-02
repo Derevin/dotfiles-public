@@ -432,6 +432,14 @@ lab_project_paths() {
   lab_project_load "$key" "${2:-}"
 }
 
+# Labania uses the same pin directory.
+lab_pin_dir() {
+  local project=$1 state=${XDG_STATE_HOME:-${HOME:+$HOME/.local/state}}
+  case "$project" in ''|.|..|*/*) return 1 ;; esac
+  [ -n "$state" ] || return 1
+  printf '%s/lab-pins/%s\n' "$state" "$project"
+}
+
 # lab_backend_fallback [backend] — a supplied backend, else the project's
 # default. Empty when neither is set. Resolve the project first.
 lab_backend_fallback() {

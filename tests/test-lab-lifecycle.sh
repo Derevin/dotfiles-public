@@ -43,7 +43,7 @@ q() { git "$@" >/dev/null 2>&1; }
 # name being claimed, unless @lab_checkout names another checkout — and the names
 # here, hlab-tmp1 and friends, are exactly the ones lab-new.sh hands out for real.
 # Use a scratch socket directory.
-export TMUX_TMPDIR="$TMP/tmux"
+export TMUX_TMPDIR="$TMP/tmux" XDG_STATE_HOME="$TMP/state"
 mkdir -p "$TMUX_TMPDIR"
 unset TMUX TMUX_PANE LAB_PROJECT_OVERRIDE
 
@@ -247,6 +247,9 @@ ok "new asks once across occupied Coder workspace indexes" "$(grep -c '^coder li
 rm "$TMP/workspaces/widget-clab-tmp3"
 
 # --- claim -------------------------------------------------------------------
+PINS="$XDG_STATE_HOME/lab-pins/widget"
+mkdir -p "$PINS"
+touch "$PINS/$N" "$PINS/$N2"
 enc() { printf '%s' "$1" | sed 's/[^a-zA-Z0-9]/-/g'; }
 PROJ_OLD="$HOME/.claude/projects/$(enc "$TMP/Widget-$N")"
 CLEAN_PROJ_DIRS+=("$PROJ_OLD")
@@ -273,6 +276,7 @@ ok "claim renames to id and slug" "$NEW" hlab-238-make-the-build-f
 ok "claimed name fits the cap" "$((${#NEW} + 7))" 32
 ok "claim moves the worktree" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
 ok "claim leaves no old worktree" "$([ -d "$TMP/Widget-$N" ] && echo y)" ""
+ok "claim moves its pin" "$([ -f "$PINS/$NEW" ] && [ ! -e "$PINS/$N" ] && echo moved)" moved
 # Without this the conversation the claim exists to preserve is stranded.
 ok "claim carries the claude session dir" "$([ -f "$PROJ_NEW/x.jsonl" ] && echo y)" y
 # A moved session cannot continue under its own id; the next attach copies it.
@@ -344,6 +348,7 @@ ok "check reports a dirty worktree" "$(lab-drop.sh --check "$N2" 2>/dev/null)" \
     "has uncommitted changes"
 ok "drop refusal speaks as lab-drop" "$(lab-drop.sh "$N2" 2>&1 >/dev/null)" \
     "lab-drop: $N2 has uncommitted changes — use --force to drop anyway"
+ok "refusing a drop keeps the pin" "$([ -f "$PINS/$N2" ] && echo kept)" kept
 rm "$TMP/Widget-$N2/dirt"
 q -C "$TMP/Widget-$N2" config user.email t@t
 q -C "$TMP/Widget-$N2" config user.name T
@@ -359,6 +364,10 @@ ok "force drops past the guards" "$([ -d "$TMP/Widget-$N2" ] && echo y)" ""
 # --finished wants the task done or canceled, so what a plain drop lets through
 # (no task, a todo or groomed one, a deleted one) is refused.
 N3=$(lab-new.sh host 2>/dev/null)
+ok "reusing a claimed tmp name starts unpinned" "$N3|$([ -e "$PINS/$N3" ] && echo pinned)" "$N|"
+REUSED=$(lab-new.sh host 2>/dev/null)
+ok "reusing a dropped tmp name starts unpinned" "$REUSED|$([ -e "$PINS/$REUSED" ] && echo pinned)" "$N2|"
+lab-destroy.sh --force "$REUSED" >/dev/null
 ok "a plain check passes an anonymous lab" "$(lab-drop.sh --check "$N3" >/dev/null 2>&1 && echo ok)" ok
 ok "finished refuses an anonymous lab" "$(lab-drop.sh --finished "$N3" 2>&1 >/dev/null)" \
     "lab-drop: $N3 has no task"
@@ -392,16 +401,19 @@ start_session "$NEW"
 # it standing for the real drop that follows.
 ok "check passes a droppable lab" "$(lab-drop.sh --check "$NEW" >/dev/null 2>&1 && echo ok)" ok
 ok "check drops nothing" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
+ok "checking a drop keeps the pin" "$([ -f "$PINS/$NEW" ] && echo kept)" kept
 AFTER_CHECK=$(session_state "$NEW")
 # No worktree goes away under a live session, --force or not.
 ok "a teardown failure is not a guard refusal" \
     "$(CLAUDE_STUB_STOP_IGNORED=1 lab-drop.sh "$NEW" >/dev/null 2>&1; echo "$?")" 4
 ok "a session that will not stop holds the drop" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
+ok "a failed drop keeps the pin" "$([ -f "$PINS/$NEW" ] && echo kept)" kept
 fails "$TMP/worker.sh" "$TMP/Widget-$NEW" /dev/null lab-destroy.sh --force "$NEW"
 ok "a destroy inside the lab's session drops nothing" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" y
 lab-drop.sh "$NEW" >/dev/null
 ok "drop allows a finished task" "$([ -d "$TMP/Widget-$NEW" ] && echo y)" ""
 ok "only the real drop stops the lab's session" "$AFTER_CHECK -> $(session_state "$NEW")" "working -> stopped"
+ok "the real drop removes the claimed lab's pin" "$([ -e "$PINS/$NEW" ] && echo pinned)" ""
 # Conversation history is small text and is wanted after the lab is gone.
 ok "drop keeps the claude session dir" "$([ -d "$PROJ_NEW" ] && echo y)" y
 
@@ -567,6 +579,7 @@ N4=$(lab-new.sh host 2>/dev/null)
 OUT4=$(lab-rename.sh "$N4" 240 2>/dev/null)
 ok "rename claims a task in todo/ without a caller pane" \
     "$OUT4|$(lab-list.sh)" "hlab-240-read-the-manual|hlab-240-read-the-manual"
+ok "an unpinned tmp lab stays unpinned when claimed" "$([ -e "$PINS/$OUT4" ] && echo pinned)" ""
 ok "claim leaves a todo/ task in todo/" "$([ -f "$TASK240" ] && echo y)" y
 ok "and reaches no commit" "$(git -C "$TMP/tasks" rev-parse HEAD)" "$HEAD_BEFORE"
 
@@ -786,8 +799,10 @@ for mode in "" --force; do
 done
 ok "nothing was dropped" "$(cat "$TMP/Widget-$D/work" 2>/dev/null)" work
 # Asked and absent still drops.
+touch "$PINS/$D"
 ok "destroy drops a lab whose container is gone" \
-    "$(lab-destroy.sh --force "$D" 2>/dev/null)|$([ -d "$TMP/Widget-$D" ] && echo y)" "dropped $D|"
+    "$(lab-destroy.sh --force "$D" 2>/dev/null)|$([ -d "$TMP/Widget-$D" ] && echo y)|$([ -e "$PINS/$D" ] && echo pinned)" \
+    "dropped $D||"
 : > "$TMP/stub.log"
 ok "destroy drops a workspace Coder does not list" \
     "$(CODER_LIST='[]' lab-destroy.sh --force clab-tmp1 2>/dev/null)|$(grep -c '^coder delete' "$TMP/stub.log")" \
@@ -800,12 +815,49 @@ ok "and deletes one it does" \
 # By then the worktree has moved. The same claim run again picks it up from there.
 task_file N261-try-twice
 L=$(lab-new.sh docker 2>/dev/null)
+touch "$PINS/$L"
 OUT=$(PROVISION_FAIL=1 lab-rename.sh "$L" 261 2>/dev/null)
 ok "a docker claim whose provisioner fails fails" "$?|$OUT|$(labs)" "1||dlab-261-try-twice "
 ok "and leaves no container" "$(ls "$TMP/containers")" ""
+ok "the worktree move carries the pin before provisioning" \
+    "$([ -f "$PINS/dlab-261-try-twice" ] && [ ! -e "$PINS/$L" ] && echo moved)" moved
+# Recreate the state after an interruption between the worktree and pin moves.
+rm -f -- "$PINS/dlab-261-try-twice"
+touch "$PINS/$L"
+mkdir "$PINS/dlab-261-try-twice"
+OUT=$(lab-rename.sh "$L" 261 2>"$TMP/err")
 ok "the same claim again finishes it" \
-    "$(lab-rename.sh "$L" 261 2>/dev/null)|$(ls "$TMP/containers")" "dlab-261-try-twice|widget-dlab-261-try-twice"
-lab-drop.sh --force dlab-261-try-twice >/dev/null
+    "$?|$OUT|$(ls "$TMP/containers")" "0|dlab-261-try-twice|widget-dlab-261-try-twice"
+ok "a failed pin move warns without breaking the claim" \
+    "$(grep -c 'lab-rename: could not move pin' "$TMP/err")|$([ -f "$PINS/$L" ] && echo kept)" "1|kept"
+OUT=$(lab-destroy.sh --force dlab-261-try-twice 2>"$TMP/err")
+ok "a failed pin removal warns without breaking the drop" \
+    "$?|$OUT|$(grep -c 'lab-destroy: could not remove pin' "$TMP/err")" "0|dropped dlab-261-try-twice|1"
+rmdir "$PINS/dlab-261-try-twice"
+
+# Retry with a pin still at the tmp name and a clear destination.
+L=$(lab-new.sh docker 2>/dev/null)
+fails env PROVISION_FAIL=1 lab-rename.sh "$L" 261
+rm -f -- "$PINS/dlab-261-try-twice"
+touch "$PINS/$L"
+OUT=$(lab-rename.sh "$L" 261 2>/dev/null)
+ok "resuming after the worktree move carries the pin" \
+    "$?|$OUT|$([ -f "$PINS/$OUT" ] && [ ! -e "$PINS/$L" ] && echo moved)" "0|dlab-261-try-twice|moved"
+lab-drop.sh --force "$OUT" >/dev/null
+
+L=$(lab-new.sh docker 2>/dev/null)
+touch "$PINS/$L"
+chmod u-x "$XDG_STATE_HOME"
+if [ ! -x "$XDG_STATE_HOME" ]; then
+    OUT=$(lab-rename.sh "$L" 261 2>"$TMP/err")
+    ok "an unsearchable state directory warns without breaking the claim" \
+        "$?|$OUT|$(grep -c 'lab-rename: could not move pin' "$TMP/err")" "0|dlab-261-try-twice|1"
+else
+    OUT=$L
+fi
+chmod u+x "$XDG_STATE_HOME"
+lab-drop.sh --force "${OUT:-$L}" >/dev/null
+rm -f -- "$PINS/$L"
 
 # --- the backend a project declares ------------------------------------------
 # Creating the lab is the moment the backend is decided, and for a project that
@@ -1033,7 +1085,7 @@ ok "here: --long names the cwd project" "$(lab-list.sh --here --long | awk '{pri
 ok "here: outside any repo lists every project" \
     "$(cd "$TMP" && lab-list.sh --here | tr '\n' ' ')" "$WT $WT2 "
 
-export HOME="$TMP/pane-home" XDG_CONFIG_HOME="$TMP/config" XDG_STATE_HOME="$TMP/state" XDG_CACHE_HOME="$TMP/cache"
+export HOME="$TMP/pane-home" XDG_CONFIG_HOME="$TMP/config" XDG_CACHE_HOME="$TMP/cache"
 mkdir -p "$HOME"
 SOCKET="$TMUX_TMPDIR/tmux-$(id -u)/default"
 pane=$(tmux -S "$SOCKET" -f /dev/null new-session -d -P -F '#{pane_id}' -s widget -c "$TMP/Widget" 'bash --noprofile --norc -i')

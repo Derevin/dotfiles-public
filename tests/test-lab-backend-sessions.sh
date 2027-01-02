@@ -25,7 +25,7 @@ cleanup() {
 trap cleanup EXIT
 
 export FIXTURE=$TMP CLAUDE_STUB="$SCRIPT_DIR/claude-stub.sh"
-export XDG_RUNTIME_DIR="$TMP/run" LAB_SESSION_WAIT=1
+export XDG_RUNTIME_DIR="$TMP/run" XDG_STATE_HOME="$TMP/state" LAB_SESSION_WAIT=1
 export LAB_CONF="$TMP/lab.conf" LAB_TASKS_ROOT="$TMP/tasks" LAB_PROJECT_OVERRIDE=widget
 export TEST_HOST_PATH=$PATH HOME="$TMP/host"
 unset TMUX TMUX_PANE CLAUDE_CONFIG_DIR
@@ -113,6 +113,7 @@ case "$1" in
         printf '[{"name":"%s"}]\n' "$(cat "$FIXTURE/coder/name")"
         ;;
     rename)
+        [ "${CODER_RENAME_FAIL:-}" != 1 ] || exit 1
         printf '%s|%s\n' "$1" "$(jq -r 'any(.[]; .pid != null)' "$FIXTURE/coder/roster.json" 2>/dev/null)" >> "$FIXTURE/coder/lifecycle"
         printf '%s\n' "$3" > "$FIXTURE/coder/name"
         ;;
@@ -191,15 +192,28 @@ ok "Coder can resolve the prefix when launching the daemon" \
     "$(cat "$TMP/coder/prefix-at-launch")" "$TMP/coder/.local/bin/idle-run.sh"
 
 : > "$TMP/coder/queries"
-NEW=$(lab-rename.sh clab-tmp1 238)
+PINS="$HOME/.local/state/lab-pins/widget"
+mkdir -p "$PINS"
+touch "$PINS/clab-tmp1"
+NEW=$(XDG_STATE_HOME='' lab-rename.sh clab-tmp1 238)
 ok "Coder claim shares its list between duplicate and collision checks" \
     "$(wc -l < "$TMP/coder/queries")" 1
 ok "Coder stops the session before renaming the workspace" \
     "$(head -1 "$TMP/coder/lifecycle")|$NEW" "rename|false|clab-238-a-task"
+ok "Coder claim moves its pin" \
+    "$([ -f "$PINS/$NEW" ] && [ ! -e "$PINS/clab-tmp1" ] && echo moved)" moved
 attach "$NEW" --continue
 ok "Coder claim copies the conversation under the claimed name and label" \
     "$(row coder '.name + "|" + .settings.env.CLAUDE_LABEL + "|" + (.args | last)')|$([ "$(row coder .id)" != "$CID" ] && echo copied)" \
     "checkout-clab-238-a-task|clab-238|--continue|copied"
+
+printf 'widget-clab-tmp1\n' > "$TMP/coder/name"
+rm -f "$PINS"/*
+touch "$PINS/clab-tmp1"
+rc=0
+CODER_RENAME_FAIL=1 XDG_STATE_HOME='' lab-rename.sh clab-tmp1 238 >/dev/null 2>&1 || rc=$?
+ok "a failed Coder rename keeps the pin at the old name" \
+    "$rc|$([ -f "$PINS/clab-tmp1" ] && [ ! -e "$PINS/$NEW" ] && echo kept)" "1|kept"
 
 rm -f "$TMP/coder/custom claude/settings.json" "$TMP/coder/.local/bin/idle-run.sh"
 cp "$SHIPPED/settings.json" "$TMP/coder/custom claude/settings.json"

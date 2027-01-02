@@ -139,4 +139,10 @@ if [ "$LAB_BACKEND" != coder ] && [ -d "$LAB_WORKTREE" ]; then
     git -C "$LAB_CHECKOUT" worktree remove --force "$LAB_WORKTREE"
 fi
 
+if pin_dir=$(lab_pin_dir "$LAB_PROJECT") && [[ "$NAME" != */* ]]; then
+    rm -f -- "$pin_dir/$NAME" || echo "lab-destroy: could not remove pin for $NAME" >&2
+else
+    echo "lab-destroy: could not locate pin for $NAME" >&2
+fi
+
 echo "dropped $NAME"

@@ -50,6 +50,28 @@ LAB_PROJECT_OVERRIDE="$PROJECT" lab_resolve "$NEW"
 NEW_WORKTREE="$LAB_WORKTREE"
 NEW_CONTAINER="$LAB_CONTAINER"
 
+move_pin() {
+    local dir parent
+    if ! dir=$(lab_pin_dir "$PROJECT"); then
+        echo "lab-rename: could not locate pin for $OLD" >&2
+    elif [[ -e "$dir/$OLD" || -L "$dir/$OLD" ]]; then
+        mv -T -- "$dir/$OLD" "$dir/$NEW" >&2 ||
+            echo "lab-rename: could not move pin for $OLD to $NEW" >&2
+    else
+        # A failed existence test can mean an ancestor is unsearchable.
+        parent=$dir
+        while [[ ! -e "$parent" && ! -L "$parent" ]]; do
+            case "$parent" in
+                */*) parent=${parent%/*}; parent=${parent:-/} ;;
+                *) parent=. ;;
+            esac
+        done
+        if [[ ! -d "$parent" || ! -x "$parent" ]]; then
+            echo "lab-rename: could not move pin for $OLD to $NEW: cannot access $dir" >&2
+        fi
+    fi
+}
+
 # Loaded here so the collision check below reuses it. A failure is left to
 # lab_task_lab, which asks again and reports it.
 [ "$BACKEND" != coder ] || lab_workspaces_load || true
@@ -117,6 +139,7 @@ if [ "$BACKEND" != coder ] && [ "$RESUME" = 0 ]; then
     [ -d "$OLD_WORKTREE" ] || { echo "lab-rename: no worktree at $OLD_WORKTREE" >&2; exit 1; }
     git -C "$LAB_CHECKOUT" worktree move "$OLD_WORKTREE" "$NEW_WORKTREE" >&2
 fi
+[ "$BACKEND" = coder ] || move_pin
 
 # 3. Claude's per-project session dir, keyed on the encoded cwd. Without this
 # the conversation the claim exists to preserve is stranded under the old name.
@@ -138,6 +161,7 @@ case "$BACKEND" in
         ;;
     coder)
         coder rename "$OLD_CONTAINER" "$NEW_CONTAINER" -y >&2
+        move_pin
         ;;
 esac
 

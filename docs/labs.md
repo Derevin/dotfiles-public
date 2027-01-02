@@ -147,8 +147,9 @@ you look. That includes an idle session Claude still lists as `working`, which
 has either finished or stopped early.
 
 `labania --watch [--with <project-or-checkout>]` shows these lanes live:
-Your turn, even when empty, then Working, Drop and Broken. Your turn lists labs
-with a question first, marked `ASKS`, then those with unlanded work.
+Your turn, even when empty, then Working, Drop and Broken. Pinned labs sort
+first within their lane. In Your turn, each group orders questions first,
+marked `ASKS`, then unlanded work, then the rest.
 A row is the lab's number, its task's slug, and only what the heading leaves
 open: the task status when it isn't the usual one, why a lab is
 broken, and outside Working `*` for uncommitted changes and `+N` for commits
@@ -163,6 +164,11 @@ marked `STALE`, and before an `hlab`, `dlab` or `clab` row its backend letter,
 Arrow keys move the cursor, Esc hides it, and `q` or Ctrl+C quits. With the cursor
 hidden, Down starts at the first lab and Up at the last, in the first column that
 shows any.
+Press `p` on a lab to pin or unpin it. The row shows `↑` before the number
+while pinned, or `?` when Labania can't read the pins. The cursor stays at
+its row as the list reorders. Pins survive restarts and claims, and a drop
+removes the pin. Removing a lab outside the drop command can leave its pin
+for the next lab with that name.
 Press `s` for the start menu: each project's todo and planned
 tasks in its own column, under a row that creates a tmp lab. Arrow keys move
 between them. The open menu lists the tasks again every 5 seconds, and the cursor

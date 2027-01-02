@@ -36,7 +36,7 @@ trap cleanup EXIT
 
 q() { git "$@" >/dev/null 2>&1; }
 
-export TMUX_TMPDIR="$TMP/tmux" XDG_RUNTIME_DIR="$TMP/run"
+export TMUX_TMPDIR="$TMP/tmux" XDG_RUNTIME_DIR="$TMP/run" XDG_STATE_HOME="$TMP/state"
 mkdir -p "$TMUX_TMPDIR" "$XDG_RUNTIME_DIR"
 unset TMUX TMUX_PANE LAB_PROJECT_OVERRIDE
 
