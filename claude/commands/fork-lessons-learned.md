@@ -14,7 +14,7 @@ Turn each lesson of this run into the cheapest form that stops a future agent re
 
 **You are already a fork.** Don't invoke another fork command (`/fork-*`, `/forkwc-*`) — that spawns a run nobody is waiting on, editing the same tree the caller is about to push. Dispatch no subagent either: one run does the whole step. A background-task notification is not an answer: it carries no user input, whatever you asked before you stopped. Once you have returned you are done — stay stopped, and leave no background command running to wake you.
 
-1. **Find.** The first argument is the filename of a task under `~/repos/tasks/<project>/active/`, `<project>` from `taskania project`. Run `context-sync.sh`; the context store is `~/repos/context/<p>/`, `<p>` from `find-project.sh`. Each remaining argument line is input:
+1. **Find.** Run `task-brief.sh <filename>` first with the first argument. Use its task text and context directory. Do not reread the task file. Each remaining argument line is input:
 
    - `Triage: <path>` — a `triage.md` a deep review of this run wrote. Each of its `Apply` lines is one lesson, a root-cause group's line included. Read only the paths given: the fork registry keeps every past review's triage, and an older one would replay lessons the user already vetoed.
    - Any other line is one lesson from the caller: `<what was wrong> — <how it was fixed> — <file>`.

@@ -1,5 +1,5 @@
 ---
-allowed-tools: Bash(taskania *),Read(~/repos/tasks/**),Edit(~/repos/tasks/**)
+allowed-tools: Bash(taskania *),Bash(task-brief.sh *),Read(~/repos/tasks/**),Edit(~/repos/tasks/**)
 description: Pick the next todo task, grill it to an agreed plan, and park it in planned/
 disable-model-invocation: true
 ---
@@ -8,11 +8,11 @@ Groom the next task: pick it, grill it to an agreed plan, snapshot that plan, an
 
 1. **List.** Run `taskania list --status todo` to see available tasks. Skip when an id was given.
 
-2. **Pick.** An id in the arguments (`039`, `039-some-slug`, or the filename `N039-some-slug`) names the task: resolve it to the filename in `todo/` and go straight to step 3. Otherwise take the first one (highest priority). If it has `Depends:`, check if those IDs exist in done/ (use `taskania list --status done` or read the file).
+2. **Pick.** With a task argument, go straight to step 3. Otherwise take the first listed task.
 
-3. **Claim.** Run `taskania claim <filename>` — syncs, moves to planning/, commits, and outputs task content.
+3. **Claim.** Run `task-brief.sh --claim todo <task>`. Pass `--ignore-depends` after `todo` only if the user waived the dependencies. On failure, stop and report it. Use the returned filename and task text. Do not reread the task file.
 
-4. **Frame.** Read the task file. The body is the framing: go straight to step 5, no recap. A **reminder-only task** (just `# Title`, no real body) is the one stop: you have zero context, so don't explore the codebase, propose a plan, or guess intent — ask the user what it's about and wait. Their answer is the framing.
+4. **Frame.** The body is the framing: go straight to step 5, no recap. A **reminder-only task** (just `# Title`, no real body) is the one stop: you have zero context, so don't explore the codebase, propose a plan, or guess intent — ask the user what it's about and wait. Their answer is the framing.
 
 5. **Recon.** Dispatch one `recon` subagent, seeded with the step-4 framing: which files and modules the change would touch, how that area behaves today, whether existing tests exercise that behaviour and which test harness the area has, existing patterns or prior art for this kind of change, anything in the code that contradicts the task's premise. A compact brief, not file dumps. Grilling mandates looking facts up rather than asking the user for them; front-loading that keeps the interview from stalling on greps and keeps the dumps out of a conversation that has to stay coherent for many turns. Targeted lookups mid-grill still happen inline — recon doesn't replace them. Skip only when you already know exactly which files change and why. Narrate nothing at the user here: recon is a tool call, not a preamble.
 

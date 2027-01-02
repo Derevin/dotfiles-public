@@ -93,15 +93,31 @@ task, completes it, and reports the result without a model call.
 The repo's `./merge-to-main.sh` exits 0 after its landing steps succeed,
 leaves HEAD on the landed commit, and prefixes warning lines with `warning:`.
 A later step can fail after the branch lands. The hook passes that output to
-Claude and leaves the task active. The hook skips `/complete-task` step 6
-(project rules on a status change), so a project with such rules must not ship
-the script.
+Claude and leaves the task active. The hook skips the project rules on a status
+change, so a project with such rules must not ship the script.
 
 Arguments, repos without the script, and landings that need attention reach
 Claude. The hook passes on errors and says how far it got. If the task gains a
 `## What's left` during the merge wait, it stays active. The hook waits for
 the merge, including its lock, for up to an hour. Esc or the timeout can kill
 the hook mid-merge.
+
+## Task workflow scripts
+
+- `task-brief.sh` reads the task and lists its context files for planning,
+  implementation, review and exercise. Its claim mode checks dependencies
+  and hands back the task's new path.
+- `codex-run.sh --report` gives the implement relay the claims check and
+  final message after the run ID. Review and cold-read callers use ID-only output.
+- `task-complete.sh` checks the PR, records the Resolution, completes the task
+  and cleans up the branch for `/complete-task`. Rerun from the same branch, it
+  finishes a completion whose publish or cleanup failed.
+- `handoff-gather.sh` reads gates, Git state and task pointers for the handoff.
+  `recipe-gaps.sh` adds exercise bullets and publishes the recipe.
+
+Claude runs these as ordinary Bash calls so it can handle failures. With
+skill input preloading, a nonzero exit or a denied call in a fork can abort
+the skill before its instructions run.
 
 ## Fork recovery
 
@@ -134,8 +150,8 @@ the user, except pre-existing bugs, which it files or drops (**Discovered tasks*
 `exercise-run.sh <file> -- <command>`, which appends the command, its verbatim
 output and exit code as a numbered entry; the transcript is `evidence.md` in the fork's scratchpad, pruned with
 it by the registry once closed past its retention period. Each project's entry points and off-limits runs live in `EXERCISE.md`
-in its context store dir. At the handoff, `/implement-task` appends to it the
-gaps the exercise reported and shows how many it added, for veto.
+in its context store dir. At the handoff, `recipe-gaps.sh` publishes the gaps
+the exercise reported and `/implement-task` shows how many it added, for veto.
 
 ## Return contracts
 
@@ -368,8 +384,8 @@ gate, since they need its tokeniser:
   lints, ignored or deleted tests, `todo!`, gate-file and `[lints]` edits).
   It reads the diff, not tool calls, so it covers what the hook can't see:
   edits made through Bash and Codex's edits, which bypass Claude hooks.
-  `/fork-review` returns its lines under `Gate:`; `/implement-task` reruns it on
-  the final tree for the handoff.
+  `/fork-review` returns its lines under `Gate:`. `handoff-gather.sh` runs it on
+  the final tree for `/implement-task`.
 
 The gate-file list lives in `gate-guard.sh` (`GATE_FILES`); the scan reads it
 through `gate-guard.sh --gate-files`.

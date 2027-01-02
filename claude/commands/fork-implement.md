@@ -12,6 +12,6 @@ $ARGUMENTS
 
 Where the handoff and the task file disagree, the handoff is newer.
 
-**Find.** Read the task file at `~/repos/tasks/<project>/active/<filename>`, `<project>` from `taskania project`; the context store is at `~/repos/context/<p>/`, `<p>` from `find-project.sh`.
+**Find.** Run `task-brief.sh <filename>` first. Use its task text and context directory. Do not reread the task file.
 
 Then invoke `/implement-loop` and follow it.

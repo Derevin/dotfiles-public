@@ -69,6 +69,11 @@ contains "Claude fixed too" "$claude_relay" '`Fixed too:`'
 contains "Codex prompt" "$(grep '^- `filed`' "$PUBLIC_DIR/claude/prompts/codex-implement.md")" '`Fixed too:`'
 contains "handoff" "$(grep '^      - `Fixed too:' "$PUBLIC_DIR/claude/commands/implement-task.md")" '`Fixed too:'
 
+# Without --report the relay gets a run id and no claims check or final message.
+runs=$(grep -o 'codex-run\.sh [^`]*--schema [^`]*' "$command_file")
+ok "implement runs found" "$(grep -c . <<<"$runs")" 2
+ok "implement runs without --report" "$(grep -v -- ' --report ' <<<"$runs")" ""
+
 while IFS= read -r field; do
     ok "schema property $field is classified" \
         "$(printf '%s\n' "${classified[@]}" | grep -Fxc -- "$field")" 1

@@ -1,14 +1,14 @@
 ---
-allowed-tools: Bash(taskania *),Read(~/repos/tasks/**),Edit(~/repos/tasks/**)
+allowed-tools: Bash(taskania *),Bash(task-brief.sh *),Read(~/repos/tasks/**),Edit(~/repos/tasks/**)
 description: Take a todo task through to the handoff — planned in a subagent that relays its always-ask questions, or straight to implementation when it's light
 disable-model-invocation: true
 ---
 
 Take a task from `todo/` to an `/implement-task` handoff. The planner uses the shared decision tiers. The user answers always-ask questions here and can set tier overrides for future rounds.
 
-1. **Pick.** An id in the arguments (`039`, `039-some-slug`, or the filename `N039-some-slug`) names the task: resolve it to the filename in `todo/`. Otherwise run `taskania list --status todo` and take the first. If it has `Depends:` and any of those IDs is missing from `done/`, stop and report which.
+1. **Pick.** With a task argument, go straight to step 2. Otherwise run `taskania list --status todo` and take the first.
 
-2. **Claim.** Run `taskania claim <filename>` — moves it to `planning/`, commits, outputs the task content.
+2. **Claim.** Run `task-brief.sh --claim todo <task>`. Pass `--ignore-depends` after `todo` only if the user waived the dependencies. On failure, stop and report it. Use the returned filename and task text. Do not reread the task file.
 
 3. **Frame.** The body is the spec: go straight to step 4, no recap. A **reminder-only task** (just `# Title`, no real body) is the one stop: ask the user what it's about and wait. Their answer is the framing.
 

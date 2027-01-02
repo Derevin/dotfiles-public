@@ -16,7 +16,17 @@ Run the change the way its user would and bring back evidence of what it does. R
 
 @~/.claude/prompts/keep-cache-warm.md
 
-1. **Find.** An argument naming a file under `~/repos/tasks/<project>/active/` (`<project>` from `taskania project`) is the task the change implements. Any other argument text is from the caller: criteria the conformance review left undecided, to exercise first. Run `review-diff.sh` for what changed. Run `context-sync.sh`, then read `~/repos/context/<p>/EXERCISE.md` if it exists, `<p>` from `find-project.sh`: the project's exercise recipe — its entry points and what is off-limits. The project's `CLAUDE.md` binds too.
+1. **Find.** The initial task filename, if supplied, names the task. The other argument text is criteria to exercise first. With a filename, run this as one Bash call. Use the brief's task text. Do not reread the task file.
+
+   ```bash
+   brief=$(task-brief.sh <filename>) || exit
+   printf '%s\n' "$brief"
+   context=$(sed -n '/^Context: /{s/^Context: //;p;q;}' <<< "$brief")
+   if [[ -f $context/EXERCISE.md ]]; then cat "$context/EXERCISE.md" || exit; fi
+   review-diff.sh
+   ```
+
+   Without a filename, run `context-sync.sh`, read the recipe if it exists under the context directory named by `find-project.sh`, and run `review-diff.sh`. The recipe gives the project's entry points and off-limits runs. The project's `CLAUDE.md` binds too.
 
 2. **Goal.** State in one sentence what the change lets its user do that they couldn't before, or what no longer goes wrong. List the behaviours to exercise: with a task file, its `## Acceptance` criteria whose outcome a run can show, the caller's first, plus any user-visible behaviour the diff changes that no criterion names; without one, what the commit log and diff change. Find the entry point a user reaches each through: a command, script, binary, key binding or service call.
 

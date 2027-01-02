@@ -228,6 +228,41 @@ ok "resume reports the current failure after a past refusal" \
 FAKE_CODEX=refused run --resume sid-1 -C "$TMP/work" <<<p >/dev/null 2>&1
 ok "resume reports a fresh usage refusal" "$?" 75
 
+# The real claims checker reads the registry's output path, including an override.
+FAKE_CODEX=json run --report -C "$TMP/work" -o "$TMP/report.json" <<<p >"$TMP/report.out" 2>&1; rc=$?
+out=$(cat "$TMP/report.out")
+report_id=${out%%$'\n'*}
+ok "report outputs id, claims and final in order" "$rc:$out" "0:${report_id}
+no test runs claimed
+{\"status\":\"done\"}"
+ok "reported id names a closed run" "$rc:$(meta "$report_id" status)" "0:closed"
+ok "reported final bytes match the output file" \
+    "$rc:$(cmp -s "$TMP/report.json" <(sed '1,2d' "$TMP/report.out"); echo "$?")" "0:0"
+
+out=$(FAKE_CODEX=ok run --report -C "$TMP/work" <<<p 2>&1); rc=$?
+report_id=${out%%$'\n'*}
+ok "claims failure leaves the successful final message available" "$rc:$(grep -c '^claims check failed: .*final message is not JSON:' <<<"$out"):$(tail -1 <<<"$out")" \
+    "0:1:final from sid-1"
+
+out=$(FAKE_CODEX=fail run --report -C "$TMP/work" <<<p 2>"$TMP/report.err"); rc=$?
+ok "failed report emits the same id-only stdout as a failed run" "$rc:$(grep -cE '^codex-[[:xdigit:]]{12}$' <<<"$out"):$(wc -l <<<"$out")" "1:1:1"
+
+cat > "$BIN/cat" <<'STUB'
+#!/usr/bin/env bash
+if [[ -n ${FAIL_REPORT_READ:-} && ${*: -1} == "$FAIL_REPORT_READ" ]]; then
+    echo "cat: $FAIL_REPORT_READ: Input/output error" >&2
+    exit 1
+fi
+exec /bin/cat "$@"
+STUB
+chmod +x "$BIN/cat"
+out=$(FAIL_REPORT_READ="$TMP/unreadable.json" FAKE_CODEX=json run --report \
+    -C "$TMP/work" -o "$TMP/unreadable.json" <<<p 2>"$TMP/report.err"); rc=$?
+ok "final read failure emits the id and no partial report" \
+    "$rc:$(grep -cE '^codex-[[:xdigit:]]{12}$' <<<"$out"):$(wc -l <<<"$out"):$(grep -c 'cannot print final message' "$TMP/report.err")" \
+    "1:1:1:1"
+rm "$BIN/cat"
+
 # Silent: codex exits 0 with no final message, which is a failure too.
 err=$(echo p | FAKE_CODEX=silent run -C "$TMP/work" 2>&1 >"$TMP/silent.id"); rc=$?
 ok "silent exit" "$([ "$rc" -ne 0 ] && echo nonzero || echo zero)" nonzero

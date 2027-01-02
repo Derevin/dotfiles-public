@@ -5,13 +5,14 @@
 # fork-recover.sh lists and pings it. The run's prompt, event log and (without -o)
 # final message live in that entry's scratch directory.
 #
-# Stdout carries the run id alone, printed before Codex starts. Failure is a
-# non-zero exit with the reason on stderr.
+# Stdout starts with the run id before Codex starts. With --report, a successful
+# run follows it with the claims check and the final message. Run failures
+# exit non-zero with the reason on stderr.
 set -uo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     echo "Run Codex (gpt-6.2-sol) on the prompt from stdin, registered in the fork registry."
-    echo "Usage: codex-run.sh [-l LABEL] [-e EFFORT] [-s SANDBOX|bypass] [-C DIR] [-o FILE] [--schema FILE] [--max-5h N] [--max-week N] [--resume ID | --resume-latest | --fork ID | --fork-latest] < prompt"
+    echo "Usage: codex-run.sh [-l LABEL] [-e EFFORT] [-s SANDBOX|bypass] [-C DIR] [-o FILE] [--schema FILE] [--report] [--max-5h N] [--max-week N] [--resume ID | --resume-latest | --fork ID | --fork-latest] < prompt"
     echo
     echo "  -l LABEL         what the run is for (implement, cold-read, review), kept in meta.json"
     echo "  -e EFFORT        reasoning effort; unset leaves Codex's default"
@@ -19,6 +20,7 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     echo "  -C DIR           working root (default: current directory)"
     echo "  -o FILE          final message (default: the entry's scratch/final.md)"
     echo "  --schema FILE    require a JSON final message under this schema"
+    echo "  --report         print the claims check and final message after a successful run"
     echo "  --max-5h N       5-hour usage % from which no run starts (default 93)"
     echo "  --max-week N     weekly usage % that stops the run (default 98)"
     echo "  --resume ID      continue Codex session ID with the prompt as the next turn"
@@ -45,7 +47,7 @@ SESSIONS="${CODEX_HOME:-$HOME/.codex}/sessions"
 die() { echo "codex-run.sh: $1" >&2; exit "${2:-1}"; }
 
 LABEL="" EFFORT="" SANDBOX="" DIR="$PWD" OUTPUT="" SCHEMA=""
-MODE="" SESSION="" LATEST=0
+MODE="" SESSION="" LATEST=0 REPORT=0
 while [ $# -gt 0 ]; do
     case "$1" in
     -l|-e|-s|-C|-o|--schema|--max-5h|--max-week)
@@ -57,6 +59,7 @@ while [ $# -gt 0 ]; do
         --max-5h) MAX_5H=$2 ;; --max-week) MAX_WEEK=$2 ;;
         esac
         shift ;;
+    --report) REPORT=1 ;;
     --resume|--resume-latest|--fork|--fork-latest)
         [ -z "$MODE" ] || die "--resume, --resume-latest, --fork and --fork-latest are mutually exclusive" 2
         MODE=${1#--}
@@ -259,5 +262,15 @@ fi
 if [ -n "$SCHEMA" ] && ! jq -es 'length == 1' "$OUTPUT" >/dev/null 2>&1; then
     rc=1
     die "codex returned a final message that is not JSON: $OUTPUT"
+fi
+if [ "$REPORT" = 1 ]; then
+    # Read before printing a report. A sentinel preserves trailing newlines.
+    final=$(cat -- "$OUTPUT" && printf '.') || { rc=1; die "cannot print final message: $OUTPUT"; }
+    if claims=$("$SCRIPT_DIR/codex-claims.sh" "$ID" 2>&1); then
+        printf '%s\n' "$claims"
+    else
+        printf 'claims check failed: %s\n' "$claims"
+    fi
+    printf '%s' "${final%.}"
 fi
 exit 0

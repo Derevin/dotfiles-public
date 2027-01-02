@@ -1,5 +1,5 @@
 ---
-allowed-tools: Bash(taskania *),Bash(grep *),Bash(git *),Read(~/repos/tasks/**),Edit(~/repos/tasks/**)
+allowed-tools: Bash(taskania *),Bash(task-brief.sh *),Bash(grep *),Bash(git *),Read(~/repos/tasks/**),Edit(~/repos/tasks/**)
 description: Pick the next groomed task from planned/ and implement it
 ---
 
@@ -15,11 +15,11 @@ The flags set the tier:
 
 1. **List.** Run `taskania list --status planned` to see groomed tasks (highest priority first). Skip when an id was given.
 
-2. **Pick.** An id in the arguments (`039`, `039-some-slug`, or the filename `N039-some-slug`) names the task: resolve it to the filename in `planned/` and go straight to step 3. Otherwise take the first one, or the one the user names.
+2. **Pick.** With a task argument, go straight to step 3. Otherwise take the first listed task, or the one the user names.
 
-3. **Claim.** Run `taskania claim <filename>` — syncs, moves planned/ → active/, commits, outputs task content.
+3. **Claim.** Run `task-brief.sh --claim planned <task>`. Pass `--ignore-depends` after `planned` only if the user waived the dependencies. On failure, stop and report it. Use the returned filename and task text. Do not reread the task file.
 
-4. **Orient.** Read the task file — the recorded plan and status sections are your brief. Read the referenced GLOSSARY.md / ADRs. If the brief has a genuine gap that blocks implementation, surface it to the user before writing code rather than guessing — a well-groomed task shouldn't have one, so a gap is a signal worth raising.
+4. **Orient.** Read the referenced glossary and ADRs from the context directory in the brief. If a gap blocks implementation, surface it to the user before writing code.
 
 5. **Implement.** Invoke `/forkwc-implement`. The fork it dispatches takes the plan, the orientation above, and any steer the user has given from this conversation, implements the plan, proves the tests red-green, and returns its rulings and what else the diff can't show. The reading and build output stay behind in the fork, so the review and handoff below run on a context that carries no implementation baggage. If it returns a question instead of an implementation (Codex: `blocked`), the plan had a gap — take it to the user, then dispatch again. If it returns local CI red (Codex: `failed`, its gaps saying why), take that to the user too instead of starting review. Keep every `Ruling:`, `Rulings: not reported`, `Fixed too:`, `Filed:`, `Not filed:` and `Filed: not reported` line a fork returns, from here through the fix rounds below, for the handoff, the rulings as one set: drop a ruling a later round overturned. Keep each gap and each claims-check line it relays too, until a later round, review or exercise closes it.
 
@@ -54,14 +54,11 @@ The flags set the tier:
 
    **Gather:**
 
+   - Run `handoff-gather.sh <task file path>` first. Use its branch, merge-script status, commits and task and exercise pointers below. Keep its `Gate:` section from the final tree, dropping lines the plan or user explicitly requested. Keep any gather errors for **Trouble**.
    - Filter the review's judgment calls. It came in cold, so drop what this conversation already settled — you hold the steers it never saw — and drop what you can now answer yourself. Often nothing survives; that's a clean handoff, not a thin one.
-   - Run `gate-scan.sh` now, on the final tree, rather than take the review's `Gate:` block: the fix rounds of steps 6–9 come after the review, and a round chasing green is where a gate gets weakened. Drop only the lines the task's plan or a user steer explicitly asked for.
    - Commit the task's work per project conventions. If HEAD is detached and the repo root has an executable `./merge-to-main.sh`, first run `git switch -c <slug>` with the task's slug. Else commit where HEAD stands.
    - Add or update `## What's left` in the task file when the branch leaves work the task names unlanded. Remove that section when no such work remains. Publish either edit with `taskania commit "Update: <slug>"`.
-   - Add the recipe gaps. Append the text of each `Recipe gap:` line of the final exercise as one bullet to `~/repos/context/<p>/EXERCISE.md`, `<p>` from `find-project.sh`, skipping one the file already says. Publish with `context-commit.sh "<p>: exercise — recipe gaps"`.
-     - The directory has no `EXERCISE.md`: create it with the heading `# Exercise recipe — <p>` above the bullets.
-     - The store has no `<p>` directory: add nothing. The gaps become one **Needs you** item.
-     - `context-commit.sh` exits non-zero: edit the file back, or delete it if you created it, and run `context-commit.sh` once more, so no local commit carries the bullets to a later sync. Whatever the retry returns, the gaps and the first error become one **Needs you** item; when the retry fails too, add its error and that the store may still hold the bullets or their undo unpublished.
+   - Pipe the final exercise's `Recipe gap:` text, one per line without the prefix, to `recipe-gaps.sh`. With no gaps, skip the call. Keep its count on success and turn any failure into the recipe **Needs you** item.
 
    **Show** these blocks in this order and nothing else. Only the last three carry a heading. Omit an empty block, except **Needs you**.
 
@@ -84,6 +81,7 @@ The flags set the tier:
       - Local CI still red: one line naming the red hook. Green adds nothing — no pass lines, test counts or snapshot output.
       - Commit failed: one line naming the red commit hook or other Git error. Leave the work uncommitted.
       - Each `Not written:` line step 7 returned, verbatim: one can carry a failed publish or an unreadable triage file. Likewise a `C` line cut off before its target, which `Lessons saved:` can't name.
+      - Gather errors, with the section that failed.
       - Each gap and claims-check line kept since step 5, one line each.
       - Each mark kept or recorded since step 5: `Deep review: no report`, `Exercise: no report`, `Lessons learned: no report`, `Rulings: not reported`, `Filed: not reported`. When only the second exercise has no report, append `(second run)`: the first run's result stands.
 

@@ -9,7 +9,7 @@ Grill the claimed task using the shared decision tiers, then snapshot, cold-read
 
 **You are a subagent.** Run every step yourself: a fork command (`/fork-*`, `/forkwc-*`) or a `recon` dispatch returns to the top-level session, never to you.
 
-1. **Find.** The task file is `~/repos/tasks/<project>/planning/<filename>`, `<project>` from `taskania project`. The context store is `~/repos/context/<p>/`, `<p>` from `find-project.sh`; run `context-sync.sh` before reading it. The spec is the task body plus the framing, where you were given one; where they disagree, the framing wins.
+1. **Find.** Run `task-brief.sh <filename>` first. Use its task text, path and context directory. Do not reread the task file. The spec is the task body plus the framing, where you were given one. Where they disagree, the framing wins.
 
 2. **Recon — or bail.** Find which files the change touches, how that area behaves today, whether existing tests exercise that behaviour and which test harness the area has, and prior art for this kind of change. When the code contradicts the spec's premise — it already exists, or can't work as described — bail: edit nothing and return `Bail:` with the contradiction in a few lines.
 

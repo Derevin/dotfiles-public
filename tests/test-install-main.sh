@@ -34,6 +34,8 @@ from unittest.mock import patch
 
 import dotfiles_install as d
 
+own_layer = d.own_layer
+
 
 class MainTest(unittest.TestCase):
     def setUp(self):
@@ -81,6 +83,16 @@ class MainTest(unittest.TestCase):
         self.assertTrue((self.home / "repos/tasks/.git").is_dir())
         self.assertFalse((self.home / "repos/opt").exists())
         self.assertTrue(self.linked())
+
+    def test_task_workflow_commands_are_on_path(self):
+        names = ("task-brief.sh", "task-complete.sh", "handoff-gather.sh", "recipe-gaps.sh")
+        with patch.object(d, "own_layer", own_layer), patch.object(d, "load_repos", return_value={}):
+            self.assertEqual(self.main("--no-provision")[0], 0)
+        for name in names:
+            with self.subTest(name=name):
+                subprocess.run([name, "--help"], check=True,
+                               env={"PATH": f"{self.home}/.local/bin:/usr/bin:/bin"},
+                               stdout=subprocess.DEVNULL)
 
     def test_rerun_with_the_repo_cloned_succeeds(self):
         self.layer.repos_conf.write_text(f"tasks core {self.remote}\n")
